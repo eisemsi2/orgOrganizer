@@ -1,0 +1,96 @@
+# Private graphs: invisible to ancestors, delegates, admins and peers.
+#
+# Canonical: ceo (maya) -> vp_eng (priya) -> eng_mgr_1 (alice, delegate: bob)
+# Alice's private graph "alice_team" (anchored at eng_mgr_1, owned by alice):
+#   p_root
+#   ├── p_carol_insights   (agent)
+#   └── p_dan_insights     (agent)
+#       └── p_dan_deepdive (human: erin, a trusted team lead alice added)
+# Alice shares the graph read-only with frank until 2030.
+schemaFile: "../schema.zed"
+relationships: |-
+  tenant:acme#admin@user:ada
+  tenant:acme#member@user:ada
+  tenant:acme#member@user:maya
+  tenant:acme#member@user:priya
+  tenant:acme#member@user:alice
+  tenant:acme#member@user:bob
+  tenant:acme#member@user:erin
+  tenant:acme#member@user:frank
+  tenant:acme#member@user:gina
+  graph:acme_org#tenant@tenant:acme
+  graph:acme_org#browser@tenant:acme#member
+  graph:acme_org#structure_admin@tenant:acme#admin
+  node:ceo#graph@graph:acme_org
+  node:ceo#holder@user:maya
+  node:vp_eng#graph@graph:acme_org
+  node:vp_eng#parent@node:ceo
+  node:vp_eng#holder@user:priya
+  node:eng_mgr_1#graph@graph:acme_org
+  node:eng_mgr_1#parent@node:vp_eng
+  node:eng_mgr_1#holder@user:alice
+  node:eng_mgr_1#delegate@user:bob[expiration:2030-01-01T00:00:00Z]
+  graph:alice_team#tenant@tenant:acme
+  graph:alice_team#owner@user:alice
+  graph:alice_team#member@user:frank[expiration:2030-01-01T00:00:00Z]
+  graph:alice_team#member@user:gina[expiration:2020-01-01T00:00:00Z]
+  node:p_root#graph@graph:alice_team
+  node:p_carol_insights#graph@graph:alice_team
+  node:p_carol_insights#parent@node:p_root
+  node:p_dan_insights#graph@graph:alice_team
+  node:p_dan_insights#parent@node:p_root
+  node:p_dan_deepdive#graph@graph:alice_team
+  node:p_dan_deepdive#parent@node:p_dan_insights
+  node:p_dan_deepdive#holder@user:erin
+assertions:
+  assertTrue:
+    # Owner has full authority over every node of her private graph
+    - "node:p_root#manage@user:alice"
+    - "node:p_dan_deepdive#manage@user:alice"
+    - "node:p_carol_insights#edit@user:alice"
+    # A human placed inside the private graph operates only their own node
+    - "node:p_dan_deepdive#manage@user:erin"
+    # Shared member (unexpired) can read but not manage
+    - "node:p_carol_insights#view_content@user:frank"
+    - "node:p_carol_insights#view_structure@user:frank"
+    # Tasks flow inside the private graph
+    - "node:p_dan_deepdive#accept_task_from@node:p_root"
+  assertFalse:
+    # Ancestors of the anchor node can't reach the private graph
+    - "node:p_root#manage@user:priya"
+    - "node:p_root#manage@user:maya"
+    - "node:p_carol_insights#view_content@user:priya"
+    - "node:p_carol_insights#view_content@user:maya"
+    # ... and can't even see that it exists
+    - "node:p_root#view_structure@user:priya"
+    - "node:p_root#view_structure@user:maya"
+    # Delegates of the anchor node don't inherit private graphs
+    - "node:p_root#manage@user:bob"
+    - "node:p_root#view_structure@user:bob"
+    # Tenant admins have no access to private graphs
+    - "node:p_root#view_structure@user:ada"
+    - "node:p_root#edit@user:ada"
+    # Erin sees only her node, not the root or siblings
+    - "node:p_root#view_content@user:erin"
+    - "node:p_carol_insights#view_content@user:erin"
+    # Shared members can't manage or edit
+    - "node:p_carol_insights#manage@user:frank"
+    - "node:p_carol_insights#edit@user:frank"
+    # Expired sharing grants nothing
+    - "node:p_carol_insights#view_content@user:gina"
+    # Canonical nodes can never hand tasks into a private graph
+    - "node:p_root#accept_task_from@node:eng_mgr_1"
+    - "node:p_root#accept_task_from@node:ceo"
+    - "node:p_carol_insights#accept_task_from@node:vp_eng"
+# Exhaustive: EXACTLY these subjects hold the permission. Anyone else
+# (priya, maya, bob, ada, expired gina...) appearing would fail validation.
+validation:
+  node:p_carol_insights#view_content:
+    - "[user:alice] is <graph:alice_team#owner>/<tenant:acme#member>"
+    - "[user:frank] is <graph:alice_team#member>/<tenant:acme#member>"
+  node:p_root#view_structure:
+    - "[user:alice] is <graph:alice_team#owner>/<tenant:acme#member>"
+    - "[user:frank] is <graph:alice_team#member>/<tenant:acme#member>"
+  node:p_dan_deepdive#manage:
+    - "[user:alice] is <graph:alice_team#owner>/<tenant:acme#member>"
+    - "[user:erin] is <node:p_dan_deepdive#holder>/<tenant:acme#member>"

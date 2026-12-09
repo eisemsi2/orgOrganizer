@@ -1,0 +1,18 @@
+name: authz
+
+on:
+  push:
+    paths: ["authz/**", "scripts/validate-authz.sh", ".github/workflows/authz.yml"]
+  pull_request:
+    paths: ["authz/**", "scripts/validate-authz.sh", ".github/workflows/authz.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  validate-schema:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate SpiceDB schema and privacy assertions
+        run: ./scripts/validate-authz.sh

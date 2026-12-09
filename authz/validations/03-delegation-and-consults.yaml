@@ -1,0 +1,63 @@
+# Out-of-office delegation (expiring) and cross-functional consult links.
+#
+# ceo (maya)
+# ├── vp_sales (sam, delegate: bob until 2030, old delegate: olga expired)
+# │   └── sales_ops (sid)
+# └── cfo (fay)
+#     └── fpa (pat)
+# node:cfo#consultable_by@node:vp_sales  => sales may consult finance (one-way)
+schemaFile: "../schema.zed"
+relationships: |-
+  tenant:acme#member@user:maya
+  tenant:acme#member@user:sam
+  tenant:acme#member@user:bob
+  tenant:acme#member@user:olga
+  tenant:acme#member@user:sid
+  tenant:acme#member@user:fay
+  tenant:acme#member@user:pat
+  graph:acme_org#tenant@tenant:acme
+  graph:acme_org#browser@tenant:acme#member
+  node:ceo#graph@graph:acme_org
+  node:ceo#holder@user:maya
+  node:vp_sales#graph@graph:acme_org
+  node:vp_sales#parent@node:ceo
+  node:vp_sales#holder@user:sam
+  node:vp_sales#delegate@user:bob[expiration:2030-01-01T00:00:00Z]
+  node:vp_sales#delegate@user:olga[expiration:2020-01-01T00:00:00Z]
+  node:sales_ops#graph@graph:acme_org
+  node:sales_ops#parent@node:vp_sales
+  node:sales_ops#holder@user:sid
+  node:cfo#graph@graph:acme_org
+  node:cfo#parent@node:ceo
+  node:cfo#holder@user:fay
+  node:cfo#consultable_by@node:vp_sales
+  node:fpa#graph@graph:acme_org
+  node:fpa#parent@node:cfo
+  node:fpa#holder@user:pat
+assertions:
+  assertTrue:
+    # Active delegate operates the node and inherits its authority downward
+    - "node:vp_sales#operate@user:bob"
+    - "node:sales_ops#manage@user:bob"
+    # Consult link: sales operators (incl. the delegate) may ask finance
+    - "node:cfo#ask@user:sam"
+    - "node:cfo#ask@user:bob"
+    # The sales node may hand a task to finance; finance may hand it down
+    - "node:cfo#accept_task_from@node:vp_sales"
+    - "node:fpa#accept_task_from@node:cfo"
+  assertFalse:
+    # Expired delegation grants nothing
+    - "node:vp_sales#operate@user:olga"
+    - "node:sales_ops#manage@user:olga"
+    # Consulting is not managing: sales can't see finance's content
+    - "node:cfo#manage@user:sam"
+    - "node:cfo#view_content@user:sam"
+    # Consult links are one-way
+    - "node:vp_sales#ask@user:fay"
+    - "node:vp_sales#accept_task_from@node:cfo"
+    # Consult links are not inherited by the consulting node's children,
+    # and don't let sales skip past finance's head
+    - "node:cfo#ask@user:sid"
+    - "node:cfo#accept_task_from@node:sales_ops"
+    - "node:fpa#accept_task_from@node:vp_sales"
+    - "node:fpa#ask@user:sam"

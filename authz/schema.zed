@@ -1,0 +1,136 @@
+/**
+ * orgOrganizer authorization schema (SpiceDB).
+ *
+ * Source of truth for data is Postgres; every relationship below is derived
+ * from Postgres rows via the outbox (see authz/README.md, "Tuple mapping").
+ *
+ * Invariants the schema CANNOT enforce. They are enforced in Postgres/app code:
+ *   I1. A node has at most one `parent`, and it is in the same graph.
+ *   I2. `parent` edges form no cycles.
+ *   I3. `consultable_by` links only nodes in the same graph.
+ *   I4. The canonical graph never has `owner` or `member` relationships.
+ *   I5. `browser` and `structure_admin` are written only on the canonical graph.
+ *   I6. Every object belongs to exactly one tenant; no relationship crosses tenants.
+ */
+
+use expiration
+
+definition user {}
+
+definition tenant {
+    relation admin: user
+    relation member: user
+
+    permission is_admin = admin
+    permission is_member = member
+}
+
+/**
+ * A graph is either the tenant's canonical org graph or a private graph.
+ * Private graphs: owner + optional time-limited members (read-only sharing).
+ * Canonical graph: browsable by all tenant members, structure editable by admins.
+ */
+definition graph {
+    relation tenant: tenant
+
+    relation owner: user                       // private graphs only (I4)
+    relation member: user with expiration      // private graphs only (I4)
+
+    relation browser: tenant#member            // canonical graph only (I5)
+    relation structure_admin: tenant#admin     // canonical graph only (I5)
+
+    permission in_tenant = tenant->is_member
+    permission owner_access = owner
+    permission member_access = member
+    permission browse = browser
+    permission restructure = structure_admin
+}
+
+definition node {
+    relation graph: graph
+    relation parent: node                      // reporting line (I1, I2)
+    relation holder: user
+    relation delegate: user with expiration    // OOO cover: public node only, never private graphs
+    relation consultable_by: node              // node:finance#consultable_by@node:sales => sales may consult finance (I3)
+
+    /* All members of the node's tenant. Used to gate every permission so a
+       stray tuple for a removed or foreign user grants nothing (I6). */
+    permission in_tenant = graph->in_tenant
+
+    /* Users currently operating this position. */
+    permission operate = holder + delegate
+
+    /* Authority: operator of this node or of any ancestor, or owner of the
+       private graph. Private roots have no parent, so ancestors in the
+       canonical graph never reach private nodes. */
+    permission manage = (operate + parent->manage + graph->owner_access) & graph->in_tenant
+
+    /* Can read this node's outputs (responses, memory). Shared members of a
+       private graph can read but not manage. */
+    permission view_content = (manage + graph->member_access) & graph->in_tenant
+
+    /* Can see that the node exists and read its charter. Canonical graph:
+       every tenant member. Private graphs: only those with content access. */
+    permission view_structure = view_content + graph->browse
+
+    /* Can change charter, binding, children. Admins may restructure the
+       canonical graph but get no content access. */
+    permission edit = manage + graph->restructure
+
+    /* A user may send a question directly to this node (skip-level allowed). */
+    permission ask = manage + (consultable_by->operate & in_tenant)
+
+    /* Node-to-node: may node X hand a task to this node during a case?
+       Checked at every hop as check(node:target, accept_task_from, node:caller).
+       Hierarchy and consults are kept separate: recursing through
+       `parent->accept_task_from` would let a node that consults finance hand
+       tasks to any node below finance, skipping finance's head. */
+    permission accept_from_ancestor = parent + parent->accept_from_ancestor
+    permission accept_task_from = accept_from_ancestor + consultable_by
+}
+
+definition project {
+    relation tenant: tenant
+    relation lead: user
+    relation member_node: node
+
+    permission view = (lead & tenant->is_member) + member_node->manage
+    permission edit = (lead + tenant->is_admin) & tenant->is_member
+}
+
+/**
+ * A case is a question asked at an origin node.
+ * Default: the question and final answer are visible to the asker and the
+ * origin node's operators, NOT automatically to the asker's managers.
+ */
+definition case {
+    relation origin: node
+    relation asker: user
+    relation shared_with: user with expiration
+
+    permission view = (asker + origin->operate + shared_with) & origin->in_tenant
+}
+
+/**
+ * A task is one node's work item inside a case. Whoever manages the assignee
+ * sees tasks that reach their subtree (they are accountable for its answers).
+ */
+definition task {
+    relation case: case
+    relation assignee: node
+
+    permission view = assignee->manage + case->view
+    permission case_viewer = case->view
+}
+
+/**
+ * A response is a node's output for a task. Declassified copies are separate
+ * response objects authored by the public node.
+ */
+definition response {
+    relation task: task
+    relation author: node
+    relation shared_with: user with expiration
+
+    permission view = author->view_content + task->case_viewer + (shared_with & author->in_tenant)
+}

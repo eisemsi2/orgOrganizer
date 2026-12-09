@@ -1,0 +1,115 @@
+# Cases, tasks and responses, including declassification.
+#
+# ceo (maya) -> vp_eng (priya) -> eng_mgr_1 (alice) -> backend_lead (carol)
+#                              -> eng_mgr_2 (dan)
+# Alice's private graph alice_team: p_root -> p_carol_insights
+#
+# case:c1  Priya asks at vp_eng "who works on project X, ETA for milestone Y?"
+#   task:t1a -> eng_mgr_1 ; task:t1b -> backend_lead (delegated by alice)
+#   response:r1a by eng_mgr_1, response:r1b by backend_lead
+# case:c2  Alice asks at eng_mgr_1 (her own question)
+# case:c3  Alice's private case at p_root
+#   task:t3 -> p_carol_insights ; response:r3_priv
+# Declassification: Alice publishes an edited copy r1a_pub into case c1
+schemaFile: "../schema.zed"
+relationships: |-
+  tenant:acme#member@user:maya
+  tenant:acme#member@user:priya
+  tenant:acme#member@user:alice
+  tenant:acme#member@user:carol
+  tenant:acme#member@user:dan
+  tenant:acme#member@user:hank
+  graph:acme_org#tenant@tenant:acme
+  graph:acme_org#browser@tenant:acme#member
+  node:ceo#graph@graph:acme_org
+  node:ceo#holder@user:maya
+  node:vp_eng#graph@graph:acme_org
+  node:vp_eng#parent@node:ceo
+  node:vp_eng#holder@user:priya
+  node:eng_mgr_1#graph@graph:acme_org
+  node:eng_mgr_1#parent@node:vp_eng
+  node:eng_mgr_1#holder@user:alice
+  node:eng_mgr_2#graph@graph:acme_org
+  node:eng_mgr_2#parent@node:vp_eng
+  node:eng_mgr_2#holder@user:dan
+  node:backend_lead#graph@graph:acme_org
+  node:backend_lead#parent@node:eng_mgr_1
+  node:backend_lead#holder@user:carol
+  graph:alice_team#tenant@tenant:acme
+  graph:alice_team#owner@user:alice
+  node:p_root#graph@graph:alice_team
+  node:p_carol_insights#graph@graph:alice_team
+  node:p_carol_insights#parent@node:p_root
+  case:c1#origin@node:vp_eng
+  case:c1#asker@user:priya
+  case:c1#shared_with@user:hank[expiration:2030-01-01T00:00:00Z]
+  task:t1a#case@case:c1
+  task:t1a#assignee@node:eng_mgr_1
+  task:t1b#case@case:c1
+  task:t1b#assignee@node:backend_lead
+  response:r1a#task@task:t1a
+  response:r1a#author@node:eng_mgr_1
+  response:r1b#task@task:t1b
+  response:r1b#author@node:backend_lead
+  case:c2#origin@node:eng_mgr_1
+  case:c2#asker@user:alice
+  case:c3#origin@node:p_root
+  case:c3#asker@user:alice
+  task:t3#case@case:c3
+  task:t3#assignee@node:p_carol_insights
+  response:r3_priv#task@task:t3
+  response:r3_priv#author@node:p_carol_insights
+  response:r1a_pub#task@task:t1a
+  response:r1a_pub#author@node:eng_mgr_1
+assertions:
+  assertTrue:
+    # Asker sees the case, every task in it and every response (provenance drill-down)
+    - "case:c1#view@user:priya"
+    - "task:t1b#view@user:priya"
+    - "response:r1b#view@user:priya"
+    # Explicit time-limited share
+    - "case:c1#view@user:hank"
+    - "response:r1b#view@user:hank"
+    # Assignee's managers see tasks reaching their subtree and the responses from it
+    - "task:t1b#view@user:alice"
+    - "response:r1b#view@user:alice"
+    - "task:t1b#view@user:carol"
+    # Ancestors see responses produced in their subtree
+    - "response:r1b#view@user:maya"
+    # Declassified copy is visible through the normal public paths
+    - "response:r1a_pub#view@user:priya"
+    - "response:r1a_pub#view@user:maya"
+    # Alice sees her own private case and results
+    - "case:c3#view@user:alice"
+    - "response:r3_priv#view@user:alice"
+  assertFalse:
+    # Assignees see their task, not the whole case question/answer
+    - "case:c1#view@user:carol"
+    - "case:c1#view@user:alice"
+    # Asking a question is not automatically visible to your manager
+    - "case:c2#view@user:priya"
+    - "case:c2#view@user:maya"
+    # Unrelated peers see nothing
+    - "case:c1#view@user:dan"
+    - "task:t1b#view@user:dan"
+    - "response:r1b#view@user:dan"
+    # Assignees don't see sibling branches of the same case
+    - "task:t1b#view@user:dan"
+    - "response:r1a#view@user:carol"
+    # The private original never leaks, even though a copy was declassified
+    - "case:c3#view@user:priya"
+    - "task:t3#view@user:priya"
+    - "response:r3_priv#view@user:priya"
+    - "response:r3_priv#view@user:maya"
+    - "response:r3_priv#view@user:hank"
+# Exhaustive: EXACTLY these subjects can see these objects.
+validation:
+  # The private original: only Alice, despite the declassified copy existing
+  response:r3_priv#view:
+    - "[user:alice] is <case:c3#asker>/<graph:alice_team#owner>/<tenant:acme#member>"
+  # A manager's own question is invisible to their managers
+  case:c2#view:
+    - "[user:alice] is <case:c2#asker>/<node:eng_mgr_1#holder>/<tenant:acme#member>"
+  case:c1#view:
+    - "[user:priya] is <case:c1#asker>/<node:vp_eng#holder>/<tenant:acme#member>"
+    - "[user:hank] is <case:c1#shared_with>/<tenant:acme#member>"

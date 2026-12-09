@@ -1,0 +1,72 @@
+# Canonical org graph: recursive authority, structure visibility, admin limits.
+#
+#   ceo (maya)
+#   └── vp_eng (priya)
+#       ├── eng_mgr_1 (alice)
+#       │   └── backend_lead (carol)
+#       └── eng_mgr_2 (dan)
+#   vp_sales (sam)  -- child of ceo
+schemaFile: "../schema.zed"
+relationships: |-
+  tenant:acme#admin@user:ada
+  tenant:acme#member@user:ada
+  tenant:acme#member@user:maya
+  tenant:acme#member@user:priya
+  tenant:acme#member@user:alice
+  tenant:acme#member@user:carol
+  tenant:acme#member@user:dan
+  tenant:acme#member@user:sam
+  graph:acme_org#tenant@tenant:acme
+  graph:acme_org#browser@tenant:acme#member
+  graph:acme_org#structure_admin@tenant:acme#admin
+  node:ceo#graph@graph:acme_org
+  node:ceo#holder@user:maya
+  node:vp_eng#graph@graph:acme_org
+  node:vp_eng#parent@node:ceo
+  node:vp_eng#holder@user:priya
+  node:vp_sales#graph@graph:acme_org
+  node:vp_sales#parent@node:ceo
+  node:vp_sales#holder@user:sam
+  node:eng_mgr_1#graph@graph:acme_org
+  node:eng_mgr_1#parent@node:vp_eng
+  node:eng_mgr_1#holder@user:alice
+  node:eng_mgr_2#graph@graph:acme_org
+  node:eng_mgr_2#parent@node:vp_eng
+  node:eng_mgr_2#holder@user:dan
+  node:backend_lead#graph@graph:acme_org
+  node:backend_lead#parent@node:eng_mgr_1
+  node:backend_lead#holder@user:carol
+assertions:
+  assertTrue:
+    # Authority flows down the reporting line, any depth
+    - "node:backend_lead#manage@user:maya"
+    - "node:backend_lead#manage@user:priya"
+    - "node:backend_lead#manage@user:alice"
+    - "node:backend_lead#manage@user:carol"
+    # Skip-level asking is allowed
+    - "node:backend_lead#ask@user:maya"
+    # Every tenant member can see the canonical structure / charters
+    - "node:backend_lead#view_structure@user:sam"
+    - "node:ceo#view_structure@user:carol"
+    # Admin can restructure the canonical graph
+    - "node:eng_mgr_1#edit@user:ada"
+    # Tasks can be handed down, including skip-level
+    - "node:eng_mgr_1#accept_task_from@node:vp_eng"
+    - "node:backend_lead#accept_task_from@node:ceo"
+  assertFalse:
+    # Authority never flows up or sideways
+    - "node:eng_mgr_1#manage@user:carol"
+    - "node:ceo#manage@user:priya"
+    - "node:eng_mgr_2#manage@user:alice"
+    - "node:eng_mgr_1#manage@user:sam"
+    # Sideways structure visibility is not content visibility
+    - "node:backend_lead#view_content@user:sam"
+    # Admin gets structure rights but no content or authority
+    - "node:eng_mgr_1#manage@user:ada"
+    - "node:eng_mgr_1#view_content@user:ada"
+    # Peers can't ask each other without a consult link
+    - "node:eng_mgr_2#ask@user:alice"
+    # Tasks never flow up or sideways
+    - "node:vp_eng#accept_task_from@node:eng_mgr_1"
+    - "node:eng_mgr_2#accept_task_from@node:eng_mgr_1"
+    - "node:backend_lead#accept_task_from@node:vp_sales"

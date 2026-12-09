@@ -31,3 +31,5 @@ Decisions are recorded as ADRs in [adr/](adr/) using [the template](adr/0000-tem
 | [0012](adr/0012-modular-monolith.md) | Modular monolith deployment | Proposed |
 | [0013](adr/0013-open-core-business-model.md) | Open-core business model (Community / Enterprise) | Accepted |
 | [0014](adr/0014-licensing.md) | Apache-2.0 core, commercial licence for `ee/` | Accepted |
+| [0015](adr/0015-case-visibility.md) | Case visibility does not flow up the hierarchy | Accepted |
+| [0016](adr/0016-private-graph-archival.md) | Archive private graphs when the owner leaves the anchor node | Accepted |

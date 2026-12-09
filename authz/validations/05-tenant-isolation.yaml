@@ -1,0 +1,55 @@
+# Defense in depth against bad tuples: membership in the tenant is required.
+# I6 says no relationship should ever cross tenants or reference removed
+# users, but if one is written by mistake, the schema still denies.
+schemaFile: "../schema.zed"
+relationships: |-
+  tenant:acme#member@user:maya
+  tenant:acme#member@user:priya
+  tenant:globex#member@user:mallory
+  graph:acme_org#tenant@tenant:acme
+  graph:acme_org#browser@tenant:acme#member
+  node:ceo#graph@graph:acme_org
+  node:ceo#holder@user:maya
+  node:vp_eng#graph@graph:acme_org
+  node:vp_eng#parent@node:ceo
+  node:vp_eng#holder@user:priya
+  node:vp_eng#delegate@user:mallory[expiration:2030-01-01T00:00:00Z]
+  node:vp_ops#graph@graph:acme_org
+  node:vp_ops#parent@node:ceo
+  node:vp_ops#holder@user:ex_employee
+  node:vp_ops#consultable_by@node:vp_eng
+  graph:acme_private#tenant@tenant:acme
+  graph:acme_private#owner@user:mallory
+  node:p_root#graph@graph:acme_private
+  case:c1#origin@node:vp_ops
+  case:c1#asker@user:ex_employee
+  case:c1#shared_with@user:mallory[expiration:2030-01-01T00:00:00Z]
+  task:t1#case@case:c1
+  task:t1#assignee@node:vp_ops
+  response:r1#task@task:t1
+  response:r1#author@node:vp_ops
+  response:r1#shared_with@user:mallory[expiration:2030-01-01T00:00:00Z]
+assertions:
+  assertTrue:
+    - "node:vp_eng#manage@user:priya"
+    - "node:vp_eng#manage@user:maya"
+    - "response:r1#view@user:maya"
+    - "node:vp_ops#ask@user:priya"
+  assertFalse:
+    # Cross-tenant delegate tuple (bug) grants nothing
+    - "node:vp_eng#manage@user:mallory"
+    - "node:vp_eng#view_content@user:mallory"
+    - "node:vp_eng#view_structure@user:mallory"
+    # Cross-tenant private-graph owner (bug) grants nothing
+    - "node:p_root#manage@user:mallory"
+    # A user removed from the tenant loses everything, even if holder tuples linger
+    - "node:vp_ops#manage@user:ex_employee"
+    - "node:vp_ops#view_content@user:ex_employee"
+    # Lingering asker / share tuples for removed or foreign users grant nothing
+    - "case:c1#view@user:ex_employee"
+    - "case:c1#view@user:mallory"
+    - "task:t1#view@user:ex_employee"
+    - "response:r1#view@user:ex_employee"
+    - "response:r1#view@user:mallory"
+    # Consult path is gated too
+    - "node:vp_ops#ask@user:mallory"

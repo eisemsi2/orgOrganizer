@@ -1,0 +1,54 @@
+# Private-graph archival when the owner stops holding the anchor node (ADR-0016).
+#
+# Alice moved from eng_mgr_1 to another role; zoe now holds eng_mgr_1.
+# Archival rewrites relationships:
+#   DELETE graph:alice_team#owner@user:alice
+#   TOUCH  graph:alice_team#member@user:alice[expiration: now + retention]
+#   shares are capped at the same expiration
+# graph:old_team is a second archived graph whose retention window has passed.
+schemaFile: "../schema.zed"
+relationships: |-
+  tenant:acme#member@user:maya
+  tenant:acme#member@user:priya
+  tenant:acme#member@user:alice
+  tenant:acme#member@user:zoe
+  tenant:acme#member@user:frank
+  graph:acme_org#tenant@tenant:acme
+  graph:acme_org#browser@tenant:acme#member
+  node:vp_eng#graph@graph:acme_org
+  node:vp_eng#holder@user:priya
+  node:eng_mgr_1#graph@graph:acme_org
+  node:eng_mgr_1#parent@node:vp_eng
+  node:eng_mgr_1#holder@user:zoe
+  node:staff_eng#graph@graph:acme_org
+  node:staff_eng#parent@node:vp_eng
+  node:staff_eng#holder@user:alice
+  graph:alice_team#tenant@tenant:acme
+  graph:alice_team#member@user:alice[expiration:2030-01-01T00:00:00Z]
+  graph:alice_team#member@user:frank[expiration:2030-01-01T00:00:00Z]
+  node:p_root#graph@graph:alice_team
+  node:p_carol_insights#graph@graph:alice_team
+  node:p_carol_insights#parent@node:p_root
+  graph:old_team#tenant@tenant:acme
+  graph:old_team#member@user:alice[expiration:2020-01-01T00:00:00Z]
+  node:old_root#graph@graph:old_team
+assertions:
+  assertTrue:
+    # Former owner keeps read-only access during the retention window
+    - "node:p_carol_insights#view_content@user:alice"
+    - "node:p_root#view_structure@user:alice"
+  assertFalse:
+    # ... but can no longer manage, edit or run anything in it
+    - "node:p_root#manage@user:alice"
+    - "node:p_carol_insights#edit@user:alice"
+    # The new holder of the anchor node does NOT inherit the private graph
+    - "node:p_root#view_structure@user:zoe"
+    - "node:p_carol_insights#view_content@user:zoe"
+    # Ancestors still see nothing
+    - "node:p_root#view_structure@user:priya"
+    - "node:p_root#view_structure@user:maya"
+    # After the retention window, nothing remains
+    - "node:old_root#view_content@user:alice"
+    - "node:old_root#view_structure@user:alice"
+validation:
+  node:p_carol_insights#manage: []

@@ -24,84 +24,34 @@ A **schema** defines how permissions are derived from relationships. The app ask
 
 Why ReBAC over RBAC/ABAC: our rules are recursive ("any ancestor of"), relational ("covering for", "shared with") and change with every reorg. In RBAC this needs a role per subtree; in ABAC it means writing tree walks inside policies. In ReBAC it's the native model. See [ADR-0008](adr/0008-spicedb-rebac.md).
 
-## 2. Schema (draft)
+## 2. Schema
 
-```zed
-definition user {}
+The schema lives in [`authz/schema.zed`](../authz/schema.zed) and is validated in CI against scenario files in [`authz/validations/`](../authz/validations/). Design decisions, tuple mapping, invariants and the check catalogue are in [`authz/README.md`](../authz/README.md).
 
-definition tenant {
-    relation admin: user
-    relation member: user
-}
+Summary of the model:
+- **Private by a missing edge:** a private graph's root has no `parent` into the canonical graph, so ancestors can't reach it. Delegates and tenant admins get no access either.
+- **Four node permissions:** `manage` (authority, recursive down the reporting line), `view_content` (read outputs), `view_structure` (existence + charter; all tenant members for canonical nodes), `edit` (admins may restructure the canonical graph without content access).
+- **Node→node hop checks:** `accept_task_from` is checked on every delegation inside a case. Consult links are one-way, not inherited, not transitive.
+- **Cases don't flow up automatically:** a case is visible to its asker, the origin node's operators and explicit shares. Managers see the tasks reaching their subtree and the responses produced in it.
+- **Tenant membership gates every permission** as defense in depth, and **temporary access expires** (delegation, sharing).
 
-/* Canonical org graph or a private graph */
-definition graph {
-    relation tenant: tenant
-    relation owner: user
-    relation member: user                     // users a private graph is shared with
-    permission access = owner + member
-}
+## 3. Guarantees tested in CI
 
-definition node {
-    relation graph: graph
-    relation parent: node                     // reporting line, ONLY within the same graph
-    relation private_graph: graph             // set only on the root node of a private graph
-    relation holder: user
-    relation delegate: user                   // OOO cover: public node only
-    relation consults: node
-
-    permission operate = holder + delegate
-    /* Recursive: operator of this node or of any ancestor.
-       Private roots have no parent, so authority comes only from the private graph. */
-    permission manage  = operate + parent->manage + private_graph->access
-    permission ask     = manage + consults->operate
-    permission edit    = manage
-}
-
-definition project {
-    relation member_node: node
-    permission view = member_node->manage
-}
-
-definition case {
-    relation origin: node
-    relation asker: user
-    permission view = asker + origin->manage
-}
-
-definition response {
-    relation case: case
-    relation author: node
-    relation shared_with: user
-    permission view = author->manage + shared_with
-}
-```
-
-Notes:
-- **Privacy by a missing edge.** A private graph's root node has **no `parent`** into the canonical graph. Ancestors of the anchor node therefore can't reach it by recursion, so no deny rule is needed.
-- **Delegates don't inherit private graphs.** Private-graph access flows only through `graph#owner/member`, never through `node#delegate`.
-- Time-limited sharing (FR-D8) will use SpiceDB **caveats** (conditional relationships), e.g. `shared_with: user with not_expired`.
-- Tenant admins intentionally have **no** implicit access to private graphs. Admin break-glass access, if ever needed, must be a separate, audited relation.
-
-## 3. Assertions (must hold in CI)
+See the validation files for the full list (115 assertions + exhaustive "exactly these subjects" checks). Highlights:
 
 | Scenario | Expected |
 |---|---|
 | CEO `manage` on a node 3 levels down in the canonical graph | ✅ |
-| Alice `manage` on her private graph's nodes | ✅ |
-| Priya (Alice's manager) `manage` on Alice's private graph nodes | ❌ |
-| CEO `manage` on Alice's private graph nodes | ❌ |
-| Bob (Alice's delegate) `manage` on Alice's public node | ✅ |
-| Bob `manage` on Alice's private graph nodes | ❌ |
-| Peer node holder `ask` a node they `consults` | ✅ |
-| Peer node holder `view` a case originated at that node | ❌ |
-| Descendant `view` a case originated at an ancestor node | ❌ |
-| Tenant admin `manage` on a private graph node | ❌ |
-| After a reorg moves a subtree, old manager `manage` on it | ❌ (with a fresh ZedToken) |
-| Declassified copy `view` by Priya | ✅ |
-| Original private response `view` by Priya | ❌ |
-
-These will live as SpiceDB validation files (`schema + relationships + assertions`) under `authz/` and run in CI.
+| Alice's manager / CEO / Alice's delegate / tenant admin can see Alice's private graph | ❌ (not even its existence) |
+| Shared member reads private graph content; expired share | ✅ / ❌ |
+| Peer can `ask` a node only through a consult link; consulting grants no content access | ✅ / ❌ |
+| A node that consults finance hands tasks *below* the finance head | ❌ |
+| A manager's own question is visible to their manager | ❌ |
+| Manager sees tasks/responses produced in their subtree | ✅ |
+| Declassified copy visible upward; private original visible to anyone but owner | ✅ / ❌ |
+| Removed or cross-tenant user with lingering relationships | ❌ everywhere |
+| Archived private graph: former owner reads (in retention window) / manages; new anchor holder sees it | ✅ / ❌ / ❌ |
+| After a reorg, old manager loses access (needs sequence test, Java integration) | ❌ (planned) |
 
 ## 4. Declassification flow
 
