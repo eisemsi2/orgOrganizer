@@ -1,0 +1,28 @@
+# Build output
+build/
+target/
+out/
+.gradle/
+!gradle/wrapper/gradle-wrapper.jar
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# OS
+.DS_Store
+
+# Secrets & local config
+.env
+.env.*
+*.pem
+*.key
+application-local.*
+secrets/
+
+# Logs
+*.log

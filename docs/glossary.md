@@ -1,0 +1,50 @@
+# Glossary & domain model
+
+| Term | Definition |
+|---|---|
+| **Tenant** | An isolated customer organization. Hard isolation boundary. |
+| **Graph** | A set of nodes and edges. Each tenant has exactly one **canonical graph** (the org chart) and any number of **private graphs**. |
+| **Private graph** | A graph owned by a user and anchored to one of their nodes. Invisible to the anchor node's ancestors. Data leaves it only through [declassification](#declassification). |
+| **Node** | A *position* or responsibility unit ("VP Sales", "EMEA Sales Ops"). **Not a person:** people move, nodes persist. |
+| **Charter** | Structured, versioned description of a node: responsibilities, answerable question types, data domains, projects, KPIs, out-of-scope items. Used for routing. Stored as code (YAML/JSON). |
+| **Binding** | What fulfils a node: `HUMAN`, `AGENT`, `HYBRID` (agent drafts, human approves), `INTEGRATION` (deterministic API/SQL), or `VACANT`. |
+| **Holder** | The user currently occupying a node. One user may hold several nodes. |
+| **Delegate** | A user temporarily operating a node (e.g. out-of-office cover). Gets the public node, **not** its private graphs. |
+| **Edge** | `PARENT` (reporting line, allows delegation), `CONSULTS` (cross-functional link, allows questions), `DOTTED_LINE` (matrix orgs, visibility only, configurable). |
+| **Project** | A first-class entity linking the nodes and tool sources involved in a cross-cutting effort. Helps route project questions. |
+| **Case** | A question that entered the graph at an *origin node*. A durable workflow containing a tree of tasks. |
+| **Task** | One node's unit of work inside a case. Has a state machine (see [architecture](architecture.md#task-state-machine)). |
+| **Response** | A node's output for a task: answer, confidence, structured claims, sources, approver. Immutable once submitted; revisions create new versions. |
+| **Claim** | One atomic statement inside a response, with its sources and **sensitivity label**. The unit of information-flow control. |
+| **Sensitivity label** | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` + optional categories (`PII`, `HR`, `COMPENSATION`, `HEALTH`) + a **scope** (which graph it originated in). |
+| <a id="declassification"></a>**Declassification** | The owner-approved act of publishing an edited **copy** of private-graph content into a public scope. Always creates a new object and an audit event. |
+| **Autonomy level** | Per-node setting from L0 (human only) to L4 (autonomous with audit). See [functional requirements](requirements/functional.md#fr-c-human-in-the-loop). |
+| **Shadow mode** | The agent drafts silently while the human answers. Agreement is measured to justify raising autonomy. |
+| **Knowledge source** | Documents, databases or SaaS data attached to a node, accessed with the node owner's scopes. |
+| **Tool** | An action or data access exposed to an agent, normally via an MCP server. |
+| **Node Protocol** | The request/response contract every binding implements. See [architecture](architecture.md#node-protocol). |
+| **Flow guard** | Component that checks every claim's label against the destination before a response crosses a scope boundary. |
+
+## Entity relationships
+
+```mermaid
+erDiagram
+    TENANT ||--o{ GRAPH : has
+    TENANT ||--o{ USER : has
+    GRAPH ||--o{ NODE : contains
+    NODE ||--o{ NODE : "parent of"
+    NODE }o--o{ NODE : consults
+    NODE ||--|{ CHARTER_VERSION : "described by"
+    NODE ||--|| BINDING : "fulfilled by"
+    NODE }o--o| USER : holder
+    NODE }o--o{ USER : delegate
+    NODE ||--o{ KNOWLEDGE_SOURCE : uses
+    PROJECT }o--o{ NODE : involves
+    GRAPH }o--o| NODE : "private graph anchored at"
+    CASE }o--|| NODE : "origin"
+    CASE ||--|{ TASK : contains
+    TASK }o--|| NODE : "assigned to"
+    TASK ||--o{ RESPONSE : produces
+    RESPONSE ||--|{ CLAIM : contains
+    RESPONSE }o--o| RESPONSE : "declassified from"
+```

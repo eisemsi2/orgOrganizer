@@ -1,0 +1,33 @@
+# Documentation index
+
+Suggested reading order:
+
+1. [vision.md](vision.md): why this exists and for whom
+2. [glossary.md](glossary.md): the vocabulary used everywhere else
+3. [requirements/functional.md](requirements/functional.md)
+4. [requirements/non-functional.md](requirements/non-functional.md)
+5. [architecture.md](architecture.md)
+6. [authorization-and-privacy.md](authorization-and-privacy.md)
+7. [roadmap.md](roadmap.md)
+8. [open-questions.md](open-questions.md)
+
+## Architecture Decision Records
+
+Decisions are recorded as ADRs in [adr/](adr/) using [the template](adr/0000-template.md). An ADR is never edited after it's accepted. To change a decision, write a new ADR that supersedes the old one.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](adr/0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
+| [0002](adr/0002-pull-first-any-node-entry-point.md) | Pull-first; any node is an entry point | Accepted |
+| [0003](adr/0003-chat-first-ui.md) | Slack/Teams as the primary UI | Accepted |
+| [0004](adr/0004-self-hostable.md) | Self-hostable deployment | Accepted |
+| [0005](adr/0005-bring-your-own-llm-keys.md) | Bring-your-own LLM keys | Accepted |
+| [0006](adr/0006-postgresql.md) | PostgreSQL as the primary datastore | Accepted |
+| [0007](adr/0007-temporal-durable-execution.md) | Temporal for case orchestration | Accepted |
+| [0008](adr/0008-spicedb-rebac.md) | SpiceDB (ReBAC) for authorization | Accepted |
+| [0009](adr/0009-mcp-and-a2a.md) | MCP for tools, A2A/webhooks for external agents | Accepted |
+| [0010](adr/0010-private-graph-declassification.md) | Private data flows up only via owner declassification | Accepted |
+| [0011](adr/0011-java-primary-language.md) | Java as the primary language | Accepted |
+| [0012](adr/0012-modular-monolith.md) | Modular monolith deployment | Proposed |
+| [0013](adr/0013-open-core-business-model.md) | Open-core business model (Community / Enterprise) | Accepted |
+| [0014](adr/0014-licensing.md) | Apache-2.0 core, commercial licence for `ee/` | Accepted |

@@ -1,0 +1,100 @@
+# Functional requirements
+
+Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renumber.
+
+## FR-A: Graph construction
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-A1 | An admin creates the root node and its direct reports, each with a charter. | P0 |
+| FR-A2 | Node owners are invited (via chat/email), claim their node, refine their charter and create their own child nodes. Graph construction is recursive and distributed. | P0 |
+| FR-A3 | Bootstrap the graph from CSV. | P0 |
+| FR-A3b | Bootstrap from directory/HR systems (Google Workspace, Microsoft Entra, BambooHR, Rippling, HiBob). | P1 |
+| FR-A4 | **Charter assistant:** a chat interview (~5 min) drafts the charter, optionally using the owner's docs. | P0 |
+| FR-A5 | Charters are versioned and diffable (**charter-as-code**: YAML/JSON, optional Git sync). Parents can view and comment on children's charters; approval of changes is configurable. | P0 (versioning) / P1 (Git sync) |
+| FR-A6 | Reorgs: move subtrees, merge/split nodes, reassign holders. History is kept so old cases still resolve. | P1 |
+| FR-A7 | Vacant nodes escalate to their parent or a configured fallback. | P0 |
+| FR-A8 | One user may hold multiple nodes. | P0 |
+| FR-A9 | **Projects** are first-class: link nodes and tool sources to a project so cross-cutting questions route correctly. | P0 |
+| FR-A10 | Node templates (charter + tool bindings + evaluation questions) for common roles. | P2 |
+
+## FR-B: Query routing, decomposition and aggregation
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-B1 | Any node owner can ask a question at their node via Slack/Teams (primary), web or API. | P0 |
+| FR-B2 | At each node the router decides: **answer locally**, **decompose & delegate** (children / consulted nodes / project members), **escalate to human**, or **decline & redirect**. Every decision records a reason. | P0 |
+| FR-B3 | Sub-questions are tailored to each recipient's charter, not broadcast verbatim. | P0 |
+| FR-B4 | Aggregation merges child responses, detects contradictions and reports gaps (non-responders). | P0 |
+| FR-B5 | **Provenance:** every claim in a final answer traces to node → source → approver; drill-down available from chat. | P0 |
+| FR-B6 | Per-case limits: max depth, fan-out, wall-clock time, cost. | P0 |
+| FR-B7 | Cycle detection across `CONSULTS` edges. | P0 |
+| FR-B8 | Partial answers by deadline; the answer updates as late responses arrive. | P1 |
+| FR-B9 | **Institutional memory:** reuse previous answers subject to freshness rules and the asker's permissions. | P1 |
+| FR-B10 | Follow-up questions keep case context (chat thread = case). | P0 |
+| FR-B11 | **Route preview / dry-run:** show which nodes a question would reach before sending. | P1 |
+
+## FR-C: Human-in-the-loop
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-C1 | Human tasks arrive in Slack/Teams DMs with one-click actions; email and web inbox are fallbacks. | P0 |
+| FR-C2 | **Autonomy ladder** per node: **L0** human only · **L1** agent prepares context, human answers · **L2** agent drafts, human approves/edits · **L3** agent answers above a confidence threshold / for allowed question classes, otherwise asks · **L4** autonomous, human gets a digest and can retract. | P0 (L0–L2) / P1 (L3–L4) |
+| FR-C3 | SLAs with escalation: reminder → delegate → parent. | P0 |
+| FR-C4 | Out-of-office delegation to a backup user or to the agent. | P1 |
+| FR-C5 | Human edits to drafts are captured as feedback. | P0 |
+| FR-C6 | **Shadow mode:** agent drafts silently; agreement metrics are shown to the owner and used to suggest raising autonomy. | P1 |
+| FR-C7 | Outbound approval gates triggered by sensitivity labels (e.g. compensation data needs confirmation before going up). | P1 |
+| FR-C8 | Pre-filled estimate drafts for judgment questions (e.g. "Based on 14 open tickets and recent velocity: ~3 weeks. Confirm/adjust?"). | P0 |
+
+## FR-D: Privacy and private graphs
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-D1 | Any node owner can create **private graphs** anchored at their node. | P0 |
+| FR-D2 | Private graphs (nodes, cases, data, existence) are invisible to ancestors and to the anchor node's delegates. | P0 |
+| FR-D3 | **Information flow control:** labelled claims cannot cross a scope boundary without passing the flow guard. | P0 |
+| FR-D4 | **Context isolation:** an agent invocation is built for exactly one (node, graph scope). Public-scope agents never load private-scope memory or knowledge. | P0 |
+| FR-D5 | **Declassification:** private content reaches a public scope only when the owner approves an edited copy. Creates a new response + audit event. | P0 |
+| FR-D6 | Default visibility: ancestors can view/ask descendants; descendants cannot see ancestors' cases; peers only via `CONSULTS`; skip-level configurable. | P0 |
+| FR-D7 | Category restrictions (performance, health, compensation) that apply even to ancestors, by tenant policy. | P1 |
+| FR-D8 | Time-limited sharing of a private graph or single response with named users. | P1 |
+
+## FR-E: Agent and tool integration
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-E1 | **Configured agent** binding: model + generated system prompt (from charter) + MCP tools + knowledge sources. No code. | P0 |
+| FR-E2 | **External agent** binding via A2A or webhook implementing the Node Protocol. | P1 |
+| FR-E3 | Tools and data via **MCP** servers. | P0 |
+| FR-E4 | **On-behalf-of access:** a node's agent never has broader scopes than its holder. | P0 |
+| FR-E5 | **Bring-your-own keys**; per-node model choice; OpenAI-compatible endpoints including local models. | P0 |
+| FR-E6 | Agent evaluation: run a node's agent against sample questions before enabling. | P1 |
+
+## FR-F: Scheduled flows
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-F1 | Standing questions on a schedule (e.g. weekly summary), compiled into scheduled cases. | P1 |
+| FR-F2 | Bubble-up signals with per-level filtering. | P2 |
+| FR-F3 | Directive cascade (goals translated per node scope). | P2 |
+
+## FR-G: Observability, audit, analytics
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-G1 | Full case trace: task tree, timings, cost, model calls, human actions (web view; summary in chat). | P0 |
+| FR-G2 | Immutable audit log: views, approvals, declassifications, boundary crossings. | P0 |
+| FR-G3 | Cost attribution per node, subtree, case. | P1 |
+| FR-G4 | **Org gap analysis:** unanswerable questions, bottleneck nodes, over-routed nodes, human vs agent share. | P1 |
+| FR-G5 | Answer feedback attributed to the responsible node. | P1 |
+
+## FR-H: Administration
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-H1 | SSO (OIDC/SAML) and SCIM. | P1 (OIDC in P0) |
+| FR-H2 | Roles: tenant admin, node owner, delegate, auditor. | P0 |
+| FR-H3 | Policy editor with tenant → subtree → node inheritance. | P1 |
+| FR-H4 | Retention settings and right-to-erasure workflow. | P1 |
+| FR-H5 | Guided setup for per-installation Slack app and Teams bot registration (self-hosted). | P0 (Slack) / P1 (Teams) |

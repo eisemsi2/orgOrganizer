@@ -1,0 +1,36 @@
+# Roadmap
+
+## Phase 0: Foundations (now)
+- [x] Brainstorm, requirements, initial ADRs
+- [ ] SpiceDB schema + assertion tests (`authz/`)
+- [ ] Postgres DDL for the core model
+- [ ] Gradle multi-module skeleton, CI, Testcontainers setup
+- [ ] Spikes: Temporal Java workflow with a human-signal wait; Slack Bolt interactive approval; MCP Java client against a Jira/GitHub MCP server
+
+## Phase 1: MVP (P0 requirements)
+Goal: a manager asks a project question in Slack and gets a sourced answer from a mix of agent and human nodes.
+
+- Graph building: manual + CSV, invitations, charter assistant, versioned charters, projects
+- Bindings: human (Slack), configured agent (BYO key, MCP tools), hybrid (draft & approve, estimate confirmation)
+- Router, decomposer, aggregator with provenance; limits; cycle detection
+- HITL: L0–L2, SLAs with escalation
+- Private graphs with context isolation, flow guard, declassification
+- ReBAC with SpiceDB; outbox relay
+- Case trace (web) + audit log
+- Docker Compose packaging; OIDC login
+
+## Phase 2: v1 (P1)
+Most Enterprise-edition (`ee/`) work starts here. Until then we only define the core extension points (SPIs) that `ee/` modules will implement.
+
+- Teams channel, HRIS/directory import, reorg tooling
+- External agents via A2A/webhook
+- L3–L4 autonomy, shadow mode with agreement metrics
+- Institutional memory (answer reuse), route preview, partial answers
+- Standing questions, cost attribution, org gap analysis
+- Charter Git sync, SSO/SCIM, policy editor, retention/erasure
+- Helm chart, upgrade tooling
+
+## Phase 3: v2 (P2)
+- Node templates, bubble-up signals, directive cascade
+- Cross-org edges (external partners)
+- Compliance work (SOC 2 controls, residency)
