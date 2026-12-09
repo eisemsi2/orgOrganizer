@@ -1,5 +1,5 @@
 # Versions not listed here are managed by the Spring Boot BOM (spring-boot-dependencies),
-# which every module imports through the orgorganizer.java-conventions plugin.
+# which every module imports through the orgask.java-conventions plugin.
 
 [versions]
 spring-boot = "4.2.0"

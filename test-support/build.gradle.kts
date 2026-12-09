@@ -1,6 +1,6 @@
 // Test infrastructure shared by all modules: Postgres and SpiceDB via Testcontainers or env vars.
 plugins {
-    id("orgorganizer.java-conventions")
+    id("orgask.java-conventions")
 }
 
 dependencies {

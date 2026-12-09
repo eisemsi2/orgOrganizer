@@ -13,7 +13,7 @@ flowchart TB
         API[REST API]
     end
 
-    subgraph App["orgOrganizer (modular monolith, Java)"]
+    subgraph App["OrgAsk (modular monolith, Java)"]
         GW[Channel adapters]
         subgraph Control["Control plane"]
             GS[Graph service<br/>nodes, edges, charters, projects]
@@ -185,7 +185,7 @@ See [ADR-0011](adr/0011-java-primary-language.md). Library choices are **candida
 Current modules (see [ADR-0017](adr/0017-java-build-and-persistence-stack.md)):
 
 ```
-orgorganizer/
+orgask/
 ├── build-logic/         # convention plugin: Java 25 toolchain, -Werror, JUnit
 ├── platform-core/       # typed ids, UUIDv7, sensitivity labels (JDK only)
 ├── persistence/         # TenantTransactions (RLS context); packages db/migration for Flyway

@@ -1,5 +1,5 @@
 /**
- * orgOrganizer authorization schema (SpiceDB).
+ * OrgAsk authorization schema (SpiceDB).
  *
  * Source of truth for data is Postgres; every relationship below is derived
  * from Postgres rows via the outbox (see authz/README.md, "Tuple mapping").

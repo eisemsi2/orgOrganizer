@@ -1,6 +1,6 @@
 // Database access helpers and the Flyway migrations (copied from db/migration).
 plugins {
-    id("orgorganizer.java-conventions")
+    id("orgask.java-conventions")
 }
 
 dependencies {

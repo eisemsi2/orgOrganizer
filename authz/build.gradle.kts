@@ -1,6 +1,6 @@
 // Authorization: the Authorizer API, the SpiceDB implementation and the outbox relay.
 plugins {
-    id("orgorganizer.java-conventions")
+    id("orgask.java-conventions")
 }
 
 dependencies {

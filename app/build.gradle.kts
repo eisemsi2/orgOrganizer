@@ -1,6 +1,6 @@
 // The deployable Spring Boot application (modular monolith, ADR-0012).
 plugins {
-    id("orgorganizer.java-conventions")
+    id("orgask.java-conventions")
     alias(libs.plugins.spring.boot)
 }
 

@@ -1,14 +1,14 @@
 spring:
   application:
-    name: orgorganizer
+    name: orgask
   threads:
     virtual:
       enabled: true
   datasource:
     # Must be a NON-superuser role without BYPASSRLS (row-level security).
-    url: ${ORGORG_DB_URL:jdbc:postgresql://localhost:5432/orgorganizer}
-    username: ${ORGORG_DB_USER:orgorganizer_app}
-    password: ${ORGORG_DB_PASSWORD:}
+    url: ${ORGASK_DB_URL:jdbc:postgresql://localhost:5432/orgask}
+    username: ${ORGASK_DB_USER:orgask_app}
+    password: ${ORGASK_DB_PASSWORD:}
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -23,11 +23,11 @@ management:
       probes:
         enabled: true
 
-orgorganizer:
+orgask:
   spicedb:
-    endpoint: ${ORGORG_SPICEDB_ENDPOINT:localhost:50051}
-    preshared-key: ${ORGORG_SPICEDB_KEY:}
-    plaintext: ${ORGORG_SPICEDB_PLAINTEXT:false}
+    endpoint: ${ORGASK_SPICEDB_ENDPOINT:localhost:50051}
+    preshared-key: ${ORGASK_SPICEDB_KEY:}
+    plaintext: ${ORGASK_SPICEDB_PLAINTEXT:false}
   authz:
     relay:
       interval: 2s

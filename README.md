@@ -1,6 +1,6 @@
-# orgOrganizer
+# OrgAsk
 
-> Working name. An org-structure-native framework for adding AI agents and humans-in-the-loop to every level of an organization.
+> An org-structure-native framework for adding AI agents and humans-in-the-loop to every level of an organization.
 
 **Status:** early development. Design docs, the authorization schema (`authz/`), the Postgres schema (`db/`) and a Java skeleton (Spring Boot app, SpiceDB client, outbox relay) exist and are tested in CI. No product features yet.
 
@@ -55,13 +55,13 @@ Requirements: JDK 25, and either Docker (integration tests use Testcontainers) o
 Without Docker, point the integration tests at running servers:
 
 ```bash
-export ORGORG_TEST_PG_HOST=localhost ORGORG_TEST_PG_PORT=5432 \
-       ORGORG_TEST_PG_ADMIN_USER=postgres ORGORG_TEST_PG_ADMIN_PASSWORD=... \
-       ORGORG_TEST_SPICEDB_ENDPOINT=localhost:50051 ORGORG_TEST_SPICEDB_KEY=...
+export ORGASK_TEST_PG_HOST=localhost ORGASK_TEST_PG_PORT=5432 \
+       ORGASK_TEST_PG_ADMIN_USER=postgres ORGASK_TEST_PG_ADMIN_PASSWORD=... \
+       ORGASK_TEST_SPICEDB_ENDPOINT=localhost:50051 ORGASK_TEST_SPICEDB_KEY=...
 # e.g. spicedb serve --grpc-preshared-key <key> --datastore-engine memory
 ```
 
-Run the app: `./gradlew :app:bootRun` with `ORGORG_DB_URL`, `ORGORG_DB_USER`, `ORGORG_DB_PASSWORD` (a non-superuser role), `ORGORG_SPICEDB_ENDPOINT`, `ORGORG_SPICEDB_KEY` and, for a local unencrypted SpiceDB, `ORGORG_SPICEDB_PLAINTEXT=true`.
+Run the app: `./gradlew :app:bootRun` with `ORGASK_DB_URL`, `ORGASK_DB_USER`, `ORGASK_DB_PASSWORD` (a non-superuser role), `ORGASK_SPICEDB_ENDPOINT`, `ORGASK_SPICEDB_KEY` and, for a local unencrypted SpiceDB, `ORGASK_SPICEDB_PLAINTEXT=true`.
 
 | Workflow | Runs |
 |---|---|

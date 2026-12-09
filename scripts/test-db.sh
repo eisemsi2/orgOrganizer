@@ -8,9 +8,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DB="${TEST_DB:-orgorganizer_test}"
-APP_ROLE="${TEST_APP_ROLE:-orgorganizer_app}"
-APP_PASSWORD="${TEST_APP_PASSWORD:-orgorganizer_app}"
+DB="${TEST_DB:-orgask_test}"
+APP_ROLE="${TEST_APP_ROLE:-orgask_app}"
+APP_PASSWORD="${TEST_APP_PASSWORD:-orgask_app}"
 
 admin() { psql -X -q -v ON_ERROR_STOP=1 -d postgres "$@"; }
 

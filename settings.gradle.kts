@@ -12,7 +12,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "orgorganizer"
+rootProject.name = "orgask"
 
 include(
     "platform-core",

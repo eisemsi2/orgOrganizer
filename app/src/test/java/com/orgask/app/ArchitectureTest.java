@@ -1,0 +1,47 @@
+package com.orgask.app;
+
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.junit.AnalyzeClasses;
+import com.tngtech.archunit.junit.ArchTest;
+import com.tngtech.archunit.lang.ArchRule;
+
+/** Module boundaries. See docs/architecture.md section 8 and ADR-0012/0013. */
+@AnalyzeClasses(packages = "com.orgask", importOptions = ImportOption.DoNotIncludeTests.class)
+class ArchitectureTest {
+
+    @ArchTest
+    static final ArchRule coreHasNoDependenciesBeyondTheJdk = noClasses()
+            .that().resideInAPackage("..orgask.core..")
+            .should().dependOnClassesThat().resideOutsideOfPackages("..orgask.core..", "java..")
+            .because("platform-core holds plain domain primitives shared by every module");
+
+    @ArchTest
+    static final ArchRule spiceDbTypesStayInTheSpiceDbPackage = noClasses()
+            .that().resideOutsideOfPackage("..authz.spicedb..")
+            .should().dependOnClassesThat().resideInAnyPackage("com.authzed..", "io.grpc..", "com.google.protobuf..")
+            .because("application code depends on the Authorizer interface, never on SpiceDB (ADR-0008)");
+
+    @ArchTest
+    static final ArchRule authzApiDoesNotDependOnItsImplementations = noClasses()
+            .that().resideInAPackage("com.orgask.authz")
+            .should().dependOnClassesThat().resideInAnyPackage("..authz.sync..", "..authz.spicedb..");
+
+    @ArchTest
+    static final ArchRule persistenceDoesNotDependOnAuthz = noClasses()
+            .that().resideInAPackage("..orgask.persistence..")
+            .should().dependOnClassesThat().resideInAPackage("..orgask.authz..");
+
+    @ArchTest
+    static final ArchRule onlyTheAppUsesSpringBoot = noClasses()
+            .that().resideOutsideOfPackage("..orgask.app..")
+            .should().dependOnClassesThat().resideInAPackage("org.springframework.boot..")
+            .because("library modules stay framework-light so they can be tested and reused without Boot");
+
+    @ArchTest
+    static final ArchRule communityEditionNeverDependsOnEnterprise = noClasses()
+            .that().resideOutsideOfPackage("..orgask.ee..")
+            .should().dependOnClassesThat().resideInAPackage("..orgask.ee..")
+            .because("the Apache-2.0 core must build and run without ee/ (ADR-0013, ADR-0014)");
+}

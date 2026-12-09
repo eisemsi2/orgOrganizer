@@ -10,7 +10,7 @@ create or replace function test.id(p_name text) returns uuid
     language plpgsql
 as $$
 declare
-    v_id uuid := md5('orgorganizer-test:' || p_name)::uuid;
+    v_id uuid := md5('orgask-test:' || p_name)::uuid;
 begin
     insert into test.names (name, id) values (p_name, v_id) on conflict do nothing;
     return v_id;

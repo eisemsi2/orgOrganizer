@@ -6,7 +6,7 @@
 | Q2 | ~~License~~ | **Decided:** Apache-2.0 core, commercial licence for `ee/` in the same repo, see [ADR-0014](adr/0014-licensing.md). |
 | Q11 | Contribution policy: CLA or DCO? | Needed before accepting external contributions (ADR-0014). |
 | Q12 | Commercial licence text for `ee/` | Write when the first `ee/` module is created. |
-| Q3 | Product name | "orgOrganizer" is a working name. Java base package is `io.github.eisemsi2.orgorganizer` until decided. |
+| Q3 | ~~Product name~~ | **Decided: OrgAsk** (2026-12-10). Java package and Maven groupId `com.orgask`; domain `orgask.com` (to register). Trademark search still to do. |
 | Q4 | Spring AI vs LangChain4j vs direct SDKs behind `LlmClient` | Decide in the Phase 0 spike. |
 | Q5 | ~~jOOQ vs Spring JDBC~~ | **Spring `JdbcClient` for now** ([ADR-0017](adr/0017-java-build-and-persistence-stack.md)); revisit jOOQ if query volume grows. |
 | Q6 | Teams integration approach given the Java Bot Framework SDK status | Spike in P1. |

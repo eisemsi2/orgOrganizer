@@ -22,7 +22,7 @@ jobs:
       - name: Build and test (integration tests use Testcontainers)
         run: ./gradlew build --console=plain
         env:
-          ORGORG_REQUIRE_INTEGRATION: "true"
+          ORGASK_REQUIRE_INTEGRATION: "true"
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v4
