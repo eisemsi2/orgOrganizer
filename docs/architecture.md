@@ -190,15 +190,16 @@ orgask/
 ├── platform-core/       # typed ids, UUIDv7, sensitivity labels (JDK only)
 ├── persistence/         # TenantTransactions (RLS context); packages db/migration for Flyway
 ├── authz/               # Authorizer API, SpiceDB client, outbox relay  (+ schema.zed, validations/)
+├── graph/               # read model of the org graph: nodes, holders, bindings, charters
+├── orchestration/       # case + task workflows (Temporal), router, aggregator, human tasks, agent seam
 ├── test-support/        # Postgres/SpiceDB for integration tests (env vars or Testcontainers)
-└── app/                 # Spring Boot application, config, relay scheduler, ArchUnit rules
+└── app/                 # Spring Boot application: config, REST API v0, Temporal workers, relay scheduler, ArchUnit rules
 ```
 
 Planned modules, added when they get code:
 
 ```
-├── graph                # graph service, charters, projects
-├── orchestration        # Temporal workflows/activities: case, task, routing, aggregation
+├── graph (editing)      # graph service: CRUD, charters, projects
 ├── flow-guard           # label checks, redaction, declassification
 ├── bindings             # configured agent, human, integration, A2A, webhook adapters
 ├── llm                  # LlmClient abstraction, provider impls, BYO-key config
@@ -212,6 +213,8 @@ Planned modules, added when they get code:
 Boundaries enforced by ArchUnit (`app/src/test/.../ArchitectureTest.java`):
 - `platform-core` depends only on the JDK
 - only `authz.spicedb` may use SpiceDB, gRPC or protobuf types
+- only `orchestration` (and the app's wiring) may use Temporal; routing, aggregation, agents and notifiers don't touch Temporal at all
+- `graph` depends on no other OrgAsk module except `platform-core`
 - the `authz` API package doesn't depend on its implementations
 - `persistence` doesn't depend on `authz`
 - only `app` uses Spring Boot

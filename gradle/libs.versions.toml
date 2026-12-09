@@ -5,6 +5,7 @@
 spring-boot = "4.2.0"
 authzed = "1.6.0"
 archunit = "1.5.1"
+temporal = "1.42.0"
 
 [libraries]
 spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -25,6 +26,10 @@ grpc-netty-shaded = { module = "io.grpc:grpc-netty-shaded" }
 grpc-stub = { module = "io.grpc:grpc-stub" }
 protobuf-java = { module = "com.google.protobuf:protobuf-java" }
 slf4j-api = { module = "org.slf4j:slf4j-api" }
+logback-classic = { module = "ch.qos.logback:logback-classic" }
+
+temporal-sdk = { module = "io.temporal:temporal-sdk", version.ref = "temporal" }
+temporal-testing = { module = "io.temporal:temporal-testing", version.ref = "temporal" }
 
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }

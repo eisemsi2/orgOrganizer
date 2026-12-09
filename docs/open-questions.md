@@ -7,7 +7,7 @@
 | Q11 | Contribution policy: CLA or DCO? | Needed before accepting external contributions (ADR-0014). |
 | Q12 | Commercial licence text for `ee/` | Write when the first `ee/` module is created. |
 | Q3 | ~~Product name~~ | **Decided: OrgAsk** (2026-12-10). Java package and Maven groupId `com.orgask`; domain `orgask.com` (to register). Trademark search still to do. |
-| Q4 | Spring AI vs LangChain4j vs direct SDKs behind `LlmClient` | Decide in the Phase 0 spike. |
+| Q4 | ~~Spring AI vs LangChain4j vs direct SDKs behind `LlmClient`~~ | **Decided: direct provider SDKs** behind our own interface ([ADR-0018](adr/0018-case-flow-v0.md)). |
 | Q5 | ~~jOOQ vs Spring JDBC~~ | **Spring `JdbcClient` for now** ([ADR-0017](adr/0017-java-build-and-persistence-stack.md)); revisit jOOQ if query volume grows. |
 | Q6 | Teams integration approach given the Java Bot Framework SDK status | Spike in P1. |
 | Q7 | Should `DOTTED_LINE` edges grant `ask` or only visibility? | Default: `ask` only. |

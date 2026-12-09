@@ -1,0 +1,115 @@
+package com.orgask.app;
+
+import com.orgask.authz.Authorizer;
+import com.orgask.orchestration.CaseService;
+import com.orgask.orchestration.HumanTaskService;
+import com.orgask.orchestration.agents.AgentAnswerer;
+import com.orgask.orchestration.agents.UnavailableAgentAnswerer;
+import com.orgask.orchestration.aggregation.Aggregator;
+import com.orgask.orchestration.notify.HumanTaskNotifier;
+import com.orgask.orchestration.notify.LoggingHumanTaskNotifier;
+import com.orgask.orchestration.routing.RuleBasedRouter;
+import com.orgask.orchestration.workflow.CaseActivitiesImpl;
+import com.orgask.orchestration.workflow.OrchestrationWorker;
+import com.orgask.persistence.TenantTransactions;
+import io.temporal.client.WorkflowClient;
+import io.temporal.client.WorkflowClientOptions;
+import io.temporal.serviceclient.WorkflowServiceStubs;
+import io.temporal.serviceclient.WorkflowServiceStubsOptions;
+import io.temporal.worker.WorkerFactory;
+import java.time.Clock;
+import java.util.concurrent.TimeUnit;
+import org.springframework.context.SmartLifecycle;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration(proxyBeanMethods = false)
+class OrchestrationConfiguration {
+
+    @Bean(destroyMethod = "shutdown")
+    WorkflowServiceStubs workflowServiceStubs(TemporalProperties properties) {
+        return WorkflowServiceStubs.newServiceStubs(WorkflowServiceStubsOptions.newBuilder()
+                .setTarget(properties.target())
+                .build());
+    }
+
+    @Bean
+    WorkflowClient workflowClient(WorkflowServiceStubs stubs, TemporalProperties properties) {
+        return WorkflowClient.newInstance(stubs, WorkflowClientOptions.newBuilder()
+                .setNamespace(properties.namespace())
+                .build());
+    }
+
+    @Bean
+    Clock clock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    AgentAnswerer agentAnswerer() {
+        return new UnavailableAgentAnswerer();
+    }
+
+    @Bean
+    HumanTaskNotifier humanTaskNotifier() {
+        return new LoggingHumanTaskNotifier();
+    }
+
+    @Bean
+    CaseActivitiesImpl caseActivities(TenantTransactions transactions, Authorizer authorizer, AgentAnswerer agents,
+            HumanTaskNotifier notifier) {
+        return new CaseActivitiesImpl(transactions, authorizer, new RuleBasedRouter(), new Aggregator(), agents, notifier);
+    }
+
+    @Bean
+    CaseService caseService(TenantTransactions transactions, Authorizer authorizer, WorkflowClient workflows, Clock clock) {
+        return new CaseService(transactions, authorizer, workflows, clock);
+    }
+
+    @Bean
+    HumanTaskService humanTaskService(TenantTransactions transactions, WorkflowClient workflows) {
+        return new HumanTaskService(transactions, workflows);
+    }
+
+    @Bean
+    WorkerLifecycle temporalWorkers(WorkflowClient client, CaseActivitiesImpl activities, TemporalProperties properties) {
+        WorkerFactory factory = WorkerFactory.newInstance(client);
+        OrchestrationWorker.register(factory, activities);
+        return new WorkerLifecycle(factory, properties.workerEnabled());
+    }
+
+    /** Starts polling once the application context is ready; drains in-flight tasks on shutdown. */
+    static final class WorkerLifecycle implements SmartLifecycle {
+
+        private final WorkerFactory factory;
+        private final boolean enabled;
+        private volatile boolean running;
+
+        WorkerLifecycle(WorkerFactory factory, boolean enabled) {
+            this.factory = factory;
+            this.enabled = enabled;
+        }
+
+        @Override
+        public void start() {
+            if (enabled) {
+                factory.start();
+            }
+            running = true;
+        }
+
+        @Override
+        public void stop() {
+            if (enabled) {
+                factory.shutdown();
+                factory.awaitTermination(10, TimeUnit.SECONDS);
+            }
+            running = false;
+        }
+
+        @Override
+        public boolean isRunning() {
+            return running;
+        }
+    }
+}

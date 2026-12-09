@@ -2,7 +2,7 @@
 
 > An org-structure-native framework for adding AI agents and humans-in-the-loop to every level of an organization.
 
-**Status:** early development. Design docs, the authorization schema (`authz/`), the Postgres schema (`db/`) and a Java skeleton (Spring Boot app, SpiceDB client, outbox relay) exist and are tested in CI. No product features yet.
+**Status:** early development. Design docs, the authorization schema (`authz/`), the Postgres schema (`db/`) and the Java application exist and are tested in CI. The first end-to-end flow works over a REST API: ask a question at a node, it is routed down the org chart, people answer from their inbox (with SLA reminders and escalation), and answers roll up with provenance. Not yet: Slack, LLM agents and routing, login, a graph editor.
 
 ## The idea
 
@@ -61,7 +61,35 @@ export ORGASK_TEST_PG_HOST=localhost ORGASK_TEST_PG_PORT=5432 \
 # e.g. spicedb serve --grpc-preshared-key <key> --datastore-engine memory
 ```
 
-Run the app: `./gradlew :app:bootRun` with `ORGASK_DB_URL`, `ORGASK_DB_USER`, `ORGASK_DB_PASSWORD` (a non-superuser role), `ORGASK_SPICEDB_ENDPOINT`, `ORGASK_SPICEDB_KEY` and, for a local unencrypted SpiceDB, `ORGASK_SPICEDB_PLAINTEXT=true`.
+### Running the app
+
+Needs Postgres (≥ 16, with pgvector), SpiceDB and a Temporal server. For Temporal locally, the CLI's dev server is enough: `brew install temporal && temporal server start-dev`.
+
+```bash
+export ORGASK_DB_URL=jdbc:postgresql://localhost:5432/orgask ORGASK_DB_USER=orgask_app ORGASK_DB_PASSWORD=... \
+       ORGASK_SPICEDB_ENDPOINT=localhost:50051 ORGASK_SPICEDB_KEY=... ORGASK_SPICEDB_PLAINTEXT=true \
+       ORGASK_TEMPORAL_TARGET=localhost:7233 \
+       ORGASK_DEV_IDENTITY=true   # DEVELOPMENT ONLY: trust identity headers (no login yet)
+./gradlew :app:bootRun
+```
+
+The database role must not be a superuser or have `BYPASSRLS` (row-level security). There is no graph editor yet: create users, nodes and holders with SQL (see `db/tests/` for examples).
+
+### API v0 (ask, answer, follow a case)
+
+```bash
+H=(-H "X-OrgAsk-Tenant: $TENANT" -H "Content-Type: application/json")
+# ask at a node you hold or manage
+curl -s "${H[@]}" -H "X-OrgAsk-User: $MAYA" localhost:8080/api/v0/cases \
+     -d '{"originNodeId": "'$CEO_NODE'", "question": "Is the launch on track?", "humanSla": "PT4H"}'
+# the people asked see it in their inbox, and answer
+curl -s "${H[@]}" -H "X-OrgAsk-User: $SAM" localhost:8080/api/v0/inbox
+curl -s "${H[@]}" -H "X-OrgAsk-User: $SAM" localhost:8080/api/v0/inbox/$REQUEST/answer -d '{"answer": "Yes, Friday."}'
+# the case: status, final answer, and every node's task with its routing reason
+curl -s "${H[@]}" -H "X-OrgAsk-User: $MAYA" localhost:8080/api/v0/cases/$CASE
+```
+
+How a case runs (routing rules, escalation, deadlines, aggregation) is described in [ADR-0018](docs/adr/0018-case-flow-v0.md).
 
 | Workflow | Runs |
 |---|---|

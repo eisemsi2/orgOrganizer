@@ -1,0 +1,123 @@
+package com.orgask.orchestration.workflow;
+
+import io.temporal.activity.ActivityOptions;
+import io.temporal.workflow.Async;
+import io.temporal.workflow.CancellationScope;
+import io.temporal.workflow.ChildWorkflowOptions;
+import io.temporal.workflow.Promise;
+import io.temporal.workflow.Workflow;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+public class TaskWorkflowImpl implements TaskWorkflow {
+
+    private final CaseActivities activities = Workflow.newActivityStub(CaseActivities.class,
+            ActivityOptions.newBuilder()
+                    .setStartToCloseTimeout(Duration.ofSeconds(30))
+                    .setRetryOptions(Retries.DEFAULT)
+                    .build());
+
+    /** Agents call LLMs and tools: longer timeout, same retries. */
+    private final CaseActivities agentActivities = Workflow.newActivityStub(CaseActivities.class,
+            ActivityOptions.newBuilder()
+                    .setStartToCloseTimeout(Duration.ofMinutes(5))
+                    .setRetryOptions(Retries.DEFAULT)
+                    .build());
+
+    private final List<HumanAnswer> answers = new ArrayList<>();
+
+    @Override
+    public TaskOutcome run(TaskInput input) {
+        RouteResult route = activities.route(input);
+        return switch (route.action()) {
+            case RouteResult.DELEGATE -> delegate(input, route);
+            case RouteResult.ASK_HUMAN -> askHuman(input, route);
+            case RouteResult.ANSWER_WITH_AGENT -> agentActivities.answerWithAgent(input);
+            case RouteResult.DECLINE -> activities.decline(input, route.reason());
+            default -> throw new IllegalStateException("unknown routing action " + route.action());
+        };
+    }
+
+    @Override
+    public void answer(HumanAnswer answer) {
+        answers.add(answer);
+    }
+
+    private TaskOutcome askHuman(TaskInput input, RouteResult route) {
+        activities.notifyHuman(input.tenantId(), route.requestId(), false);
+        long sla = route.slaMillis();
+        int attempt = 0;
+        while (true) {
+            Duration wait = Duration.ofMillis(Math.min(sla, millisUntil(input.deadlineEpochMillis())));
+            Workflow.await(wait, () -> !answers.isEmpty());
+            while (!answers.isEmpty()) {
+                TaskOutcome outcome = activities.recordHumanAnswer(input, answers.removeFirst());
+                if (outcome != null) {
+                    return outcome;
+                }
+            }
+            if (millisUntil(input.deadlineEpochMillis()) <= 0) {
+                return activities.timeOut(input);
+            }
+            Escalation escalation = activities.escalate(input, attempt++);
+            if (escalation.requestId() == null) {
+                // Nobody else to ask: wait for any late answer until the deadline.
+                Workflow.await(Duration.ofMillis(millisUntil(input.deadlineEpochMillis())), () -> !answers.isEmpty());
+                if (answers.isEmpty()) {
+                    return activities.timeOut(input);
+                }
+                continue;
+            }
+            activities.notifyHuman(input.tenantId(), escalation.requestId(), escalation.reminder());
+            sla = escalation.slaMillis();
+        }
+    }
+
+    private TaskOutcome delegate(TaskInput input, RouteResult route) {
+        long childDeadline = input.childDeadlineEpochMillis();
+        List<UUID> childPath = new ArrayList<>(input.path());
+        childPath.add(route.assigneeNode());
+
+        List<Promise<TaskOutcome>> results = new ArrayList<>();
+        CancellationScope children = Workflow.newCancellationScope(() -> {
+            for (UUID childTaskId : route.childTaskIds()) {
+                TaskWorkflow child = Workflow.newChildWorkflowStub(TaskWorkflow.class, ChildWorkflowOptions.newBuilder()
+                        .setWorkflowId(WorkflowIds.forTask(childTaskId))
+                        .build());
+                TaskInput childInput = new TaskInput(input.tenantId(), input.caseId(), childTaskId, input.depth() + 1,
+                        input.limits(), childDeadline, childPath);
+                results.add(Async.function(child::run, childInput));
+            }
+        });
+        children.run();
+
+        Workflow.await(Duration.ofMillis(Math.max(0, millisUntil(input.deadlineEpochMillis()))),
+                () -> results.stream().allMatch(Promise::isCompleted));
+
+        List<UUID> timedOut = new ArrayList<>();
+        List<UUID> failed = new ArrayList<>();
+        for (int i = 0; i < results.size(); i++) {
+            Promise<TaskOutcome> result = results.get(i);
+            if (!result.isCompleted()) {
+                timedOut.add(route.childTaskIds().get(i));
+            } else if (result.getFailure() != null) {
+                Workflow.getLogger(TaskWorkflowImpl.class).warn("Delegated task failed", result.getFailure());
+                failed.add(route.childTaskIds().get(i));
+            }
+        }
+        if (!timedOut.isEmpty()) {
+            children.cancel();
+            activities.closeUnfinished(input.tenantId(), timedOut, "timed_out");
+        }
+        if (!failed.isEmpty()) {
+            activities.closeUnfinished(input.tenantId(), failed, "cancelled");
+        }
+        return activities.aggregate(input);
+    }
+
+    private static long millisUntil(long epochMillis) {
+        return Math.max(0, epochMillis - Workflow.currentTimeMillis());
+    }
+}

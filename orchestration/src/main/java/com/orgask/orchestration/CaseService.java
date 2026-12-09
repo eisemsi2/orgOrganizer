@@ -1,0 +1,162 @@
+package com.orgask.orchestration;
+
+import com.orgask.authz.Authorizer;
+import com.orgask.authz.Consistency;
+import com.orgask.authz.ObjectRef;
+import com.orgask.authz.SubjectRef;
+import com.orgask.core.TenantId;
+import com.orgask.core.UserId;
+import com.orgask.core.Uuid7;
+import com.orgask.graph.GraphNode;
+import com.orgask.graph.OrgGraphQueries;
+import com.orgask.orchestration.workflow.CaseInput;
+import com.orgask.orchestration.workflow.CaseLimits;
+import com.orgask.orchestration.workflow.CaseWorkflow;
+import com.orgask.orchestration.workflow.WorkflowIds;
+import com.orgask.persistence.TenantTransactions;
+import io.temporal.client.WorkflowClient;
+import io.temporal.client.WorkflowOptions;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+/** Opens cases (FR-B1) and shows them to the people allowed to see them (ADR-0015). */
+public final class CaseService {
+
+    public static final int MAX_QUESTION_LENGTH = 4000;
+
+    private final TenantTransactions transactions;
+    private final Authorizer authorizer;
+    private final WorkflowClient workflows;
+    private final Clock clock;
+    private final OrgGraphQueries graph = new OrgGraphQueries();
+
+    public CaseService(TenantTransactions transactions, Authorizer authorizer, WorkflowClient workflows, Clock clock) {
+        this.transactions = Objects.requireNonNull(transactions);
+        this.authorizer = Objects.requireNonNull(authorizer);
+        this.workflows = Objects.requireNonNull(workflows);
+        this.clock = Objects.requireNonNull(clock);
+    }
+
+    /**
+     * Asks a question at a node the asker may ask at (their own node, any node they manage, or one that
+     * lets them consult it), and starts the case workflow.
+     *
+     * @return the new case's id
+     */
+    public UUID ask(TenantId tenant, UserId asker, UUID originNodeId, String question, CaseLimits limits) {
+        if (question == null || question.isBlank()) {
+            throw new IllegalArgumentException("the question is empty");
+        }
+        if (question.length() > MAX_QUESTION_LENGTH) {
+            throw new IllegalArgumentException("the question is longer than " + MAX_QUESTION_LENGTH + " characters");
+        }
+        if (!authorizer.check(ObjectRef.of("node", originNodeId), "ask", SubjectRef.user(asker.value()),
+                Consistency.fullyConsistent())) {
+            throw new NotFoundException("no node " + originNodeId + " you can ask at");
+        }
+
+        UUID caseId = Uuid7.generate();
+        UUID rootTaskId = Uuid7.generate();
+        Instant deadline = clock.instant().plusMillis(limits.timeoutMillis());
+        transactions.runInTenant(tenant, tx -> {
+            GraphNode origin = graph.node(tx, originNodeId)
+                    .filter(GraphNode::active)
+                    .orElseThrow(() -> new NotFoundException("no node " + originNodeId + " you can ask at"));
+            tx.sql("""
+                            insert into cases (id, tenant_id, graph_id, origin_node_id, asker_user_id, question, limits, workflow_id)
+                            values (?, ?, ?, ?, ?, ?, jsonb_build_object('max_depth', ?, 'max_fan_out', ?,
+                                    'timeout_ms', ?, 'human_sla_ms', ?, 'deadline', ?::text), ?)
+                            """)
+                    .params(caseId, tenant.value(), origin.graphId(), originNodeId, asker.value(), question.strip(),
+                            limits.maxDepth(), limits.maxFanOut(), limits.timeoutMillis(), limits.humanSlaMillis(),
+                            deadline.toString(), WorkflowIds.forCase(caseId))
+                    .update();
+            tx.sql("""
+                            insert into tasks (id, tenant_id, graph_id, case_id, assignee_node_id, question, depth, deadline)
+                            values (?, ?, ?, ?, ?, ?, 0, ?)
+                            """)
+                    .params(rootTaskId, tenant.value(), origin.graphId(), caseId, originNodeId, question.strip(),
+                            deadline.atOffset(ZoneOffset.UTC))
+                    .update();
+            tx.sql("""
+                            insert into audit_events (tenant_id, actor_kind, actor_user_id, actor_node_id, action, object_type, object_id)
+                            values (?, 'user', ?, ?, 'case.created', 'case', ?)
+                            """)
+                    .params(tenant.value(), asker.value(), originNodeId, caseId)
+                    .update();
+        });
+
+        CaseWorkflow workflow = workflows.newWorkflowStub(CaseWorkflow.class, WorkflowOptions.newBuilder()
+                .setWorkflowId(WorkflowIds.forCase(caseId))
+                .setTaskQueue(WorkflowIds.TASK_QUEUE)
+                .build());
+        try {
+            WorkflowClient.start(workflow::run,
+                    new CaseInput(tenant.value(), caseId, rootTaskId, limits, deadline.toEpochMilli()));
+        } catch (RuntimeException e) {
+            transactions.runInTenant(tenant, tx -> tx.sql(
+                            "update cases set status = 'failed', closed_at = now() where id = ? and status = 'open'")
+                    .param(caseId).update());
+            throw e;
+        }
+        return caseId;
+    }
+
+    /** The case, if the viewer is its asker or may view it (the asker sees it before SpiceDB has synced). */
+    public CaseView view(TenantId tenant, UserId viewer, UUID caseId) {
+        return transactions.inTenant(tenant, tx -> {
+            CaseView view = tx.sql("""
+                            select c.id, c.origin_node_id, c.asker_user_id, c.question, c.status, c.created_at, c.closed_at,
+                                   r.answer as final_answer
+                            from cases c left join responses r on r.id = c.final_response_id
+                            where c.id = ?
+                            """)
+                    .param(caseId)
+                    .query((rs, row) -> new CaseView(rs.getObject("id", UUID.class), rs.getObject("origin_node_id", UUID.class),
+                            rs.getObject("asker_user_id", UUID.class), rs.getString("question"), rs.getString("status"),
+                            instant(rs, "created_at"), instant(rs, "closed_at"), rs.getString("final_answer"), List.of()))
+                    .optional()
+                    .orElseThrow(() -> new NotFoundException("no case " + caseId));
+            boolean allowed = view.askerUserId().equals(viewer.value())
+                    || authorizer.check(ObjectRef.of("case", caseId), "view", SubjectRef.user(viewer.value()),
+                            Consistency.fullyConsistent());
+            if (!allowed) {
+                throw new NotFoundException("no case " + caseId);
+            }
+            return new CaseView(view.id(), view.originNodeId(), view.askerUserId(), view.question(), view.status(),
+                    view.createdAt(), view.closedAt(), view.finalAnswer(), tasks(tx, caseId));
+        });
+    }
+
+    private static List<CaseView.TaskView> tasks(JdbcClient tx, UUID caseId) {
+        return tx.sql("""
+                        select t.id, t.parent_task_id, t.assignee_node_id, n.title, t.depth, t.state,
+                               t.routing_decision ->> 'action' as action, t.routing_decision ->> 'reason' as reason,
+                               r.answer, r.kind, r.produced_by
+                        from tasks t
+                        join nodes n on n.id = t.assignee_node_id
+                        left join responses r on r.task_id = t.id and r.status = 'submitted'
+                        where t.case_id = ?
+                        order by t.depth, t.created_at, t.id
+                        """)
+                .param(caseId)
+                .query((rs, row) -> new CaseView.TaskView(rs.getObject("id", UUID.class),
+                        rs.getObject("parent_task_id", UUID.class), rs.getObject("assignee_node_id", UUID.class),
+                        rs.getString("title"), rs.getInt("depth"), rs.getString("state"), rs.getString("action"),
+                        rs.getString("reason"), rs.getString("answer"), rs.getString("kind"), rs.getString("produced_by")))
+                .list();
+    }
+
+    static Instant instant(ResultSet rs, String column) throws SQLException {
+        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
+        return value == null ? null : value.toInstant();
+    }
+}
