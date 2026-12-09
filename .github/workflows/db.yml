@@ -1,0 +1,47 @@
+name: db
+
+on:
+  push:
+    paths:
+      - "db/**"
+      - "authz/validations/**"
+      - "scripts/test-db.sh"
+      - "scripts/relationships-from-validation.py"
+      - ".github/workflows/db.yml"
+  pull_request:
+    paths:
+      - "db/**"
+      - "authz/validations/**"
+      - "scripts/test-db.sh"
+      - "scripts/relationships-from-validation.py"
+      - ".github/workflows/db.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  migrations-and-tests:
+    name: postgres ${{ matrix.postgres }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "18"]   # 16 = minimum supported version
+    services:
+      postgres:
+        image: pgvector/pgvector:pg${{ matrix.postgres }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply migrations and run database tests
+        run: ./scripts/test-db.sh

@@ -15,6 +15,7 @@ relationships: |-
   tenant:acme#member@user:frank
   graph:acme_org#tenant@tenant:acme
   graph:acme_org#browser@tenant:acme#member
+  graph:acme_org#structure_admin@tenant:acme#admin
   node:vp_eng#graph@graph:acme_org
   node:vp_eng#holder@user:priya
   node:eng_mgr_1#graph@graph:acme_org

@@ -155,18 +155,9 @@ Every binding implements the same contract. External agents receive it as JSON o
 
 Rules: claims are the unit of labelling; the parent agent receives child responses only as structured data inside delimited sections (prompt-injection defense).
 
-## 6. Data model (outline)
+## 6. Data model
 
-Postgres, with `tenant_id` and row-level security on every table. The full DDL is a separate design step.
-
-- `tenant`, `app_user`, `chat_identity`
-- `graph` (kind: `CANONICAL | PRIVATE`, owner, anchor_node_id)
-- `node`, `node_edge` (type), `charter_version` (jsonb + embedding), `binding`, `project`, `project_node`
-- `case`, `task`, `response`, `claim` (label, scope), `declassification`
-- `knowledge_source`, `mcp_server`, `llm_provider_config` (secret ref)
-- `policy`, `audit_event` (append-only), `outbox`
-
-Traversals use recursive CTEs (graphs are small). `ltree` is optional for subtree queries.
+Implemented as versioned migrations in [`db/migration/`](../db/migration/) and tested in CI on Postgres 16 and 18. See [`db/README.md`](../db/README.md) for the entity diagram, conventions and how the database enforces tenant isolation, graph invariants, scope, label monotonicity, declassification and private-graph archival. The SpiceDB relationships are derived from it by the `authz_relationships` view.
 
 ## 7. Technology stack (Java)
 

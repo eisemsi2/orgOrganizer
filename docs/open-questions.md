@@ -13,4 +13,4 @@
 | Q7 | Should `DOTTED_LINE` edges grant `ask` or only visibility? | Default: `ask` only. |
 | Q8 | Skip-level default (can a grand-manager ask a leaf node directly?) | Default: allowed, configurable. |
 | Q9 | How are estimates aggregated across nodes (sum, critical path, human judgment)? | Probably human judgment at the aggregating node, assisted by an agent draft. |
-| Q10 | Minimum supported Postgres version | Must support pgvector; likely 16+. |
+| Q10 | ~~Minimum supported Postgres version~~ | **Decided: 16+** with pgvector and btree_gist; CI tests 16 and 18. |

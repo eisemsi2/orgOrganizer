@@ -1,0 +1,172 @@
+# db: Postgres schema
+
+```
+db/
+├── migration/                       # Flyway-style versioned migrations (V<n>__name.sql)
+│   ├── V1__extensions_and_helpers.sql
+│   ├── V2__tenants_and_users.sql
+│   ├── V3__graphs_and_nodes.sql
+│   ├── V4__cases_tasks_responses.sql
+│   ├── V5__audit_and_authz_outbox.sql
+│   ├── V6__authz_relationships_view.sql
+│   └── V7__row_level_security.sql
+└── tests/
+    ├── 00_helpers.sql               # test schema: assertions, deterministic ids, fixture
+    ├── 10_tenancy_and_rls.sql
+    ├── 20_graph_invariants.sql
+    ├── 30_cases_and_flow_control.sql
+    ├── 40_archival_outbox_audit.sql
+    └── mapping/                     # Postgres state -> SpiceDB relationships, compared with authz/validations
+```
+
+**Run the tests:** `./scripts/test-db.sh` with libpq env vars (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`) pointing at a superuser. The script creates a fresh database owned by a **non-superuser** role, then runs migrations and tests as that role. Superusers bypass row-level security, so RLS tests would be meaningless as one. CI (`.github/workflows/db.yml`) runs everything on **Postgres 16 (minimum) and 18**.
+
+Requirements: Postgres ≥ 16 with the `vector` (pgvector) and `btree_gist` extensions. Self-hosted installs: a DBA creates the extensions once if the app role may not.
+
+Background: [docs/authorization-and-privacy.md](../docs/authorization-and-privacy.md), [authz/README.md](../authz/README.md), [ADR-0006](../docs/adr/0006-postgresql.md).
+
+---
+
+## 1. Entity overview
+
+```mermaid
+erDiagram
+    tenants ||--o{ users : has
+    tenants ||--|| graphs : "one canonical"
+    tenants ||--o{ graphs : "private"
+    graphs ||--o{ nodes : contains
+    nodes ||--o{ nodes : parent
+    graphs }o--|| nodes : "anchor (private)"
+    graphs ||--o{ graph_shares : "shared with"
+    nodes ||--o{ node_assignments : "holder / delegate"
+    nodes ||--o{ consult_links : consultable_by
+    nodes ||--o{ charter_versions : versions
+    nodes ||--o| node_bindings : binding
+    nodes ||--o{ node_tools : tools
+    mcp_servers ||--o{ node_tools : provides
+    llm_providers ||--o{ node_bindings : "BYO key"
+    projects ||--o{ project_nodes : members
+    graphs ||--o{ cases : scope
+    nodes ||--o{ cases : origin
+    cases ||--|{ tasks : contains
+    tasks ||--o{ tasks : "parent / caller"
+    tasks ||--o{ responses : produces
+    responses ||--o{ claims : contains
+    responses ||--o| declassifications : "copy of private response"
+    tasks ||--o{ hitl_requests : "asks humans"
+```
+
+Tables: `tenants`, `users`, `chat_identities`, `graphs`, `graph_shares`, `nodes`, `node_assignments`, `consult_links`, `charter_versions`, `llm_providers`, `mcp_servers`, `user_credentials`, `node_bindings`, `node_tools`, `projects`, `project_nodes`, `cases`, `case_shares`, `tasks`, `responses`, `response_shares`, `claims`, `declassifications`, `hitl_requests`, `audit_events`, `authz_outbox`. View: `authz_relationships`.
+
+## 2. Conventions
+
+| Convention | Why |
+|---|---|
+| **Plural table names** | `case` and `user` are reserved words. Plural avoids quoting everywhere. |
+| **App-generated UUIDs** (UUIDv7 recommended), no DB defaults | Time-ordered ids keep indexes compact; the app knows ids before insert (useful for Temporal workflow ids and outbox payloads). Works on Postgres 16 (no `uuidv7()` needed). |
+| **`text` + `CHECK` instead of enum types** | Enum values can't be removed or renamed easily; CHECK constraints change in a normal migration. |
+| **`tenant_id` on every tenant-scoped row + `UNIQUE (tenant_id, id)`** | Enables composite foreign keys, so cross-tenant references are impossible. |
+| **`timestamptz` everywhere** | Unambiguous instants. |
+| **Soft delete for organizational data, hard delete for private data** | Canonical nodes and users are archived/deactivated (history, audit). Archived private graphs are hard-deleted after retention (privacy). |
+| **Secrets never stored**, only `secret_ref` | Keys live in Vault / k8s secrets / an envelope-encrypted store (NFR-17). |
+
+## 3. How the database enforces the rules
+
+Most guarantees are **structural**: the database refuses invalid states regardless of application bugs.
+
+### Tenant isolation (I6)
+- Composite foreign keys `(tenant_id, x_id) → x (tenant_id, id)` make cross-tenant references impossible.
+- **Row-level security** on every tenant-scoped table, `FORCE`d so it applies to the owner role too. The app runs `SET LOCAL app.tenant_id = '<uuid>'` at the start of each transaction. Without it, queries see nothing. The catch-all test fails if any table with a `tenant_id` column lacks forced RLS and a policy.
+- `tenants` has no RLS: background workers iterate tenants and set the context per tenant.
+
+### Graph structure (authz invariants I1–I5)
+| Invariant | Mechanism |
+|---|---|
+| I1 parent in the same graph | Composite FK `(tenant_id, graph_id, parent_id) → nodes (tenant_id, graph_id, id)` |
+| I2 no cycles, depth ≤ 64 | `nodes_check_hierarchy` trigger walks ancestors under a per-graph advisory lock (two concurrent moves can't form a cycle together) |
+| One root per graph | Partial unique index |
+| I3 consult links in one graph | Composite FKs including `graph_id` |
+| I4 canonical graphs have no owner/members | CHECK constraints + `graph_shares_check` trigger |
+| I5 browser/structure_admin only on canonical | Emitted only for `kind = 'canonical'` in `authz_relationships` |
+| One holder at a time, with history | `EXCLUDE USING gist (node_id WITH =, tstzrange(starts_at, ends_at) WITH &&)` |
+| Delegation always expires; never inside private graphs | CHECK + trigger |
+| Private graph anchored at a canonical node the owner holds | `graphs_check_private` trigger; owner/anchor/kind immutable |
+
+### Scope: content can't cross graphs
+A case belongs to one graph. Every task, response and claim carries the same `graph_id`, enforced by composite FKs:
+
+```
+cases (tenant_id, graph_id, id)
+  └─ tasks     FK (tenant_id, graph_id, case_id)          + assignee FK (tenant_id, graph_id, node)
+       └─ responses FK (tenant_id, graph_id, task_id)     + author = assignee FK (tenant_id, task_id, author_node_id)
+            └─ claims FK (tenant_id, graph_id, response_id)
+```
+
+So a canonical case can't assign work to a private node, and a private claim can't sit inside a public response. That holds even if the orchestrator has a bug. Other chain rules: the root task is assigned to the case's origin; a child task's `caller_node_id` **is** its parent task's assignee (composite FK); one submitted response per task; a case's final answer comes from its own scope.
+
+### Information-flow control at the data layer
+`claims_check_derivation` checks every aggregated claim against the claims it was derived from (`derived_from_claim_ids`):
+- all source claims are in the **same scope**
+- the label is **at least as restrictive** as the strictest source (`public < internal < confidential < restricted`)
+- **no sensitivity category is dropped** (`hr`, `compensation`, ...)
+
+The flow guard in the app does the real-time work. This trigger guarantees that labels can only get stricter as content is aggregated.
+
+### Declassification (ADR-0010)
+The only legal way across scopes. `declassifications_check` requires:
+- the source is a response in an **active private** graph
+- the approver is that graph's **owner**
+- the target is a response in the **canonical** graph authored by the private graph's **anchor node**
+
+`source_graph_id` is recorded from the source row, not trusted from input. Records are immutable, and they survive the purge of the private graph (the source reference becomes NULL).
+
+### Private-graph lifecycle (ADR-0016)
+- `archive_orphaned_private_graphs()` archives active private graphs whose owner no longer holds the anchor node, or is deactivated. Retention comes from `tenants.settings.private_graph_retention_days`, default 30.
+- Triggers call it when a holder assignment changes and when a user is deactivated. A scheduled workflow also calls it periodically, to catch hand-overs that were scheduled in advance.
+- `purge_expired_private_graphs()` hard-deletes graphs past retention: cases first, then the graph cascade. Declassified copies and audit events remain.
+- Archived graphs can't be reactivated.
+
+### Audit log
+`audit_events` is append-only: triggers reject UPDATE, DELETE and TRUNCATE. Object references are plain ids (no FKs), so purges never break it. `details` must contain ids, reasons and decisions only, **never private content**.
+
+## 4. SpiceDB synchronization
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant PG as Postgres
+    participant Relay as Outbox relay (Temporal activity)
+    participant SDB as SpiceDB
+    App->>PG: INSERT/UPDATE nodes, assignments, cases...
+    PG->>PG: trigger: INSERT authz_outbox (object_type, object_id)  [same transaction]
+    Relay->>PG: SET app.tenant_id; claim pending rows (FOR UPDATE SKIP LOCKED, not_before <= now())
+    Relay->>PG: SELECT * FROM authz_relationships WHERE resource_type=? AND resource_id=?
+    Relay->>SDB: ReadRelationships(resource filter)
+    Relay->>SDB: WriteRelationships(diff: TOUCH missing, DELETE extra)
+    SDB-->>Relay: ZedToken
+    Relay->>PG: mark processed, store zed_token
+```
+
+- **Syncs state, not events.** An outbox row only says "resync object X". The relay computes the desired relationships from the view at processing time. Out-of-order or duplicate rows are harmless, and a crash mid-way is fixed by the next run.
+- **Full rebuild** = scan `authz_relationships` and diff everything. Useful after a restore or a schema change.
+- **Future-dated assignments** (e.g. OOO cover starting Monday) enqueue a second row with `not_before = starts_at`, because SpiceDB supports expiration but not "valid from".
+- **Expiration** (delegation end, share expiry, archival retention) is passed through as SpiceDB relationship expiration.
+- **Drafts** are not exposed to SpiceDB. Only submitted, superseded or retracted responses get relationships. Drafts are visible only through the related `hitl_requests`.
+- The mapping is tested: `db/tests/mapping/*.sql` builds the orgs of `authz/validations/02` and `06` through normal inserts (and the real archival path), and the output of the view must equal the scenario's relationships **exactly**. The SpiceDB assertions and the Postgres mapping therefore can't drift apart silently.
+
+## 5. Using it from the app (Java, later)
+
+- Every transaction: `SET LOCAL app.tenant_id = ?` first. `SET LOCAL` resets at commit/rollback, so pooled connections don't leak tenant context. Never use plain `SET`.
+- The app role must **not** be a superuser or have `BYPASSRLS`.
+- Use Flyway with `locations = filesystem:db/migration` (or copy into the classpath at build time).
+- Create the outbox row and the business change in the **same** transaction. Triggers already guarantee this.
+
+## 6. Not yet modelled (later migrations)
+
+- **Agent memory / institutional memory** (past answers with embeddings, scoped by graph): needs a decision on the embedding model per tenant and on indexing.
+- **Knowledge sources** beyond MCP tools.
+- **Feedback** (thumbs up/down, corrections) and **shadow-mode agreement metrics**.
+- **Policies** table (limits, SLAs, label rules with tenant → subtree → node inheritance).
+- **Audit log partitioning** (monthly) and a retention path that doesn't violate append-only, e.g. dropping whole old partitions.
+- **GDPR erasure** procedure (anonymize users, purge their private data).
+- Charter JSON Schema (validated in the app; stored in `charter_versions.spec`).

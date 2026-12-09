@@ -3,7 +3,7 @@
 ## Phase 0: Foundations (now)
 - [x] Brainstorm, requirements, initial ADRs
 - [x] SpiceDB schema + assertion tests (`authz/`), validated in CI
-- [ ] Postgres DDL for the core model
+- [x] Postgres schema for the core model (`db/`), tested in CI on Postgres 16 and 18
 - [ ] Gradle multi-module skeleton, CI, Testcontainers setup
 - [ ] Spikes: Temporal Java workflow with a human-signal wait; Slack Bolt interactive approval; MCP Java client against a Jira/GitHub MCP server
 

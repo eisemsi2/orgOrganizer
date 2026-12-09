@@ -2,7 +2,7 @@
 
 > Working name. An org-structure-native framework for adding AI agents and humans-in-the-loop to every level of an organization.
 
-**Status:** design phase, no code yet. Everything here is a proposal under discussion.
+**Status:** design phase. The authorization schema (`authz/`) and Postgres schema (`db/`) exist and are tested in CI; no application code yet.
 
 ## The idea
 

@@ -86,18 +86,20 @@ All permissions are intersected with **tenant membership**.
 
 The schema language can't express these, so Postgres (constraints/triggers) and the graph service enforce them **before** relationships are written:
 
-| # | Invariant | Enforced by |
+| # | Invariant | Enforced by (see [db/README.md](../db/README.md)) |
 |---|---|---|
-| I1 | At most one `parent` per node, in the same graph | `node.parent_id` column + FK + trigger comparing `graph_id` |
-| I2 | No cycles in `parent` | Trigger with recursive CTE on insert/update |
-| I3 | `consultable_by` only within the same graph | Trigger |
-| I4 | Canonical graph never has `owner`/`member` | Check constraint on `graph.kind` + outbox mapper |
-| I5 | `browser`/`structure_admin` only on the canonical graph | Outbox mapper |
-| I6 | No cross-tenant relationships | `tenant_id` on every row + composite FKs `(tenant_id, id)` |
+| I1 | At most one `parent` per node, in the same graph | Single `parent_id` column + composite FK `(tenant_id, graph_id, parent_id)` |
+| I2 | No cycles in `parent` | `nodes_check_hierarchy` trigger under a per-graph advisory lock |
+| I3 | `consultable_by` only within the same graph | Composite FKs including `graph_id` |
+| I4 | Canonical graph never has `owner`/`member` | CHECK constraints + `graph_shares_check` trigger |
+| I5 | `browser`/`structure_admin` only on the canonical graph | Emitted only for canonical graphs by the `authz_relationships` view |
+| I6 | No cross-tenant relationships | Composite FKs `(tenant_id, id)` everywhere + forced row-level security |
+
+The table below is implemented by the `authz_relationships` view (`db/migration/V6__authz_relationships_view.sql`). `db/tests/mapping/` proves that the view emits exactly the relationships of scenarios 02 and 06.
 
 ## 5. Tuple mapping (Postgres → SpiceDB)
 
-Postgres is the source of truth. Each change writes outbox rows in the same transaction, and the outbox relay turns them into relationship writes (`TOUCH` = upsert, `DELETE`).
+Postgres is the source of truth. Triggers write outbox rows ("resync object X") in the same transaction. The relay reads the object's desired relationships from the `authz_relationships` view, diffs them against SpiceDB, and writes `TOUCH`/`DELETE` operations.
 
 | Postgres event | Relationship writes |
 |---|---|
