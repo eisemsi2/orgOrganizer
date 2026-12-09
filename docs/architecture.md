@@ -180,13 +180,24 @@ See [ADR-0011](adr/0011-java-primary-language.md). Library choices are **candida
 | Testing | JUnit 5, Testcontainers (Postgres, SpiceDB), Temporal testing framework, ArchUnit for module boundaries |
 | Packaging | OCI image (Jib or Buildpacks), Docker Compose, Helm |
 
-## 8. Module layout (proposed)
+## 8. Module layout
+
+Current modules (see [ADR-0017](adr/0017-java-build-and-persistence-stack.md)):
 
 ```
 orgorganizer/
-├── platform-core        # domain model, Node Protocol types, ids, labels (no framework deps)
-├── graph                # graph service, charters, projects, outbox
-├── authz                # Authorizer interface + SpiceDB impl + schema & assertions
+├── build-logic/         # convention plugin: Java 25 toolchain, -Werror, JUnit
+├── platform-core/       # typed ids, UUIDv7, sensitivity labels (JDK only)
+├── persistence/         # TenantTransactions (RLS context); packages db/migration for Flyway
+├── authz/               # Authorizer API, SpiceDB client, outbox relay  (+ schema.zed, validations/)
+├── test-support/        # Postgres/SpiceDB for integration tests (env vars or Testcontainers)
+└── app/                 # Spring Boot application, config, relay scheduler, ArchUnit rules
+```
+
+Planned modules, added when they get code:
+
+```
+├── graph                # graph service, charters, projects
 ├── orchestration        # Temporal workflows/activities: case, task, routing, aggregation
 ├── flow-guard           # label checks, redaction, declassification
 ├── bindings             # configured agent, human, integration, A2A, webhook adapters
@@ -194,14 +205,16 @@ orgorganizer/
 ├── tools-mcp            # MCP client, on-behalf-of credential handling
 ├── channel-slack        # Slack adapter
 ├── web-api              # REST API + admin/trace UI backend
-├── app                  # Spring Boot assembly, config, packaging
 └── ee/                  # Enterprise edition modules (ADR-0013), never imported by core
-    ├── license          # offline signed license verification
-    ├── channel-teams
-    ├── identity-saml-scim
-    ├── hris-import
-    ├── policy-editor
-    └── analytics
+    ├── license, channel-teams, identity-saml-scim, hris-import, policy-editor, analytics
 ```
 
-Module boundaries are enforced with ArchUnit. Everything ships as one deployable ([ADR-0012](adr/0012-modular-monolith.md)); Temporal workers can be scaled out as separate replicas of the same image with a different profile.
+Boundaries enforced by ArchUnit (`app/src/test/.../ArchitectureTest.java`):
+- `platform-core` depends only on the JDK
+- only `authz.spicedb` may use SpiceDB, gRPC or protobuf types
+- the `authz` API package doesn't depend on its implementations
+- `persistence` doesn't depend on `authz`
+- only `app` uses Spring Boot
+- nothing outside `ee` depends on `ee`
+
+Everything ships as one deployable ([ADR-0012](adr/0012-modular-monolith.md)); Temporal workers will scale out as separate replicas of the same image with a different profile.
