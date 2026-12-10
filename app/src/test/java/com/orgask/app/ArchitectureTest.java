@@ -48,6 +48,19 @@ class ArchitectureTest {
                     "..orgask.persistence..", "..orgask.app..");
 
     @ArchTest
+    static final ArchRule onlyTheLlmModuleUsesTheOpenAiSdk = noClasses()
+            .that().resideOutsideOfPackage("..orgask.llm..")
+            .should().dependOnClassesThat().resideInAPackage("com.openai..")
+            .because("provider SDK types stay behind LlmClient, so providers can be swapped (ADR-0019)");
+
+    @ArchTest
+    static final ArchRule llmModuleDependsOnNoOtherModule = noClasses()
+            .that().resideInAPackage("..orgask.llm..")
+            .should().dependOnClassesThat().resideInAnyPackage("..orgask.authz..", "..orgask.orchestration..",
+                    "..orgask.persistence..", "..orgask.graph..", "..orgask.app..")
+            .because("the llm module only talks to models; callers decide what to ask and what to do with answers");
+
+    @ArchTest
     static final ArchRule persistenceDoesNotDependOnAuthz = noClasses()
             .that().resideInAPackage("..orgask.persistence..")
             .should().dependOnClassesThat().resideInAPackage("..orgask.authz..");

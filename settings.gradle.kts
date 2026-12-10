@@ -19,6 +19,7 @@ include(
     "persistence",
     "authz",
     "graph",
+    "llm",
     "orchestration",
     "test-support",
     "app",

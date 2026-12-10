@@ -6,6 +6,7 @@ spring-boot = "4.2.0"
 authzed = "1.6.0"
 archunit = "1.5.1"
 temporal = "1.42.0"
+openai = "5.0.1"
 
 [libraries]
 spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -30,6 +31,10 @@ logback-classic = { module = "ch.qos.logback:logback-classic" }
 
 temporal-sdk = { module = "io.temporal:temporal-sdk", version.ref = "temporal" }
 temporal-testing = { module = "io.temporal:temporal-testing", version.ref = "temporal" }
+
+# LLM access over OpenAI-compatible Chat Completions (ADR-0019); used only by the llm module.
+openai-java = { module = "com.openai:openai-java", version.ref = "openai" }
+jackson2-databind = { module = "com.fasterxml.jackson.core:jackson-databind" }
 
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }

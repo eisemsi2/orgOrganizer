@@ -9,6 +9,7 @@ dependencies {
     implementation(project(":persistence"))
     implementation(project(":authz"))
     implementation(project(":graph"))
+    implementation(project(":llm"))
     implementation(project(":orchestration"))
 
     implementation(libs.spring.boot.starter.webmvc)
