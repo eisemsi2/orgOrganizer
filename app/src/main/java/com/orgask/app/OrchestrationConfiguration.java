@@ -8,6 +8,11 @@ import com.orgask.orchestration.agents.UnavailableAgentAnswerer;
 import com.orgask.orchestration.aggregation.Aggregator;
 import com.orgask.orchestration.notify.HumanTaskNotifier;
 import com.orgask.orchestration.notify.LoggingHumanTaskNotifier;
+import com.orgask.llm.EnvSecretResolver;
+import com.orgask.llm.OpenAiCompatibleLlmClient;
+import com.orgask.llm.SecretResolver;
+import com.orgask.orchestration.models.ModelClients;
+import com.orgask.orchestration.models.Routers;
 import com.orgask.orchestration.routing.RuleBasedRouter;
 import com.orgask.orchestration.workflow.CaseActivitiesImpl;
 import com.orgask.orchestration.workflow.OrchestrationWorker;
@@ -46,6 +51,22 @@ class OrchestrationConfiguration {
     }
 
     @Bean
+    SecretResolver secretResolver() {
+        return EnvSecretResolver.system();
+    }
+
+    @Bean
+    ModelClients modelClients(SecretResolver secrets, LlmProperties properties) {
+        return new ModelClients(secrets,
+                endpoint -> new OpenAiCompatibleLlmClient(endpoint, properties.timeout(), properties.maxRetries()));
+    }
+
+    @Bean
+    Routers routers(ModelClients clients) {
+        return new Routers(clients, new RuleBasedRouter());
+    }
+
+    @Bean
     AgentAnswerer agentAnswerer() {
         return new UnavailableAgentAnswerer();
     }
@@ -56,9 +77,9 @@ class OrchestrationConfiguration {
     }
 
     @Bean
-    CaseActivitiesImpl caseActivities(TenantTransactions transactions, Authorizer authorizer, AgentAnswerer agents,
-            HumanTaskNotifier notifier) {
-        return new CaseActivitiesImpl(transactions, authorizer, new RuleBasedRouter(), new Aggregator(), agents, notifier);
+    CaseActivitiesImpl caseActivities(TenantTransactions transactions, Authorizer authorizer, Routers routers,
+            AgentAnswerer agents, HumanTaskNotifier notifier) {
+        return new CaseActivitiesImpl(transactions, authorizer, routers, new Aggregator(), agents, notifier);
     }
 
     @Bean

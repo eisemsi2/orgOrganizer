@@ -14,6 +14,10 @@ import com.orgask.core.Uuid7;
 import com.orgask.orchestration.agents.AgentAnswer;
 import com.orgask.orchestration.aggregation.Aggregator;
 import com.orgask.orchestration.notify.HumanTaskNotice;
+import com.orgask.llm.EnvSecretResolver;
+import com.orgask.llm.LlmRequest;
+import com.orgask.orchestration.models.ModelClients;
+import com.orgask.orchestration.models.Routers;
 import com.orgask.orchestration.routing.RuleBasedRouter;
 import com.orgask.orchestration.workflow.CaseActivitiesImpl;
 import com.orgask.orchestration.workflow.CaseLimits;
@@ -74,6 +78,9 @@ class CaseFlowIT {
     private CaseService cases;
     private HumanTaskService humans;
     private final Queue<HumanTaskNotice> notices = new ConcurrentLinkedQueue<>();
+    /** The routing model, used once a test sets a router model on the tenant's provider; delegates to nobody by default. */
+    private final FakeLlmClient routingModel = FakeLlmClient.answering(Map.of("action", "decline", "targets", List.of(),
+            "reason", "unscripted"));
 
     @BeforeAll
     static void connect() {
@@ -100,8 +107,10 @@ class CaseFlowIT {
         }
 
         temporal = TestWorkflowEnvironment.newInstance();
+        ModelClients modelClients = new ModelClients(new EnvSecretResolver(Map.of("TEST_LLM_KEY", "sk-test")::get),
+                endpoint -> routingModel);
         OrchestrationWorker.register(temporal.getWorkerFactory(), new CaseActivitiesImpl(transactions, spiceDb,
-                new RuleBasedRouter(), new Aggregator(),
+                new Routers(modelClients, new RuleBasedRouter()), new Aggregator(),
                 request -> new AgentAnswer(false, "3 services, 2 engineers on call.", Optional.of(new BigDecimal("0.80")),
                         Optional.of("fake-model"), List.of(new ClaimDraft("2 engineers on call", SensitivityLabel.CONFIDENTIAL,
                                 List.of("hr"), List.of(Map.of("type", "mcp", "server", "pagerduty")), List.of()))),
@@ -299,6 +308,118 @@ class CaseFlowIT {
                 .isInstanceOf(ConflictException.class);
     }
 
+    // ------------------------------------------------------------------ LLM routing (ADR-0019)
+
+    @Test
+    void withoutARouterModelRoutingStaysRuleBased() {
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Release blockers?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(routingModel.requests()).isEmpty();
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).tasks())
+                .filteredOn(t -> t.nodeTitle().equals("vp_eng")).singleElement()
+                .satisfies(t -> {
+                    assertThat(t.router()).isEqualTo("rule-based-v0");
+                    assertThat(t.routingModel()).isNull();
+                });
+    }
+
+    @Test
+    void aRouterModelAsksOnlyTheChosenReportsWithTailoredQuestions() {
+        useRouterModel("muse-ember-1.1");
+        routingModel.answer(request -> {
+            if (offers(request, "vp_eng")) {
+                return delegate(Map.of("vp_eng", "Is engineering ready for Friday's launch?"), "Launch readiness is engineering.");
+            }
+            return delegate(Map.of("frontend_lead", "Is the web app ready for Friday's launch?"), "Only the web app ships.");
+        });
+
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                CaseLimits.defaults());
+        answer("carol", "Yes, the web app is ready.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        CaseView view = cases.view(org.tenant(), org.user("maya"), caseId);
+        assertThat(view.tasks()).extracting(CaseView.TaskView::nodeTitle, CaseView.TaskView::question)
+                .containsExactlyInAnyOrder(
+                        tuple("ceo", "Is the launch on track?"),
+                        tuple("vp_eng", "Is engineering ready for Friday's launch?"),
+                        tuple("frontend_lead", "Is the web app ready for Friday's launch?"));
+        assertThat(view.tasks()).filteredOn(t -> t.depth() < 2).allSatisfy(t -> {
+            assertThat(t.router()).isEqualTo("llm");
+            assertThat(t.routingModel()).isEqualTo("muse-ember-1.1");
+            assertThat(t.routingReason()).startsWith("LLM router:");
+        });
+        assertThat(view.finalAnswer()).contains("Yes, the web app is ready.");
+        assertThat(humans.inbox(org.tenant(), org.user("sam"))).isEmpty();
+        assertThat(org.query("""
+                select (routing_decision -> 'usage' ->> 'input_tokens')::int as input_tokens
+                from tasks where case_id = ? and depth = 0""", caseId))
+                .singleElement().satisfies(row -> assertThat(row.get("input_tokens")).isEqualTo(100));
+        // The model was asked for the reports of each node, never for nodes outside them.
+        assertThat(routingModel.requests()).hasSize(2);
+    }
+
+    @Test
+    void aRouterModelCannotBypassTheHopCheck() {
+        useRouterModel("muse-ember-1.1");
+        org.run(jdbc -> org.node(jdbc, "vp_new", "ceo", "zoe"));   // unknown to SpiceDB: the hop check refuses it
+        routingModel.answer(request -> delegate(Map.of("vp_new", "Headcount?", "vp_sales", "Sales headcount?"), "Both."));
+
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Headcount?",
+                new CaseLimits(1, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        answer("sam", "Sales: 6.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        CaseView view = cases.view(org.tenant(), org.user("maya"), caseId);
+        assertThat(view.tasks()).extracting(CaseView.TaskView::nodeTitle).containsExactlyInAnyOrder("ceo", "vp_sales");
+        assertThat(view.tasks()).filteredOn(t -> t.nodeTitle().equals("ceo")).singleElement()
+                .satisfies(t -> assertThat(t.routingReason()).contains("1 refused by authorization"));
+        assertThat(humans.inbox(org.tenant(), org.user("zoe"))).isEmpty();
+    }
+
+    @Test
+    void aMisconfiguredRouterFallsBackToRulesAndSaysWhy() {
+        useRouterModel("muse-ember-1.1");
+        org.run(jdbc -> jdbc.sql("update llm_providers set secret_ref = 'env:MISSING_KEY'").update());
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Release blockers?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(routingModel.requests()).isEmpty();
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).tasks())
+                .filteredOn(t -> t.nodeTitle().equals("vp_eng")).singleElement()
+                .satisfies(t -> {
+                    assertThat(t.router()).isEqualTo("rule-based-v0");
+                    assertThat(t.routingReason()).startsWith("LLM router unavailable (configuration)")
+                            .contains("asks all 2 direct reports");
+                });
+    }
+
+    private void useRouterModel(String model) {
+        org.run(jdbc -> jdbc.sql("update llm_providers set router_model = ?").param(model).update());
+    }
+
+    /** Whether the routing request offers {@code node} as a candidate (the schema lists the candidate ids). */
+    @SuppressWarnings("unchecked")
+    private boolean offers(LlmRequest request, String node) {
+        Map<String, Object> properties = (Map<String, Object>) request.output().schema().get("properties");
+        Map<String, Object> items = (Map<String, Object>) ((Map<String, Object>) properties.get("targets")).get("items");
+        Map<String, Object> nodeId = (Map<String, Object>) ((Map<String, Object>) items.get("properties")).get("nodeId");
+        return ((List<Object>) nodeId.get("enum")).contains(org.id(node).toString());
+    }
+
+    private Map<String, Object> delegate(Map<String, String> questions, String reason) {
+        List<Map<String, Object>> targets = questions.entrySet().stream()
+                .map(e -> Map.<String, Object>of("nodeId", org.id(e.getKey()).toString(), "question", e.getValue()))
+                .toList();
+        return Map.of("action", "delegate", "targets", targets, "reason", reason);
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private void answer(String person, String text) {
@@ -347,7 +468,7 @@ class CaseFlowIT {
                 }
                 jdbc.sql("insert into graphs (id, tenant_id, kind, name) values (?, ?, 'canonical', 'Acme')")
                         .params(org.id("acme_org"), tenant.value()).update();
-                jdbc.sql("insert into llm_providers (id, tenant_id, name, api_style, secret_ref) values (?, ?, 'test', 'anthropic', 'env:NONE')")
+                jdbc.sql("insert into llm_providers (id, tenant_id, name, api_style, base_url, secret_ref) values (?, ?, 'test', 'openai_compatible', 'http://llm.test/v1', 'env:TEST_LLM_KEY')")
                         .params(org.id("llm"), tenant.value()).update();
                 org.node(jdbc, "ceo", null, "maya");
                 org.node(jdbc, "vp_eng", "ceo", "priya");

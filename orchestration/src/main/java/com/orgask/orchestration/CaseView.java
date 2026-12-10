@@ -24,16 +24,23 @@ public record CaseView(
         tasks = List.copyOf(tasks);
     }
 
-    /** One node's work in the case. {@code routingReason} explains the routing decision (NFR-14). */
+    /**
+     * One node's work in the case. {@code question} is what this node was asked: the tailored sub-question when an LLM
+     * router delegated (FR-B3). {@code router}, {@code routingModel} and {@code routingReason} explain the routing
+     * decision (NFR-14).
+     */
     public record TaskView(
             UUID id,
             UUID parentTaskId,
             UUID nodeId,
             String nodeTitle,
             int depth,
+            String question,
             String state,
             String routingAction,
             String routingReason,
+            String router,
+            String routingModel,
             String answer,
             String answerKind,
             String producedBy) {}

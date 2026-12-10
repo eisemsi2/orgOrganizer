@@ -21,6 +21,10 @@ import com.orgask.orchestration.aggregation.Aggregator;
 import com.orgask.orchestration.aggregation.ChildResult;
 import com.orgask.orchestration.notify.HumanTaskNotice;
 import com.orgask.orchestration.notify.HumanTaskNotifier;
+import com.orgask.orchestration.models.LlmProviderQueries;
+import com.orgask.orchestration.models.ProviderConfig;
+import com.orgask.orchestration.models.Routers;
+import com.orgask.orchestration.routing.Routed;
 import com.orgask.orchestration.routing.Router;
 import com.orgask.orchestration.routing.RoutingContext;
 import com.orgask.orchestration.routing.RoutingDecision;
@@ -54,17 +58,18 @@ public final class CaseActivitiesImpl implements CaseActivities {
 
     private final TenantTransactions transactions;
     private final Authorizer authorizer;
-    private final Router router;
+    private final Routers routers;
     private final Aggregator aggregator;
     private final AgentAnswerer agents;
     private final HumanTaskNotifier notifier;
     private final OrgGraphQueries graph = new OrgGraphQueries();
+    private final LlmProviderQueries providers = new LlmProviderQueries();
 
-    public CaseActivitiesImpl(TenantTransactions transactions, Authorizer authorizer, Router router,
+    public CaseActivitiesImpl(TenantTransactions transactions, Authorizer authorizer, Routers routers,
             Aggregator aggregator, AgentAnswerer agents, HumanTaskNotifier notifier) {
         this.transactions = Objects.requireNonNull(transactions);
         this.authorizer = Objects.requireNonNull(authorizer);
-        this.router = Objects.requireNonNull(router);
+        this.routers = Objects.requireNonNull(routers);
         this.aggregator = Objects.requireNonNull(aggregator);
         this.agents = Objects.requireNonNull(agents);
         this.notifier = Objects.requireNonNull(notifier);
@@ -75,36 +80,40 @@ public final class CaseActivitiesImpl implements CaseActivities {
     @Override
     public RouteResult route(TaskInput input) {
         TenantId tenant = new TenantId(input.tenantId());
-        Planned planned = transactions.inTenant(tenant, tx -> {
+        // 1. Read everything routing needs, then let go of the transaction: the router may call a model.
+        RoutingInput prepared = transactions.inTenant(tenant, tx -> {
             Task task = task(tx, input.taskId());
             if (task.routed()) {
-                return new Planned(task, null, null);
+                return new RoutingInput(task, null, Optional.empty());
             }
-            RoutingContext context = routingContext(tx, task, input);
-            return new Planned(task, context, router.route(context).decision());
+            return new RoutingInput(task, routingContext(tx, task, input), providers.routerProvider(tx));
         });
-        if (planned.decision() == null) {
-            return transactions.inTenant(tenant, tx -> storedRoute(tx, planned.task()));
+        if (prepared.context() == null) {
+            return transactions.inTenant(tenant, tx -> storedRoute(tx, prepared.task()));
         }
 
-        RoutingDecision decision = planned.decision();
+        // 2. Decide, with no transaction open.
+        Router router = routers.forProvider(prepared.routerProvider());
+        Routed routed = router.route(prepared.context());
+        RoutingDecision decision = routed.decision();
         if (decision instanceof RoutingDecision.Delegate delegate) {
-            // Hop check (ADR-0008): a node only accepts tasks from nodes allowed to give it work.
+            // Hop check (ADR-0008): a node only accepts tasks from nodes allowed to give it work. Whatever chose the
+            // targets (rules or a model), every one of them is authorized here.
             List<RoutingDecision.Target> accepted = delegate.targets().stream()
                     .filter(target -> authorizer.check(ObjectRef.of("node", target.nodeId()), "accept_task_from",
-                            SubjectRef.node(planned.task().assigneeNode()), Consistency.fullyConsistent()))
+                            SubjectRef.node(prepared.task().assigneeNode()), Consistency.fullyConsistent()))
                     .toList();
             if (accepted.isEmpty()) {
-                RoutingContext leaf = planned.context().withoutCandidates();
-                RoutingDecision fallback = router.route(leaf).decision();
-                decision = withReason(fallback, "no report accepts tasks from this node; " + fallback.reason());
+                RoutingDecision fallback = router.route(prepared.context().withoutCandidates()).decision();
+                decision = withReason(fallback, "no chosen report accepts tasks from this node; " + fallback.reason());
             } else if (accepted.size() < delegate.targets().size()) {
                 decision = new RoutingDecision.Delegate(accepted, delegate.reason() + "; %d refused by authorization"
                         .formatted(delegate.targets().size() - accepted.size()));
             }
         }
 
-        RoutingDecision chosen = decision;
+        // 3. Store, unless a retry of this activity got there first.
+        Routed chosen = new Routed(decision, routed.router(), routed.model(), routed.usage());
         return transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
             if (task.routed()) {
@@ -140,7 +149,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
         };
     }
 
-    private RouteResult storeRoute(JdbcClient tx, TenantId tenant, Task task, TaskInput input, RoutingDecision decision) {
+    private RouteResult storeRoute(JdbcClient tx, TenantId tenant, Task task, TaskInput input, Routed routed) {
+        RoutingDecision decision = routed.decision();
         long sla = 0;
         List<UUID> children = List.of();
         UUID requestId = null;
@@ -173,14 +183,18 @@ public final class CaseActivitiesImpl implements CaseActivities {
         }
         tx.sql("""
                         update tasks
-                        set routing_decision = jsonb_build_object('router', 'rule-based-v0', 'action', ?, 'reason', ?, 'sla_ms', ?),
+                        set routing_decision = jsonb_build_object('router', ?::text, 'model', ?::text, 'action', ?::text,
+                                'reason', ?::text, 'sla_ms', ?::bigint, 'usage', jsonb_build_object(
+                                'input_tokens', ?::bigint, 'output_tokens', ?::bigint, 'reasoning_tokens', ?::bigint)),
                             state = ?, updated_at = now()
                         where id = ?
                         """)
-                .params(action, decision.reason(), sla, state, task.id())
+                .params(routed.router(), routed.model().orElse(null), action, decision.reason(), sla,
+                        routed.usage().inputTokens(), routed.usage().outputTokens(), routed.usage().reasoningTokens(),
+                        state, task.id())
                 .update();
         audit(tx, tenant, "system", null, task.assigneeNode(), "task.routed", "task", task.id(),
-                Map.of("action", action, "reason", decision.reason()));
+                Map.of("action", action, "router", routed.router(), "reason", decision.reason()));
         return new RouteResult(action, decision.reason(), task.assigneeNode(), children, requestId, sla);
     }
 
@@ -512,7 +526,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
         }
     }
 
-    private record Planned(Task task, RoutingContext context, RoutingDecision decision) {}
+    private record RoutingInput(Task task, RoutingContext context, Optional<ProviderConfig> routerProvider) {}
 
     private static final String TASK_QUERY = """
             select t.id, t.case_id, t.graph_id, t.assignee_node_id, t.question, c.asker_user_id,
