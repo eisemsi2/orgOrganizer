@@ -10,13 +10,15 @@ db/
 │   ├── V5__audit_and_authz_outbox.sql
 │   ├── V6__authz_relationships_view.sql
 │   ├── V7__row_level_security.sql
-│   └── V8__system_produced_responses.sql   # produced_by = 'system' for v0 aggregation
+│   ├── V8__system_produced_responses.sql   # produced_by = 'system' for v0 aggregation
+│   └── V9__llm_router_model.sql            # llm_providers.router_model: at most one routing model per tenant (ADR-0019)
 └── tests/
     ├── 00_helpers.sql               # test schema: assertions, deterministic ids, fixture
     ├── 10_tenancy_and_rls.sql
     ├── 20_graph_invariants.sql
     ├── 30_cases_and_flow_control.sql
     ├── 40_archival_outbox_audit.sql
+    ├── 50_llm_providers.sql         # one routing model per tenant, isolated by RLS
     └── mapping/                     # Postgres state -> SpiceDB relationships, compared with authz/validations
 ```
 

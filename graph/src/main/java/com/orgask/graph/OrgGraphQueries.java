@@ -43,7 +43,7 @@ public final class OrgGraphQueries {
     /** The node's binding; nodes without one are bound to their human holder. */
     public NodeBinding binding(JdbcClient tx, UUID nodeId) {
         return tx.sql("""
-                        select kind, autonomy_level, (extract(epoch from sla) * 1000)::bigint as sla_ms, model
+                        select kind, autonomy_level, (extract(epoch from sla) * 1000)::bigint as sla_ms, llm_provider_id, model
                         from node_bindings where node_id = ?
                         """)
                 .param(nodeId)
@@ -51,6 +51,7 @@ public final class OrgGraphQueries {
                         BindingKind.fromDbValue(rs.getString("kind")),
                         rs.getInt("autonomy_level"),
                         Optional.ofNullable(rs.getObject("sla_ms", Long.class)).map(Duration::ofMillis),
+                        Optional.ofNullable(rs.getObject("llm_provider_id", UUID.class)),
                         Optional.ofNullable(rs.getString("model"))))
                 .optional()
                 .orElseGet(NodeBinding::human);

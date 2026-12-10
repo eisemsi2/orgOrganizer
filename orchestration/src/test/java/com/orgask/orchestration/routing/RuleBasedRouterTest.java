@@ -89,7 +89,7 @@ class RuleBasedRouterTest {
     }
 
     private static NodeBinding binding(BindingKind kind) {
-        return new NodeBinding(kind, 0, Optional.empty(), Optional.empty());
+        return new NodeBinding(kind, 0, Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     private static GraphNode node(String title) {
