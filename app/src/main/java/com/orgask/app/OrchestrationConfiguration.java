@@ -4,7 +4,7 @@ import com.orgask.authz.Authorizer;
 import com.orgask.orchestration.CaseService;
 import com.orgask.orchestration.HumanTaskService;
 import com.orgask.orchestration.agents.AgentAnswerer;
-import com.orgask.orchestration.agents.UnavailableAgentAnswerer;
+import com.orgask.orchestration.agents.LlmAgentAnswerer;
 import com.orgask.orchestration.aggregation.Aggregator;
 import com.orgask.orchestration.notify.HumanTaskNotifier;
 import com.orgask.orchestration.notify.LoggingHumanTaskNotifier;
@@ -67,8 +67,8 @@ class OrchestrationConfiguration {
     }
 
     @Bean
-    AgentAnswerer agentAnswerer() {
-        return new UnavailableAgentAnswerer();
+    AgentAnswerer agentAnswerer(ModelClients clients) {
+        return new LlmAgentAnswerer(clients::client);
     }
 
     @Bean

@@ -10,6 +10,7 @@ import com.orgask.core.Uuid7;
 import com.orgask.graph.GraphNode;
 import com.orgask.graph.NodeBinding;
 import com.orgask.graph.OrgGraphQueries;
+import com.orgask.llm.TokenUsage;
 import com.orgask.orchestration.ClaimDraft;
 import com.orgask.orchestration.Json;
 import com.orgask.orchestration.StoredClaim;
@@ -345,9 +346,10 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 return new Prepared(existing, null);
             }
             GraphNode node = graph.node(tx, task.assigneeNode()).orElseThrow();
+            NodeBinding binding = graph.binding(tx, node.id());
+            Optional<ProviderConfig> provider = binding.llmProviderId().flatMap(id -> providers.provider(tx, id));
             return new Prepared(Optional.empty(), new AgentRequest(input.tenantId(), task.caseId(), task.id(), node.id(),
-                    node.title(), graph.charterSummary(tx, node.id()), graph.binding(tx, node.id()).model(),
-                    task.question()));
+                    node.title(), graph.charterSummary(tx, node.id()), binding.model(), provider, task.question()));
         });
         if (prepared.done().isPresent()) {
             return prepared.done().get();
@@ -364,6 +366,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
             String kind = answer.declined() ? "declined" : "answer";
             UUID responseId = insertResponse(tx, tenant, task, kind, answer.text(), "agent", null,
                     answer.confidence().orElse(null), answer.model().orElse(null));
+            recordCost(tx, responseId, answer.usage());
             if (!answer.declined()) {
                 List<ClaimDraft> claims = answer.claims().isEmpty()
                         ? List.of(new ClaimDraft(answer.text(), SensitivityLabel.INTERNAL, List.of(),
@@ -578,6 +581,20 @@ public final class CaseActivitiesImpl implements CaseActivities {
                         confidence, producedBy, approvedBy, model)
                 .update();
         return id;
+    }
+
+    /** Token usage of a model-produced response, for cost attribution (FR-B6 cost, open question Q14). */
+    private static void recordCost(JdbcClient tx, UUID responseId, TokenUsage usage) {
+        if (usage.equals(TokenUsage.NONE)) {
+            return;
+        }
+        tx.sql("""
+                        update responses set cost = jsonb_build_object('input_tokens', ?::bigint,
+                                'output_tokens', ?::bigint, 'reasoning_tokens', ?::bigint)
+                        where id = ?
+                        """)
+                .params(usage.inputTokens(), usage.outputTokens(), usage.reasoningTokens(), responseId)
+                .update();
     }
 
     private static void insertClaims(JdbcClient tx, TenantId tenant, UUID graphId, UUID responseId, List<ClaimDraft> claims) {
