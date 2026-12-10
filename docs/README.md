@@ -11,6 +11,8 @@ Suggested reading order:
 7. [roadmap.md](roadmap.md)
 8. [open-questions.md](open-questions.md)
 
+Hands-on guides, one per milestone: [try-it/llm-routing-and-agents.md](try-it/llm-routing-and-agents.md).
+
 ## Architecture Decision Records
 
 Decisions are recorded as ADRs in [adr/](adr/) using [the template](adr/0000-template.md). An ADR is never edited after it's accepted. To change a decision, write a new ADR that supersedes the old one.

@@ -150,3 +150,6 @@ Live check (opt-in):
   responses. For company-internal data that is a privacy risk. Nothing blocks them yet; see open question Q13.
 - **Follow-ups:** pgvector shortlist for large teams, LLM aggregation (FR-B4), cost limits per case (FR-B6), hybrid
   draft-and-approve (FR-C2), MCP tools for agents (FR-E3), and an Anthropic Messages adapter if a tenant needs it.
+
+Try it by hand: [docs/try-it/llm-routing-and-agents.md](../try-it/llm-routing-and-agents.md). Live check against the real API:
+`LlmLiveIT` (opt-in with `ORGASK_LIVE_LLM=true` and `MODEL_API_KEY`, skipped otherwise and in CI).
