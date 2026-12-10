@@ -35,3 +35,4 @@ Decisions are recorded as ADRs in [adr/](adr/) using [the template](adr/0000-tem
 | [0016](adr/0016-private-graph-archival.md) | Archive private graphs when the owner leaves the anchor node | Accepted |
 | [0017](adr/0017-java-build-and-persistence-stack.md) | Java build layout and persistence stack | Accepted |
 | [0018](adr/0018-case-flow-v0.md) | Case flow v0: workflows, deterministic routing, first API | Accepted |
+| [0019](adr/0019-llm-routing-and-agents.md) | LLM routing and agent answers via OpenAI-compatible Chat Completions | Proposed |

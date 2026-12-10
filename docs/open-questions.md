@@ -14,3 +14,5 @@
 | Q8 | Skip-level default (can a grand-manager ask a leaf node directly?) | Default: allowed, configurable. |
 | Q9 | How are estimates aggregated across nodes (sum, critical path, human judgment)? | Probably human judgment at the aggregating node, assisted by an agent draft. |
 | Q10 | ~~Minimum supported Postgres version~~ | **Decided: 16+** with pgvector and btree_gist; CI tests 16 and 18. |
+| Q13 | Should providers' "contributor" models (e.g. Meta `*-contributor`, where the provider trains on prompts and responses) be blocked, or allowed as an explicit tenant opt-in? | Not handled yet (user decision 2026-12-10); see [ADR-0019](adr/0019-llm-routing-and-agents.md). |
+| Q14 | Per-case cost limit (FR-B6): budget unit, who sets it, what happens when it is reached | Token usage is recorded per response from ADR-0019; limits come later. |
