@@ -29,6 +29,25 @@ class ArchitectureTest {
             .should().dependOnClassesThat().resideInAnyPackage("..authz.sync..", "..authz.spicedb..");
 
     @ArchTest
+    static final ArchRule temporalStaysInOrchestration = noClasses()
+            .that().resideOutsideOfPackages("..orgask.orchestration..", "..orgask.app")
+            .should().dependOnClassesThat().resideInAPackage("io.temporal..")
+            .because("workflows are an implementation detail of orchestration (ADR-0007)");
+
+    @ArchTest
+    static final ArchRule orchestrationApiIsFreeOfTemporalExceptWiring = noClasses()
+            .that().resideInAnyPackage("..orchestration.routing..", "..orchestration.aggregation..",
+                    "..orchestration.agents..", "..orchestration.notify..")
+            .should().dependOnClassesThat().resideInAnyPackage("io.temporal..", "..orchestration.workflow..")
+            .because("routing, aggregation, agents and notifiers are plain code, testable without Temporal");
+
+    @ArchTest
+    static final ArchRule graphReadModelDependsOnNoOtherModule = noClasses()
+            .that().resideInAPackage("..orgask.graph..")
+            .should().dependOnClassesThat().resideInAnyPackage("..orgask.authz..", "..orgask.orchestration..",
+                    "..orgask.persistence..", "..orgask.app..");
+
+    @ArchTest
     static final ArchRule persistenceDoesNotDependOnAuthz = noClasses()
             .that().resideInAPackage("..orgask.persistence..")
             .should().dependOnClassesThat().resideInAPackage("..orgask.authz..");

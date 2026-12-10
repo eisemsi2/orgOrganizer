@@ -28,6 +28,13 @@ orgask:
     endpoint: ${ORGASK_SPICEDB_ENDPOINT:localhost:50051}
     preshared-key: ${ORGASK_SPICEDB_KEY:}
     plaintext: ${ORGASK_SPICEDB_PLAINTEXT:false}
+  temporal:
+    target: ${ORGASK_TEMPORAL_TARGET:localhost:7233}
+    namespace: ${ORGASK_TEMPORAL_NAMESPACE:default}
+  security:
+    dev-identity:
+      # DEVELOPMENT ONLY: trusts X-OrgAsk-Tenant / X-OrgAsk-User headers. Replaced by OIDC.
+      enabled: ${ORGASK_DEV_IDENTITY:false}
   authz:
     relay:
       interval: 2s

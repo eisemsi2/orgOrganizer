@@ -11,6 +11,9 @@ import com.orgask.core.TenantId;
 import com.orgask.core.Uuid7;
 import com.orgask.persistence.TenantTransactions;
 import com.orgask.testsupport.TestInfrastructure;
+import io.temporal.testserver.TestServer;
+import java.io.IOException;
+import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -18,24 +21,41 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
-/** Boots the whole application against real Postgres and SpiceDB. */
+/**
+ * Boots the whole application against real Postgres and SpiceDB, and Temporal's test server listening on a
+ * real port (so the production client and worker wiring is used, with real time).
+ */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Timeout(60)
 class ApplicationIT {
 
+    private static int temporalPort;
+
     @BeforeAll
-    static void requireInfrastructure() {
+    static void requireInfrastructure() throws IOException {
         // Skips the class (or fails in CI) before the Spring context starts if there is no infrastructure.
         TestInfrastructure.database();
         TestInfrastructure.spiceDb();
+        if (temporalPort == 0) {
+            try (ServerSocket socket = new ServerSocket(0)) {
+                temporalPort = socket.getLocalPort();
+            }
+            // Lives as long as the JVM, like the cached Spring context that uses it.
+            TestServer.createPortBoundServer(temporalPort, true);
+        }
     }
 
     @DynamicPropertySource
@@ -47,7 +67,12 @@ class ApplicationIT {
         registry.add("orgask.spicedb.preshared-key", () -> TestInfrastructure.spiceDb().presharedKey());
         registry.add("orgask.spicedb.plaintext", () -> "true");
         registry.add("orgask.authz.relay.interval", () -> "200ms");
+        registry.add("orgask.temporal.target", () -> "localhost:" + temporalPort);
+        registry.add("orgask.security.dev-identity.enabled", () -> "true");
     }
+
+    private final HttpClient http = HttpClient.newHttpClient();
+    private final JsonMapper json = JsonMapper.builder().build();
 
     @Autowired
     Environment environment;
@@ -66,10 +91,7 @@ class ApplicationIT {
 
     @Test
     void healthEndpointIsUp() throws Exception {
-        String port = environment.getRequiredProperty("local.server.port");
-        HttpResponse<String> response = HttpClient.newHttpClient().send(
-                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/actuator/health")).build(),
-                HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = send(HttpRequest.newBuilder(url("/actuator/health")));
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.body()).contains("\"status\":\"UP\"");
     }
@@ -77,41 +99,152 @@ class ApplicationIT {
     @Test
     void migrationsAndSchemaAreApplied() {
         long migrations = jdbc.sql("select count(*) from flyway_schema_history where success").query(Long.class).single();
-        assertThat(migrations).isGreaterThanOrEqualTo(7);
+        assertThat(migrations).isGreaterThanOrEqualTo(8);
         assertThat(schemaManager.readSchema()).contains("definition node").contains("accept_from_ancestor");
     }
 
     @Test
-    void scheduledRelaySyncsNewDataToSpiceDb() throws InterruptedException {
-        TenantId tenant = TenantId.generate();
-        UUID ceo = Uuid7.generate();
-        UUID node = Uuid7.generate();
-        UUID maya = Uuid7.generate();
-        UUID graph = Uuid7.generate();
-        jdbc.sql("insert into tenants (id, slug, name) values (?, ?, 'App test')")
-                .params(tenant.value(), "app-" + tenant.value().toString().substring(24)).update();
-        transactions.runInTenant(tenant, tx -> {
-            tx.sql("insert into users (id, tenant_id, email, display_name) values (?, ?, 'maya@app.test', 'Maya')")
-                    .params(maya, tenant.value()).update();
-            tx.sql("insert into graphs (id, tenant_id, kind, name) values (?, ?, 'canonical', 'Org')")
-                    .params(graph, tenant.value()).update();
-            tx.sql("insert into nodes (id, tenant_id, graph_id, title) values (?, ?, ?, 'CEO')")
-                    .params(ceo, tenant.value(), graph).update();
-            tx.sql("insert into nodes (id, tenant_id, graph_id, parent_id, title) values (?, ?, ?, ?, 'VP')")
-                    .params(node, tenant.value(), graph, ceo).update();
-            tx.sql("insert into node_assignments (id, tenant_id, node_id, user_id, kind) values (?, ?, ?, ?, 'holder')")
-                    .params(Uuid7.generate(), tenant.value(), ceo, maya).update();
-        });
+    void scheduledRelaySyncsNewDataToSpiceDb() {
+        Org org = Org.seed(jdbc, transactions);
+        awaitTrue(() -> authorizer.check(ObjectRef.of("node", org.salesNode), "manage", SubjectRef.user(org.maya),
+                Consistency.fullyConsistent()), "relay synced the hierarchy to SpiceDB");
+    }
 
-        Instant deadline = Instant.now().plus(Duration.ofSeconds(15));
-        boolean synced = false;
-        while (!synced && Instant.now().isBefore(deadline)) {
-            synced = authorizer.check(ObjectRef.of("node", node), "manage", SubjectRef.user(maya),
-                    Consistency.fullyConsistent());
-            if (!synced) {
-                Thread.sleep(100);
-            }
+    @Test
+    void askAnswerAndReadTheCaseOverHttp() throws Exception {
+        Org org = Org.seed(jdbc, transactions);
+        awaitTrue(() -> authorizer.check(ObjectRef.of("node", org.salesNode), "ask", SubjectRef.user(org.maya),
+                Consistency.fullyConsistent()), "hierarchy synced");
+
+        HttpResponse<String> asked = send(as(org, org.maya, HttpRequest.newBuilder(url("/api/v0/cases")))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"originNodeId": "%s", "question": "How is the Q3 pipeline?", "humanSla": "PT2H"}
+                        """.formatted(org.salesNode))));
+        assertThat(asked.statusCode()).as(asked.body()).isEqualTo(202);
+        String caseId = json.readTree(asked.body()).get("caseId").asString();
+        assertThat(asked.headers().firstValue("Location")).hasValue("/api/v0/cases/" + caseId);
+
+        JsonNode inbox = awaitJson(() -> getJson(org, org.sam, "/api/v0/inbox"), node -> !node.isEmpty(), "sam's inbox");
+        assertThat(inbox.get(0).get("question").asString()).isEqualTo("How is the Q3 pipeline?");
+        String requestId = inbox.get(0).get("requestId").asString();
+
+        HttpResponse<String> answered = send(as(org, org.sam, HttpRequest.newBuilder(url("/api/v0/inbox/" + requestId + "/answer")))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"answer\": \"Strong: 12 deals in late stage.\"}")));
+        assertThat(answered.statusCode()).as(answered.body()).isEqualTo(202);
+
+        JsonNode closed = awaitJson(() -> getJson(org, org.maya, "/api/v0/cases/" + caseId),
+                node -> node.get("status").asString().equals("answered"), "case answered");
+        assertThat(closed.get("finalAnswer").asString()).isEqualTo("Strong: 12 deals in late stage.");
+        assertThat(closed.get("tasks").get(0).get("routingReason").asString()).contains("asks the node's holder");
+
+        assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/cases/" + caseId)))).statusCode())
+                .isEqualTo(404);
+    }
+
+    @Test
+    void requestsWithoutIdentityAreRejected() throws Exception {
+        assertThat(send(HttpRequest.newBuilder(url("/api/v0/inbox"))).statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void invalidQuestionsAreBadRequests() throws Exception {
+        Org org = Org.seed(jdbc, transactions);
+        HttpResponse<String> response = send(as(org, org.maya, HttpRequest.newBuilder(url("/api/v0/cases")))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"originNodeId\": \"%s\", \"question\": \"Q?\", \"maxDepth\": 99}"
+                        .formatted(org.salesNode))));
+        assertThat(response.statusCode()).isEqualTo(400);
+        assertThat(response.body()).contains("maxDepth must be between 1 and 8");
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private URI url(String path) {
+        return URI.create("http://localhost:" + environment.getRequiredProperty("local.server.port") + path);
+    }
+
+    private static HttpRequest.Builder as(Org org, UUID user, HttpRequest.Builder request) {
+        return request.header("X-OrgAsk-Tenant", org.tenant.toString()).header("X-OrgAsk-User", user.toString());
+    }
+
+    private HttpResponse<String> send(HttpRequest.Builder request) throws IOException, InterruptedException {
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode getJson(Org org, UUID user, String path) {
+        try {
+            HttpResponse<String> response = send(as(org, user, HttpRequest.newBuilder(url(path))));
+            assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+            return json.readTree(response.body());
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
         }
-        assertThat(synced).as("relay synced the new hierarchy to SpiceDB within 15s").isTrue();
+    }
+
+    private static JsonNode awaitJson(Supplier<JsonNode> fetch, java.util.function.Predicate<JsonNode> done, String what) {
+        Instant deadline = Instant.now().plusSeconds(20);
+        while (true) {
+            JsonNode node = fetch.get();
+            if (done.test(node)) {
+                return node;
+            }
+            if (Instant.now().isAfter(deadline)) {
+                throw new AssertionError("timed out waiting for " + what + "; last: " + node);
+            }
+            pause();
+        }
+    }
+
+    private static void awaitTrue(Supplier<Boolean> condition, String what) {
+        Instant deadline = Instant.now().plus(Duration.ofSeconds(20));
+        while (!condition.get()) {
+            if (Instant.now().isAfter(deadline)) {
+                throw new AssertionError("timed out waiting for " + what);
+            }
+            pause();
+        }
+    }
+
+    private static void pause() {
+        try {
+            Thread.sleep(100);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
+    }
+
+    /** A tenant with maya at the top and sam heading sales under her; zoe holds no node. */
+    private record Org(TenantId tenant, UUID maya, UUID sam, UUID zoe, UUID ceoNode, UUID salesNode) {
+
+        static Org seed(JdbcClient jdbc, TenantTransactions transactions) {
+            Org org = new Org(TenantId.generate(), Uuid7.generate(), Uuid7.generate(), Uuid7.generate(),
+                    Uuid7.generate(), Uuid7.generate());
+            UUID graph = Uuid7.generate();
+            jdbc.sql("insert into tenants (id, slug, name) values (?, ?, 'App test')")
+                    .params(org.tenant.value(), "app-" + org.tenant.value().toString().substring(24)).update();
+            transactions.runInTenant(org.tenant, tx -> {
+                for (UUID user : new UUID[] {org.maya, org.sam, org.zoe}) {
+                    tx.sql("insert into users (id, tenant_id, email, display_name) values (?, ?, ?, 'Someone')")
+                            .params(user, org.tenant.value(), user + "@app.test").update();
+                }
+                tx.sql("insert into graphs (id, tenant_id, kind, name) values (?, ?, 'canonical', 'Org')")
+                        .params(graph, org.tenant.value()).update();
+                tx.sql("insert into nodes (id, tenant_id, graph_id, title) values (?, ?, ?, 'CEO')")
+                        .params(org.ceoNode, org.tenant.value(), graph).update();
+                tx.sql("insert into nodes (id, tenant_id, graph_id, parent_id, title) values (?, ?, ?, ?, 'VP Sales')")
+                        .params(org.salesNode, org.tenant.value(), graph, org.ceoNode).update();
+                for (UUID[] holder : new UUID[][] {{org.ceoNode, org.maya}, {org.salesNode, org.sam}}) {
+                    tx.sql("insert into node_assignments (id, tenant_id, node_id, user_id, kind) values (?, ?, ?, ?, 'holder')")
+                            .params(Uuid7.generate(), org.tenant.value(), holder[0], holder[1]).update();
+                }
+            });
+            return org;
+        }
     }
 }

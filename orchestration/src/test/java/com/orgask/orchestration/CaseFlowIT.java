@@ -1,0 +1,390 @@
+package com.orgask.orchestration;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
+
+import com.orgask.authz.AuthzSchema;
+import com.orgask.authz.spicedb.SpiceDbClient;
+import com.orgask.authz.sync.AuthzOutboxRelay;
+import com.orgask.core.SensitivityLabel;
+import com.orgask.core.TenantId;
+import com.orgask.core.UserId;
+import com.orgask.core.Uuid7;
+import com.orgask.orchestration.agents.AgentAnswer;
+import com.orgask.orchestration.aggregation.Aggregator;
+import com.orgask.orchestration.notify.HumanTaskNotice;
+import com.orgask.orchestration.routing.RuleBasedRouter;
+import com.orgask.orchestration.workflow.CaseActivitiesImpl;
+import com.orgask.orchestration.workflow.CaseLimits;
+import com.orgask.orchestration.workflow.OrchestrationWorker;
+import com.orgask.orchestration.workflow.TaskOutcome;
+import com.orgask.orchestration.workflow.WorkflowIds;
+import com.orgask.persistence.TenantTransactions;
+import com.orgask.testsupport.TestInfrastructure;
+import io.temporal.testing.TestWorkflowEnvironment;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Queue;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+/**
+ * Whole case flows: real Postgres and SpiceDB, the real workflows on Temporal's in-memory test server
+ * (which skips time while waiting, so SLAs and deadlines take milliseconds).
+ *
+ * <pre>
+ * ceo (maya)
+ * ├── vp_eng (priya)
+ * │   ├── backend_bot (agent)
+ * │   └── frontend_lead (carol)
+ * └── vp_sales (sam)
+ * zoe holds no node
+ * </pre>
+ */
+@Timeout(60)
+class CaseFlowIT {
+
+    private static final Duration HOUR = Duration.ofHours(1);
+
+    private static SpiceDbClient spiceDb;
+    private static DataSource dataSource;
+
+    private TestWorkflowEnvironment temporal;
+    private Org org;
+    private CaseService cases;
+    private HumanTaskService humans;
+    private final Queue<HumanTaskNotice> notices = new ConcurrentLinkedQueue<>();
+
+    @BeforeAll
+    static void connect() {
+        dataSource = TestInfrastructure.database().dataSource();
+        TestInfrastructure.SpiceDb endpoint = TestInfrastructure.spiceDb();
+        spiceDb = SpiceDbClient.connect(endpoint.endpoint(), endpoint.presharedKey(), true, Duration.ofSeconds(10));
+        spiceDb.ensureSchema(AuthzSchema.text());
+    }
+
+    @AfterAll
+    static void disconnect() {
+        if (spiceDb != null) {
+            spiceDb.close();
+        }
+    }
+
+    @BeforeEach
+    void start() {
+        TenantTransactions transactions = new TenantTransactions(dataSource);
+        org = Org.seed(dataSource, transactions);
+        AuthzOutboxRelay relay = new AuthzOutboxRelay(transactions, spiceDb);
+        while (relay.processPending(org.tenant(), 1000).outboxRows() > 0) {
+            // drain
+        }
+
+        temporal = TestWorkflowEnvironment.newInstance();
+        OrchestrationWorker.register(temporal.getWorkerFactory(), new CaseActivitiesImpl(transactions, spiceDb,
+                new RuleBasedRouter(), new Aggregator(),
+                request -> new AgentAnswer(false, "3 services, 2 engineers on call.", Optional.of(new BigDecimal("0.80")),
+                        Optional.of("fake-model"), List.of(new ClaimDraft("2 engineers on call", SensitivityLabel.CONFIDENTIAL,
+                                List.of("hr"), List.of(Map.of("type", "mcp", "server", "pagerduty")), List.of()))),
+                notices::add));
+        temporal.start();
+        Clock serverClock = new Clock() {
+            @Override
+            public ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public Instant instant() {
+                return Instant.ofEpochMilli(temporal.currentTimeMillis());
+            }
+        };
+        cases = new CaseService(transactions, spiceDb, temporal.getWorkflowClient(), serverClock);
+        humans = new HumanTaskService(transactions, temporal.getWorkflowClient());
+    }
+
+    @AfterEach
+    void stop() {
+        if (temporal != null) {
+            temporal.close();
+        }
+    }
+
+    @Test
+    void questionRoutesDownAndAnswersRollUp() {
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"),
+                "Who is on call and is the launch on track?", CaseLimits.defaults());
+
+        answer("carol", "Frontend is on track for Friday.");
+        answer("sam", "Two launch customers are waiting.");
+        TaskOutcome outcome = result(caseId);
+
+        assertThat(outcome.kind()).isEqualTo("answer");
+        CaseView view = cases.view(org.tenant(), org.user("maya"), caseId);
+        assertThat(view.status()).isEqualTo("answered");
+        assertThat(view.finalAnswer())
+                .contains("vp_eng").contains("3 services, 2 engineers on call.")
+                .contains("Frontend is on track for Friday.").contains("Two launch customers are waiting.")
+                .doesNotContain("No answer from");
+        assertThat(view.tasks()).extracting(CaseView.TaskView::nodeTitle, CaseView.TaskView::state,
+                        CaseView.TaskView::producedBy)
+                .containsExactlyInAnyOrder(
+                        tuple("ceo", "submitted", "system"),
+                        tuple("vp_eng", "submitted", "system"),
+                        tuple("vp_sales", "submitted", "human"),
+                        tuple("backend_bot", "submitted", "agent"),
+                        tuple("frontend_lead", "submitted", "human"));
+        assertThat(view.tasks()).filteredOn(t -> t.nodeTitle().equals("ceo")).singleElement()
+                .satisfies(t -> assertThat(t.routingReason()).contains("asks all 2 direct reports"));
+
+        // Provenance (FR-B5): the agent's confidential HR claim reaches the root unchanged and traces back.
+        List<Map<String, Object>> chain = org.query("""
+                with recursive chain as (
+                    select cl.id, cl.label, cl.categories, cl.derived_from_claim_ids, 0 as hops
+                    from cases c join claims cl on cl.response_id = c.final_response_id
+                    where c.id = ? and cl.text = '2 engineers on call'
+                    union all
+                    select src.id, src.label, src.categories, src.derived_from_claim_ids, chain.hops + 1
+                    from chain join claims src on src.id = any (chain.derived_from_claim_ids)
+                )
+                select label, categories::text as categories, hops from chain order by hops
+                """, caseId);
+        assertThat(chain).extracting(row -> row.get("hops")).containsExactly(0, 1, 2);
+        assertThat(chain).extracting(row -> row.get("label")).containsOnly("confidential");
+        assertThat(chain).extracting(row -> row.get("categories")).containsOnly("{hr}");
+    }
+
+    @Test
+    void onlyPeopleWhoMayAskCanOpenACase() {
+        assertThatThrownBy(() -> cases.ask(org.tenant(), org.user("zoe"), org.id("ceo"), "Q?", CaseLimits.defaults()))
+                .isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> cases.ask(org.tenant(), org.user("sam"), org.id("vp_eng"), "Q?", CaseLimits.defaults()))
+                .isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), " ", CaseLimits.defaults()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void othersCannotSeeTheCase() {
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("vp_sales"), "Pipeline?", CaseLimits.defaults());
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).question()).isEqualTo("Pipeline?");
+        assertThatThrownBy(() -> cases.view(org.tenant(), org.user("priya"), caseId)).isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> cases.view(TenantId.generate(), org.user("maya"), caseId))
+                .isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void missedSlaRemindsThenEscalatesToTheParentHolder() {
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Release blockers?",
+                new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        UUID carolRequest = awaitInbox("carol").requestId();
+
+        temporal.sleep(HOUR.plusMinutes(1));
+        await(() -> notices.stream().anyMatch(n -> n.requestId().equals(carolRequest) && n.reminder()), "reminder sent");
+        assertThat(humans.inbox(org.tenant(), org.user("priya"))).isEmpty();
+
+        temporal.sleep(HOUR.plusMinutes(1));
+        HumanTaskView escalated = awaitInbox("priya");
+        assertThat(escalated.nodeTitle()).isEqualTo("frontend_lead");
+        assertThat(humans.inbox(org.tenant(), org.user("carol"))).singleElement()
+                .satisfies(item -> assertThat(item.status()).isEqualTo("escalated"));
+
+        humans.answer(org.tenant(), org.user("priya"), escalated.requestId(), "No blockers on frontend.", false);
+        TaskOutcome outcome = result(caseId);
+
+        assertThat(outcome.kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).contains("No blockers on frontend.");
+        assertThat(org.query("select approved_by_user_id from responses r join tasks t on t.id = r.task_id "
+                + "join nodes n on n.id = t.assignee_node_id where t.case_id = ? and n.title = 'frontend_lead'", caseId))
+                .singleElement().satisfies(row -> assertThat(row.get("approved_by_user_id")).isEqualTo(org.id("priya")));
+    }
+
+    @Test
+    void deadlineClosesTheCaseWithAPartialAnswer() {
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Status?",
+                new CaseLimits(4, 8, Duration.ofHours(3).toMillis(), Duration.ofHours(2).toMillis()));
+        answer("carol", "On track.");
+        awaitInbox("sam");
+
+        TaskOutcome outcome = result(caseId);
+
+        assertThat(outcome.kind()).isEqualTo("partial");
+        CaseView view = cases.view(org.tenant(), org.user("maya"), caseId);
+        assertThat(view.status()).isEqualTo("partially_answered");
+        assertThat(view.finalAnswer()).contains("On track.").contains("No answer from:")
+                .contains("vp_sales (no answer before the deadline)");
+        assertThat(humans.inbox(org.tenant(), org.user("sam"))).isEmpty();
+    }
+
+    @Test
+    void depthLimitStopsDelegationAndAsksTheManager() {
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Headcount?",
+                new CaseLimits(1, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        answer("priya", "Engineering: 14.");
+        answer("sam", "Sales: 6.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).tasks())
+                .extracting(CaseView.TaskView::nodeTitle).containsExactlyInAnyOrder("ceo", "vp_eng", "vp_sales");
+    }
+
+    @Test
+    void delegationOnlyReachesNodesAuthorizationConfirms() {
+        // A report added after the last sync is unknown to SpiceDB, so the hop check refuses it.
+        org.run(jdbc -> org.node(jdbc, "vp_new", "ceo", "zoe"));
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Headcount?",
+                new CaseLimits(1, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        answer("priya", "Engineering: 14.");
+        answer("sam", "Sales: 6.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        CaseView view = cases.view(org.tenant(), org.user("maya"), caseId);
+        assertThat(view.tasks()).extracting(CaseView.TaskView::nodeTitle).doesNotContain("vp_new");
+        assertThat(view.tasks()).filteredOn(t -> t.nodeTitle().equals("ceo")).singleElement()
+                .satisfies(t -> assertThat(t.routingReason()).contains("asks all 3 direct reports")
+                        .contains("1 refused by authorization"));
+        assertThat(humans.inbox(org.tenant(), org.user("zoe"))).isEmpty();
+    }
+
+    @Test
+    void theAskerIsNeverAskedTheirOwnQuestion() {
+        UUID caseId = cases.ask(org.tenant(), org.user("sam"), org.id("vp_sales"), "Pipeline?", CaseLimits.defaults());
+
+        assertThat(result(caseId).kind()).isEqualTo("declined");
+        CaseView view = cases.view(org.tenant(), org.user("sam"), caseId);
+        assertThat(view.status()).isEqualTo("failed");
+        assertThat(view.tasks()).singleElement().satisfies(task -> {
+            assertThat(task.state()).isEqualTo("declined");
+            assertThat(task.routingReason()).contains("holder is the asker");
+        });
+    }
+
+    @Test
+    void onlyTheRecipientCanAnswerAndOnlyOnce() {
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("vp_sales"), "Pipeline?", CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("sam");
+
+        assertThatThrownBy(() -> humans.answer(org.tenant(), org.user("carol"), request.requestId(), "x", false))
+                .isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> humans.answer(org.tenant(), org.user("sam"), request.requestId(), "", false))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        humans.answer(org.tenant(), org.user("sam"), request.requestId(), "Strong.", false);
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThatThrownBy(() -> humans.answer(org.tenant(), org.user("sam"), request.requestId(), "Again", false))
+                .isInstanceOf(ConflictException.class);
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private void answer(String person, String text) {
+        HumanTaskView request = awaitInbox(person);
+        humans.answer(org.tenant(), org.user(person), request.requestId(), text, false);
+    }
+
+    private HumanTaskView awaitInbox(String person) {
+        AtomicReference<List<HumanTaskView>> inbox = new AtomicReference<>(List.of());
+        await(() -> !inbox.updateAndGet(previous -> humans.inbox(org.tenant(), org.user(person))).isEmpty(),
+                person + "'s inbox");
+        return inbox.get().getFirst();
+    }
+
+    private TaskOutcome result(UUID caseId) {
+        return temporal.getWorkflowClient().newUntypedWorkflowStub(WorkflowIds.forCase(caseId))
+                .getResult(TaskOutcome.class);
+    }
+
+    private static void await(BooleanSupplier condition, String what) {
+        Instant deadline = Instant.now().plusSeconds(15);
+        while (!condition.getAsBoolean()) {
+            if (Instant.now().isAfter(deadline)) {
+                throw new AssertionError("timed out waiting for " + what);
+            }
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+        }
+    }
+
+    private record Org(TenantId tenant, Map<String, UUID> ids, TenantTransactions transactions) {
+
+        static Org seed(DataSource dataSource, TenantTransactions transactions) {
+            TenantId tenant = TenantId.generate();
+            Org org = new Org(tenant, new HashMap<>(), transactions);
+            JdbcClient.create(dataSource).sql("insert into tenants (id, slug, name) values (?, ?, 'Acme')")
+                    .params(tenant.value(), "acme-" + tenant.value().toString().substring(24)).update();
+            org.run(jdbc -> {
+                for (String person : new String[] {"maya", "priya", "carol", "sam", "zoe"}) {
+                    jdbc.sql("insert into users (id, tenant_id, email, display_name) values (?, ?, ?, ?)")
+                            .params(org.id(person), tenant.value(), person + "@acme.test", person).update();
+                }
+                jdbc.sql("insert into graphs (id, tenant_id, kind, name) values (?, ?, 'canonical', 'Acme')")
+                        .params(org.id("acme_org"), tenant.value()).update();
+                jdbc.sql("insert into llm_providers (id, tenant_id, name, api_style, secret_ref) values (?, ?, 'test', 'anthropic', 'env:NONE')")
+                        .params(org.id("llm"), tenant.value()).update();
+                org.node(jdbc, "ceo", null, "maya");
+                org.node(jdbc, "vp_eng", "ceo", "priya");
+                org.node(jdbc, "vp_sales", "ceo", "sam");
+                org.node(jdbc, "backend_bot", "vp_eng", null);
+                org.node(jdbc, "frontend_lead", "vp_eng", "carol");
+                jdbc.sql("insert into node_bindings (node_id, tenant_id, kind, autonomy_level, llm_provider_id) values (?, ?, 'agent', 4, ?)")
+                        .params(org.id("backend_bot"), tenant.value(), org.id("llm")).update();
+            });
+            return org;
+        }
+
+        UUID id(String name) {
+            return ids.computeIfAbsent(name, n -> Uuid7.generate());
+        }
+
+        UserId user(String name) {
+            return new UserId(id(name));
+        }
+
+        void run(Consumer<JdbcClient> work) {
+            transactions.runInTenant(tenant, work);
+        }
+
+        List<Map<String, Object>> query(String sql, Object... params) {
+            return transactions.inTenant(tenant, jdbc -> jdbc.sql(sql).params(params).query().listOfRows());
+        }
+
+        private void node(JdbcClient jdbc, String name, String parent, String holder) {
+            jdbc.sql("insert into nodes (id, tenant_id, graph_id, parent_id, title) values (?, ?, ?, ?, ?)")
+                    .params(id(name), tenant.value(), id("acme_org"), parent == null ? null : id(parent), name).update();
+            if (holder != null) {
+                jdbc.sql("""
+                                insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at)
+                                values (?, ?, ?, ?, 'holder', now() - interval '30 days')""")
+                        .params(Uuid7.generate(), tenant.value(), id(name), id(holder)).update();
+            }
+        }
+    }
+}

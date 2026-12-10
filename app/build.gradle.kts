@@ -8,6 +8,8 @@ dependencies {
     implementation(project(":platform-core"))
     implementation(project(":persistence"))
     implementation(project(":authz"))
+    implementation(project(":graph"))
+    implementation(project(":orchestration"))
 
     implementation(libs.spring.boot.starter.webmvc)
     implementation(libs.spring.boot.starter.actuator)
@@ -19,4 +21,5 @@ dependencies {
     testImplementation(project(":test-support"))
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.archunit.junit5)
+    testImplementation(libs.temporal.testing)
 }

@@ -5,7 +5,8 @@
 - [x] SpiceDB schema + assertion tests (`authz/`), validated in CI
 - [x] Postgres schema for the core model (`db/`), tested in CI on Postgres 16 and 18
 - [x] Gradle multi-module skeleton (Java 25, Spring Boot 4.2), CI, Testcontainers setup, SpiceDB client + outbox relay
-- [ ] Spikes: Temporal Java workflow with a human-signal wait; Slack Bolt interactive approval; MCP Java client against a Jira/GitHub MCP server
+- [x] Case flow v0 on Temporal: routing, delegation, human waits with SLA escalation, deadlines, aggregation with provenance, REST API ([ADR-0018](adr/0018-case-flow-v0.md))
+- [ ] Spikes: Slack Bolt interactive approval; MCP Java client against a Jira/GitHub MCP server
 
 ## Phase 1: MVP (P0 requirements)
 Goal: a manager asks a project question in Slack and gets a sourced answer from a mix of agent and human nodes.

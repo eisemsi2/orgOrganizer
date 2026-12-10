@@ -18,6 +18,8 @@ include(
     "platform-core",
     "persistence",
     "authz",
+    "graph",
+    "orchestration",
     "test-support",
     "app",
 )

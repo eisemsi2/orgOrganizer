@@ -9,7 +9,8 @@ db/
 │   ├── V4__cases_tasks_responses.sql
 │   ├── V5__audit_and_authz_outbox.sql
 │   ├── V6__authz_relationships_view.sql
-│   └── V7__row_level_security.sql
+│   ├── V7__row_level_security.sql
+│   └── V8__system_produced_responses.sql   # produced_by = 'system' for v0 aggregation
 └── tests/
     ├── 00_helpers.sql               # test schema: assertions, deterministic ids, fixture
     ├── 10_tenancy_and_rls.sql

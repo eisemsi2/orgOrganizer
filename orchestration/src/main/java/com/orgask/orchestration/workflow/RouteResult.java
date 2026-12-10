@@ -1,0 +1,31 @@
+package com.orgask.orchestration.workflow;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * The routing decision as the workflow needs it.
+ *
+ * @param action        {@code DELEGATE}, {@code ASK_HUMAN}, {@code ANSWER_WITH_AGENT} or {@code DECLINE}
+ * @param assigneeNode  the node this task is assigned to
+ * @param childTaskIds  tasks created for a delegation
+ * @param requestId     the human request created for {@code ASK_HUMAN}
+ * @param slaMillis     how long the human has before a reminder
+ */
+public record RouteResult(
+        String action,
+        String reason,
+        UUID assigneeNode,
+        List<UUID> childTaskIds,
+        UUID requestId,
+        long slaMillis) {
+
+    public static final String DELEGATE = "DELEGATE";
+    public static final String ASK_HUMAN = "ASK_HUMAN";
+    public static final String ANSWER_WITH_AGENT = "ANSWER_WITH_AGENT";
+    public static final String DECLINE = "DECLINE";
+
+    public RouteResult {
+        childTaskIds = childTaskIds == null ? List.of() : List.copyOf(childTaskIds);
+    }
+}

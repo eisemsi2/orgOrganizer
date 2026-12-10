@@ -34,3 +34,4 @@ Decisions are recorded as ADRs in [adr/](adr/) using [the template](adr/0000-tem
 | [0015](adr/0015-case-visibility.md) | Case visibility does not flow up the hierarchy | Accepted |
 | [0016](adr/0016-private-graph-archival.md) | Archive private graphs when the owner leaves the anchor node | Accepted |
 | [0017](adr/0017-java-build-and-persistence-stack.md) | Java build layout and persistence stack | Accepted |
+| [0018](adr/0018-case-flow-v0.md) | Case flow v0: workflows, deterministic routing, first API | Accepted |
