@@ -7,6 +7,9 @@ import java.util.UUID;
 /** What a node does with a question (FR-B2). Every decision carries a human-readable reason (NFR-14). */
 public sealed interface RoutingDecision {
 
+    /** Longest question (or tailored sub-question) a task may carry. */
+    int MAX_QUESTION_LENGTH = 4000;
+
     String reason();
 
     /** Ask other nodes, then aggregate their answers. */

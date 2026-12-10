@@ -59,6 +59,9 @@ schemes are refused with an error that names the reference, never the value. Key
    An action outside the allowed set, an empty delegation, invalid JSON or any model error falls back to
    `RuleBasedRouter`, and the stored reason says why. Routing never stalls a case.
 4. Authorization is unchanged: every chosen target still passes the `accept_task_from` hop check.
+5. The model is consulted only at nodes that can delegate, because choosing reports and writing their sub-questions
+   is where it adds value. Nodes that cannot delegate (no reports, or the depth limit reached) follow the rules
+   without a model call. This saves one call per leaf.
 
 `routing_decision` records `router` (`llm` or `rule-based-v0`), the model and the reason. Each sub-question is stored
 in its child's `tasks.question`.

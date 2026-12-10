@@ -35,6 +35,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -80,7 +81,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 return new Planned(task, null, null);
             }
             RoutingContext context = routingContext(tx, task, input);
-            return new Planned(task, context, router.route(context));
+            return new Planned(task, context, router.route(context).decision());
         });
         if (planned.decision() == null) {
             return transactions.inTenant(tenant, tx -> storedRoute(tx, planned.task()));
@@ -94,8 +95,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
                             SubjectRef.node(planned.task().assigneeNode()), Consistency.fullyConsistent()))
                     .toList();
             if (accepted.isEmpty()) {
-                RoutingContext leaf = withoutCandidates(planned.context());
-                RoutingDecision fallback = router.route(leaf);
+                RoutingContext leaf = planned.context().withoutCandidates();
+                RoutingDecision fallback = router.route(leaf).decision();
                 decision = withReason(fallback, "no report accepts tasks from this node; " + fallback.reason());
             } else if (accepted.size() < delegate.targets().size()) {
                 decision = new RoutingDecision.Delegate(accepted, delegate.reason() + "; %d refused by authorization"
@@ -121,13 +122,13 @@ public final class CaseActivitiesImpl implements CaseActivities {
         List<GraphNode> candidates = graph.activeChildren(tx, node.id()).stream()
                 .filter(child -> !visited.contains(child.id()))
                 .toList();
+        Map<UUID, String> charters = new HashMap<>();
+        graph.charterSummary(tx, node.id()).ifPresent(summary -> charters.put(node.id(), summary));
+        for (GraphNode candidate : candidates) {
+            graph.charterSummary(tx, candidate.id()).ifPresent(summary -> charters.put(candidate.id(), summary));
+        }
         return new RoutingContext(task.question(), node, graph.binding(tx, node.id()), graph.currentHolder(tx, node.id()),
-                candidates, input.depth(), input.limits().maxDepth(), input.limits().maxFanOut(), task.asker());
-    }
-
-    private static RoutingContext withoutCandidates(RoutingContext c) {
-        return new RoutingContext(c.question(), c.node(), c.binding(), c.holder(), List.of(), c.depth(), c.maxDepth(),
-                c.maxFanOut(), c.asker());
+                candidates, input.depth(), input.limits().maxDepth(), input.limits().maxFanOut(), task.asker(), charters);
     }
 
     private static RoutingDecision withReason(RoutingDecision decision, String reason) {

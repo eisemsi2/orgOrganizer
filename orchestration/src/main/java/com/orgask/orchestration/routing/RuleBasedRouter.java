@@ -17,7 +17,11 @@ import java.util.Locale;
 public final class RuleBasedRouter implements Router {
 
     @Override
-    public RoutingDecision route(RoutingContext context) {
+    public Routed route(RoutingContext context) {
+        return Routed.byRules(decide(context));
+    }
+
+    private static RoutingDecision decide(RoutingContext context) {
         if (!context.candidates().isEmpty() && context.depth() < context.maxDepth()) {
             return delegate(context);
         }

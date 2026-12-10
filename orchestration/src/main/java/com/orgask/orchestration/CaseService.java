@@ -9,6 +9,7 @@ import com.orgask.core.UserId;
 import com.orgask.core.Uuid7;
 import com.orgask.graph.GraphNode;
 import com.orgask.graph.OrgGraphQueries;
+import com.orgask.orchestration.routing.RoutingDecision;
 import com.orgask.orchestration.workflow.CaseInput;
 import com.orgask.orchestration.workflow.CaseLimits;
 import com.orgask.orchestration.workflow.CaseWorkflow;
@@ -30,7 +31,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 /** Opens cases (FR-B1) and shows them to the people allowed to see them (ADR-0015). */
 public final class CaseService {
 
-    public static final int MAX_QUESTION_LENGTH = 4000;
+    public static final int MAX_QUESTION_LENGTH = RoutingDecision.MAX_QUESTION_LENGTH;
 
     private final TenantTransactions transactions;
     private final Authorizer authorizer;
