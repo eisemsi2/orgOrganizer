@@ -1,0 +1,92 @@
+# OrgAsk
+
+An org-chart-native framework for routing questions to AI agents and humans-in-the-loop. Every position is a
+**node** with a **charter** (what it answers) and a **binding** (human, agent, or hybrid). A question asked at a
+node is routed down the graph, answered, and rolled back up with provenance. We build the routing, trust, privacy
+and HITL plumbing, **not** the agents.
+
+Status: early development. Case flow v0 works end to end over REST (`/api/v0`). Not built yet: Slack, LLM agents
+and routing, login, graph editor.
+
+Product decisions that are settled (don't re-open without the user): pull-first (any manager can ask), chat-first
+UI (Slack/Teams), self-hostable, bring-your-own LLM keys, private-graph data leaves only via explicit owner
+approval (declassification), open core (Apache-2.0 core, `ee/` commercial). Rationale lives in `docs/adr/`.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `docs/` | Vision, glossary, requirements, architecture, roadmap, open questions. Start at `docs/README.md` |
+| `docs/adr/` | Architecture Decision Records (template: `0000-template.md`) |
+| `authz/schema.zed`, `authz/validations/` | SpiceDB (ReBAC) schema and its scenario tests |
+| `db/migration/`, `db/tests/` | Postgres schema (Flyway `V<n>__name.sql`) and SQL tests |
+| `build-logic/` | Gradle convention plugin `orgask.java-conventions` (Java 25, `-Werror`) |
+| `gradle/libs.versions.toml` | All dependency versions |
+
+Gradle modules (`com.orgask.*`): `platform-core` (JDK only: typed ids, UUIDv7, labels) → `persistence`
+(`TenantTransactions`, RLS context) · `authz` (`Authorizer` API, SpiceDB client, outbox relay) · `graph` (org graph
+read model) · `orchestration` (Temporal workflows, router, aggregator, human tasks) · `test-support` → `app`
+(Spring Boot, REST API, wiring, `ArchitectureTest`). Boundaries are enforced by ArchUnit; see
+`.claude/rules/architecture.md`.
+
+## Commands
+
+```bash
+./gradlew build                     # compile (-Werror), unit + integration tests, ArchUnit
+./gradlew :orchestration:test --tests '*RuleBasedRouterTest'   # one test
+./scripts/validate-authz.sh         # SpiceDB schema scenarios (needs zed or Docker)
+./scripts/test-db.sh                # migrations + SQL tests (needs psql + Postgres superuser via PG* env vars)
+./gradlew :app:bootRun              # needs Postgres, SpiceDB, Temporal; see README "Running the app"
+```
+
+Integration tests (`*IT.java`) use servers from `ORGASK_TEST_*` env vars, else Testcontainers, else **skip**. A
+skipped IT is not a passed IT: say so when reporting. CI sets `ORGASK_REQUIRE_INTEGRATION=true`.
+
+CI (`.github/workflows/`): `java.yml` (gradle build), `db.yml` (Postgres 16 and 18), `authz.yml` (zed validations).
+
+## Working agreements
+
+- One feature branch + PR per feature. The user reviews and merges; Claude never merges and asks before pushing.
+- Docs are part of the change: update the relevant README/ADR/`docs/` page in the same PR.
+- New decisions get an ADR (`docs/adr/NNNN-title.md`, next free number, status Proposed until the user accepts).
+- Undecided items go in `docs/open-questions.md`, not into code as silent assumptions.
+- Area-specific rules live in `.claude/rules/` and load when you touch matching files.
+- Skills (`.claude/skills/`): `/feature` for any new behaviour (spec → failing test → code, unit by unit),
+  `/verify` before saying anything works, `/explain` to teach a part of the system. The user is learning the
+  codebase: explain the why, link the ADR or rule, and let them make design calls.
+
+# Engineering Principles
+
+## General
+- Optimize for correctness and maintainability, not coding speed.
+- Do not implement ambiguous requirements. Ask questions.
+- Never silently change approved specifications.
+- Do not introduce dependencies without justification.
+- Prefer simple, explicit abstractions over premature generalization.
+
+## Architecture
+- Respect established architectural boundaries.
+- Keep business logic independent of UI and infrastructure.
+- All important design decisions must have documented rationale.
+- Identify invariants and enforce them through code and tests.
+- Do not introduce a new architectural pattern without approval.
+
+## Development Workflow
+- Specification before implementation.
+- Tests before implementation.
+- Implement one independently verifiable unit at a time.
+- Run relevant tests after every meaningful change.
+- Never claim a test passed without executing it.
+
+## Trust but Verify
+- Treat generated code as untrusted until verified.
+- Review your own diff before reporting completion.
+- Do not suppress, skip, or weaken tests to achieve a green build.
+- Report unverified assumptions and limitations.
+- Never commit directly to main.
+
+## Git
+- Use feature branches.
+- Keep commits small and focused.
+- Never rewrite shared history.
+- Never commit secrets or credentials.
