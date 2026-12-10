@@ -29,3 +29,7 @@ secrets/
 
 # Gradle
 .kotlin/
+
+# Claude Code (personal)
+.claude/settings.local.json
+CLAUDE.local.md
