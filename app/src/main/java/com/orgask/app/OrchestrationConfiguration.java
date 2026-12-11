@@ -26,6 +26,7 @@ import io.temporal.serviceclient.WorkflowServiceStubsOptions;
 import io.temporal.worker.WorkerFactory;
 import java.time.Clock;
 import java.util.concurrent.TimeUnit;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -73,12 +74,15 @@ class OrchestrationConfiguration {
         return new LlmAgentAnswerer(clients::client);
     }
 
+    /** Without a chat channel, notices go to the log and people use the inbox API. */
     @Bean
+    @ConditionalOnBooleanProperty(name = "orgask.slack.enabled", havingValue = false, matchIfMissing = true)
     HumanTaskNotifier humanTaskNotifier() {
         return new LoggingHumanTaskNotifier();
     }
 
     @Bean
+    @ConditionalOnBooleanProperty(name = "orgask.slack.enabled", havingValue = false, matchIfMissing = true)
     CaseResultNotifier caseResultNotifier() {
         return new LoggingCaseResultNotifier();
     }

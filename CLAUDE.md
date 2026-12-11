@@ -6,8 +6,8 @@ node is routed down the graph, answered, and rolled back up with provenance. We 
 and HITL plumbing, **not** the agents.
 
 Status: early development. Case flow v0 works end to end over REST (`/api/v0`), with LLM routing and agent answers
-(ADR-0019, Meta Muse via OpenAI-compatible Chat Completions). Not built yet: Slack,
-login, graph editor.
+(ADR-0019, Meta Muse via OpenAI-compatible Chat Completions), and in Slack over Socket Mode (ADR-0020,
+`channel-slack`, off unless `orgask.slack.enabled`). Not built yet: login, graph editor, Teams.
 
 Product decisions that are settled (don't re-open without the user): pull-first (any manager can ask), chat-first
 UI (Slack/Teams), self-hostable, bring-your-own LLM keys, private-graph data leaves only via explicit owner

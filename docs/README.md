@@ -11,7 +11,7 @@ Suggested reading order:
 7. [roadmap.md](roadmap.md)
 8. [open-questions.md](open-questions.md)
 
-Hands-on guides, one per milestone: [try-it/llm-routing-and-agents.md](try-it/llm-routing-and-agents.md).
+Hands-on guides, one per milestone: [LLM routing and agents](try-it/llm-routing-and-agents.md), [OrgAsk in Slack](try-it/slack.md).
 
 ## Architecture Decision Records
 

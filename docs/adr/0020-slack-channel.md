@@ -78,8 +78,8 @@ can't type replies that would go nowhere.
    message's `ts` (Slack's message id) starts the case thread. Then `CaseService.ask` runs with
    `channel_ref = {provider: slack, team, channel, ts}`. The ref is stored when the case is created, so even an
    all-agent case that closes in a second knows where to reply. If `ask` fails, the DM is edited to say why.
-4. In the channel where the command was typed, the only reply is ephemeral, visible only to the asker: "Asked. I'll
-   DM you the answer."
+4. In the channel where the command was typed, the only reply is ephemeral, visible only to the asker: "Asked at
+   *CEO*. I'll DM you the answer."
 
 ### Answering: DMs with buttons
 
