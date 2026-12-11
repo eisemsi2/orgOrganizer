@@ -22,8 +22,14 @@ reference `env:MODEL_API_KEY`, never the key:
 export MODEL_API_KEY=...        # put it in ~/.zshrc; never in the database or a file in the repo
 ```
 
-**SpiceDB loses its data on restart.** If you restart it, drop and recreate the `orgask` database too, then rerun the
-case-flow seed and this one.
+**SpiceDB loses its data on restart.** If you restart it, recreate the `orgask` database too (stop the app first):
+
+```bash
+dropdb orgask && createdb -O orgask_app orgask
+psql -d orgask -c "create extension if not exists vector; create extension if not exists btree_gist;"
+```
+
+Then start the app (Flyway creates the tables) and load both SQL blocks in step 2 again.
 
 ## 1. Start the app on this branch
 
@@ -40,7 +46,29 @@ Flyway applies migration V9 (`llm_providers.router_model`) on startup. Your exis
 
 ## 2. Add the org, charters and your model
 
-This builds on the case-flow seed: tenant `…0001`, Maya `…a1` holds CEO `…c1`, Sam `…a2` holds VP Sales `…c2`.
+First the base org: tenant Acme, Maya holding CEO, and Sam holding VP Sales. Skip this block if you already loaded
+it for the case-flow walkthrough and haven't reset the database since.
+
+```sql
+-- psql "postgresql://orgask_app:orgask_app@localhost:5432/orgask"
+insert into tenants (id, slug, name) values ('01900000-0000-7000-8000-000000000001', 'acme', 'Acme');
+begin;
+select set_config('app.tenant_id', '01900000-0000-7000-8000-000000000001', true);
+insert into users (id, tenant_id, email, display_name) values
+  ('01900000-0000-7000-8000-0000000000a1', '01900000-0000-7000-8000-000000000001', 'maya@acme.test', 'Maya'),
+  ('01900000-0000-7000-8000-0000000000a2', '01900000-0000-7000-8000-000000000001', 'sam@acme.test',  'Sam');
+insert into graphs (id, tenant_id, kind, name) values
+  ('01900000-0000-7000-8000-0000000000b1', '01900000-0000-7000-8000-000000000001', 'canonical', 'Acme');
+insert into nodes (id, tenant_id, graph_id, parent_id, title) values
+  ('01900000-0000-7000-8000-0000000000c1', '01900000-0000-7000-8000-000000000001', '01900000-0000-7000-8000-0000000000b1', null, 'CEO'),
+  ('01900000-0000-7000-8000-0000000000c2', '01900000-0000-7000-8000-000000000001', '01900000-0000-7000-8000-0000000000b1', '01900000-0000-7000-8000-0000000000c1', 'VP Sales');
+insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at) values
+  ('01900000-0000-7000-8000-0000000000d1', '01900000-0000-7000-8000-000000000001', '01900000-0000-7000-8000-0000000000c1', '01900000-0000-7000-8000-0000000000a1', 'holder', now() - interval '1 day'),
+  ('01900000-0000-7000-8000-0000000000d2', '01900000-0000-7000-8000-000000000001', '01900000-0000-7000-8000-0000000000c2', '01900000-0000-7000-8000-0000000000a2', 'holder', now() - interval '1 day');
+commit;
+```
+
+Then the engineering team, charters, model provider and agent node:
 
 ```
 CEO (Maya)
