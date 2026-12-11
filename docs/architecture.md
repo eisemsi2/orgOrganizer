@@ -175,7 +175,7 @@ See [ADR-0011](adr/0011-java-primary-language.md). Library choices are **candida
 | LLM access | Own thin `LlmClient` interface (`llm` module); OpenAI-compatible Chat Completions via the official `openai-java` SDK ([ADR-0019](adr/0019-llm-routing-and-agents.md)) |
 | Tools | MCP Java SDK (client side) |
 | External agents | A2A Java SDK + plain webhook |
-| Slack | Slack Bolt for Java |
+| Slack | Slack Bolt for Java 1.59, Socket Mode ([ADR-0020](adr/0020-slack-channel.md)) |
 | Teams | **Risk:** the Bot Framework Java SDK is no longer maintained. Plan to integrate with the Bot Connector / Teams REST APIs directly. Spike in P1. |
 | Testing | JUnit 5, Testcontainers (Postgres, SpiceDB), Temporal testing framework, ArchUnit for module boundaries |
 | Packaging | OCI image (Jib or Buildpacks), Docker Compose, Helm |
@@ -193,6 +193,7 @@ orgask/
 ├── graph/               # read model of the org graph: nodes, holders, bindings, charters
 ├── llm/                 # LlmClient, OpenAI-compatible Chat Completions client (openai-java), env: secret references
 ├── orchestration/       # case + task workflows (Temporal), router, aggregator, human tasks, agent seam
+├── channel-slack/       # Slack over Socket Mode (Bolt): /orgask, answer DMs, answers to the asker (ADR-0020)
 ├── test-support/        # Postgres/SpiceDB for integration tests (env vars or Testcontainers)
 └── app/                 # Spring Boot application: config, REST API v0, Temporal workers, relay scheduler, ArchUnit rules
 ```
@@ -204,7 +205,6 @@ Planned modules, added when they get code:
 ├── flow-guard           # label checks, redaction, declassification
 ├── bindings             # configured agent, human, integration, A2A, webhook adapters
 ├── tools-mcp            # MCP client, on-behalf-of credential handling
-├── channel-slack        # Slack adapter
 ├── web-api              # REST API + admin/trace UI backend
 └── ee/                  # Enterprise edition modules (ADR-0013), never imported by core
     ├── license, channel-teams, identity-saml-scim, hris-import, policy-editor, analytics
@@ -216,6 +216,7 @@ Boundaries enforced by ArchUnit (`app/src/test/.../ArchitectureTest.java`):
 - only `orchestration` (and the app's wiring) may use Temporal; routing, aggregation, agents and notifiers don't touch Temporal at all
 - `graph` depends on no other OrgAsk module except `platform-core`
 - only `llm` may use the OpenAI SDK (`com.openai`), and `llm` depends on no other OrgAsk module
+- only `channel-slack` may use the Slack SDK (`com.slack.api`), and only `app` depends on channel modules
 - the `authz` API package doesn't depend on its implementations
 - `persistence` doesn't depend on `authz`
 - only `app` uses Spring Boot

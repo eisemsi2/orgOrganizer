@@ -7,6 +7,8 @@ authzed = "1.6.0"
 archunit = "1.5.1"
 temporal = "1.42.0"
 openai = "5.0.1"
+slack = "1.59.0"
+tyrus = "2.2.0"
 
 [libraries]
 spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -35,6 +37,11 @@ temporal-testing = { module = "io.temporal:temporal-testing", version.ref = "tem
 # LLM access over OpenAI-compatible Chat Completions (ADR-0019); used only by the llm module.
 openai-java = { module = "com.openai:openai-java", version.ref = "openai" }
 jackson2-databind = { module = "com.fasterxml.jackson.core:jackson-databind" }
+
+# Slack over Socket Mode (ADR-0020); used only by the channel-slack module. Tyrus is the WebSocket client Slack
+# declares as "provided" and tests against (same version as Slack's build).
+slack-bolt-socket-mode = { module = "com.slack.api:bolt-jakarta-socket-mode", version.ref = "slack" }
+tyrus-standalone-client = { module = "org.glassfish.tyrus.bundles:tyrus-standalone-client", version.ref = "tyrus" }
 
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }

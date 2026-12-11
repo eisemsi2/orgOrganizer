@@ -61,6 +61,18 @@ class ArchitectureTest {
             .because("the llm module only talks to models; callers decide what to ask and what to do with answers");
 
     @ArchTest
+    static final ArchRule onlyTheSlackModuleUsesTheSlackSdk = noClasses()
+            .that().resideOutsideOfPackage("..orgask.channel.slack..")
+            .should().dependOnClassesThat().resideInAPackage("com.slack.api..")
+            .because("Slack types stay in the channel-slack module behind our own seams (ADR-0020)");
+
+    @ArchTest
+    static final ArchRule onlyTheAppDependsOnChannels = noClasses()
+            .that().resideOutsideOfPackages("..orgask.channel..", "..orgask.app..")
+            .should().dependOnClassesThat().resideInAPackage("..orgask.channel..")
+            .because("channels are adapters at the edge: the core never knows which chat tool is in use (ADR-0020)");
+
+    @ArchTest
     static final ArchRule persistenceDoesNotDependOnAuthz = noClasses()
             .that().resideInAPackage("..orgask.persistence..")
             .should().dependOnClassesThat().resideInAPackage("..orgask.authz..");

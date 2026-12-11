@@ -1,0 +1,120 @@
+package com.orgask.channel.slack;
+
+import static com.orgask.channel.slack.SlackText.MAX_SECTION;
+import static com.orgask.channel.slack.SlackText.escape;
+
+import com.orgask.orchestration.notify.HumanTaskNotice;
+import com.slack.api.model.block.ActionsBlock;
+import com.slack.api.model.block.ContextBlock;
+import com.slack.api.model.block.LayoutBlock;
+import com.slack.api.model.block.SectionBlock;
+import com.slack.api.model.block.composition.MarkdownTextObject;
+import com.slack.api.model.block.composition.PlainTextObject;
+import com.slack.api.model.block.element.ButtonElement;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+/** The Block Kit messages OrgAsk posts (ADR-0020). Every user- or model-written string goes through {@link SlackText}. */
+public final class SlackMessages {
+
+    /** The action id of the button that opens the answer modal; its value is the request id. */
+    public static final String ANSWER_ACTION = "orgask_answer";
+    /** The action id of the button that opens the decline modal; its value is the request id. */
+    public static final String DECLINE_ACTION = "orgask_decline";
+    /** At most this many sections of answer text, leaving room under Slack's 50 blocks per message. */
+    static final int MAX_ANSWER_SECTIONS = 45;
+
+    private SlackMessages() {}
+
+    /** A question for the person who must answer it, with Answer and Decline buttons. */
+    public static SlackMessage question(HumanTaskNotice notice) {
+        String node = escape(notice.nodeTitle());
+        List<LayoutBlock> blocks = new ArrayList<>();
+        blocks.add(section(notice.reminder()
+                ? "*Reminder:* a question at *" + node + "* is still waiting for your answer."
+                : "*New question* for you at *" + node + "*:"));
+        quoted(notice.question()).forEach(blocks::add);
+        blocks.add(context("Please answer by " + date(notice.dueAt()) + "."));
+        blocks.add(ActionsBlock.builder()
+                .elements(List.of(
+                        button(ANSWER_ACTION, "Answer", notice.requestId().toString(), "primary"),
+                        button(DECLINE_ACTION, "Decline", notice.requestId().toString(), null)))
+                .build());
+        String text = (notice.reminder() ? "Reminder: question at " : "New question at ") + node + ": "
+                + SlackText.chunks(notice.question(), 2000).stream().findFirst().orElse("");
+        return new SlackMessage(text, blocks);
+    }
+
+    /** The question message after it was handled: the buttons are replaced by a line saying what happened. */
+    public static SlackMessage closed(String text, List<LayoutBlock> original, String outcome) {
+        List<LayoutBlock> blocks = new ArrayList<>(original.stream().filter(b -> !(b instanceof ActionsBlock)).toList());
+        blocks.add(context("*" + escape(outcome) + "*"));
+        return new SlackMessage(escape(outcome) + ": " + text, blocks);
+    }
+
+    /** The asker's copy of their question; its thread is where the answer arrives. */
+    public static SlackMessage asked(String nodeTitle, String question) {
+        String node = escape(nodeTitle);
+        List<LayoutBlock> blocks = new ArrayList<>();
+        blocks.add(section("You asked at *" + node + "*:"));
+        quoted(question).forEach(blocks::add);
+        blocks.add(context("The answer will arrive in this thread."));
+        return new SlackMessage("You asked at " + node, blocks);
+    }
+
+    /** The outcome of a case and its final answer, as a reply in the question's thread. */
+    public static SlackMessage result(String caseStatus, Optional<String> answer) {
+        String heading = switch (caseStatus) {
+            case "answered" -> "Here is the answer:";
+            case "partially_answered" -> "Partial answer (not every node answered):";
+            case "cancelled" -> "Your question was cancelled.";
+            case "failed" -> "Your question could not be answered.";
+            default -> "Your question ended: " + escape(caseStatus);
+        };
+        List<LayoutBlock> blocks = new ArrayList<>();
+        blocks.add(section("*" + heading + "*"));
+        List<String> chunks = answer.map(text -> SlackText.chunks(text, MAX_SECTION)).orElse(List.of());
+        chunks.stream().limit(MAX_ANSWER_SECTIONS).map(SlackMessages::section).forEach(blocks::add);
+        if (chunks.size() > MAX_ANSWER_SECTIONS) {
+            int omitted = chunks.subList(MAX_ANSWER_SECTIONS, chunks.size()).stream()
+                    .mapToInt(SlackText::unescapedLength).sum();
+            blocks.add(context("_The answer was cut: " + omitted + " characters not shown._"));
+        }
+        String text = heading + chunks.stream().findFirst()
+                .map(first -> " " + SlackText.chunks(SlackText.unescape(first), MAX_SECTION - heading.length() - 1).getFirst())
+                .orElse("");
+        return new SlackMessage(text, blocks);
+    }
+
+    // ------------------------------------------------------------------ blocks
+
+    private static List<SectionBlock> quoted(String text) {
+        return SlackText.chunks(text, MAX_SECTION).stream().map(SlackMessages::section).toList();
+    }
+
+    private static SectionBlock section(String mrkdwn) {
+        return SectionBlock.builder().text(markdown(mrkdwn)).build();
+    }
+
+    private static ContextBlock context(String mrkdwn) {
+        return ContextBlock.builder().elements(List.of(markdown(mrkdwn))).build();
+    }
+
+    /** Verbatim: Slack does not auto-link URLs or channel names, or parse bare mentions, in this text. */
+    private static MarkdownTextObject markdown(String mrkdwn) {
+        return MarkdownTextObject.builder().text(mrkdwn).verbatim(true).build();
+    }
+
+    private static ButtonElement button(String actionId, String label, String value, String style) {
+        return ButtonElement.builder().actionId(actionId).value(value).style(style)
+                .text(PlainTextObject.builder().text(label).emoji(false).build())
+                .build();
+    }
+
+    /** Slack shows the date in the reader's own time zone; the fallback is UTC. */
+    private static String date(Instant instant) {
+        return "<!date^" + instant.getEpochSecond() + "^{date_short_pretty} at {time}|" + instant + ">";
+    }
+}
