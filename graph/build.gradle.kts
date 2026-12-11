@@ -6,4 +6,7 @@ plugins {
 dependencies {
     api(project(":platform-core"))
     api(libs.spring.jdbc)
+
+    testImplementation(project(":test-support"))
+    testImplementation(project(":persistence"))
 }
