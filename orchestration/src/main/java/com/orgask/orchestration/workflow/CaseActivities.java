@@ -41,4 +41,7 @@ public interface CaseActivities {
     void closeCase(UUID tenantId, UUID caseId, TaskOutcome rootOutcome);
 
     void failCase(UUID tenantId, UUID caseId, String reason);
+
+    /** Tells the asker how a closed case ended, where they asked (FR-B13). Does nothing for cases asked via the API. */
+    void notifyAsker(UUID tenantId, UUID caseId);
 }

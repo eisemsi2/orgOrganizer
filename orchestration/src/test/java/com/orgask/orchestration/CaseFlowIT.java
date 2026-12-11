@@ -12,6 +12,7 @@ import com.orgask.core.UserId;
 import com.orgask.core.Uuid7;
 import com.orgask.orchestration.agents.LlmAgentAnswerer;
 import com.orgask.orchestration.aggregation.Aggregator;
+import com.orgask.orchestration.notify.CaseResultNotice;
 import com.orgask.orchestration.notify.HumanTaskNotice;
 import com.orgask.llm.EnvSecretResolver;
 import com.orgask.llm.LlmRequest;
@@ -78,6 +79,9 @@ class CaseFlowIT {
     private final Queue<HumanTaskNotice> notices = new ConcurrentLinkedQueue<>();
     /** When set, every notification fails (ADR-0020 AC15). */
     private volatile boolean failNotices;
+    /** Results told to askers (FR-B13), and whether telling them fails. */
+    private final Queue<CaseResultNotice> results = new ConcurrentLinkedQueue<>();
+    private volatile boolean failResults;
     /** What the routing model answers, once a test sets a router model on the tenant's provider. */
     private volatile Function<LlmRequest, Map<String, Object>> routing = request -> Map.of("action", "decline",
             "targets", List.of(), "reason", "unscripted");
@@ -124,6 +128,12 @@ class CaseFlowIT {
                         throw new IllegalStateException("chat is down");   // not retried: fails the activity at once
                     }
                     notices.add(notice);
+                },
+                notice -> {
+                    if (failResults) {
+                        throw new IllegalStateException("chat is down");
+                    }
+                    results.add(notice);
                 }));
         temporal.start();
         Clock serverClock = new Clock() {
@@ -441,6 +451,50 @@ class CaseFlowIT {
 
         assertThat(result(caseId).kind()).isEqualTo("answer");
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).contains("None on frontend.");
+    }
+
+    @Test
+    void aCaseAskedFromAChatTellsTheAskerHowItEndedWhereTheyAsked() {
+        Map<String, String> dm = Map.of("provider", "slack", "team", "T1", "channel", "D1", "ts", "1700000000.000100");
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Release blockers?",
+                CaseLimits.defaults(), dm);
+        answer("carol", "None on frontend.");
+        result(caseId);
+
+        assertThat(org.query("select channel_ref ->> 'ts' as ts from cases where id = ?", caseId))
+                .singleElement().satisfies(row -> assertThat(row.get("ts")).isEqualTo("1700000000.000100"));
+        await(() -> !results.isEmpty(), "the asker's result");
+        assertThat(results).singleElement().satisfies(notice -> {
+            assertThat(notice.caseId()).isEqualTo(caseId);
+            assertThat(notice.askerUserId()).isEqualTo(org.user("priya").value());
+            assertThat(notice.status()).isEqualTo("answered");
+            assertThat(notice.answer()).hasValueSatisfying(text -> assertThat(text).contains("None on frontend."));
+            assertThat(notice.channelRef()).isEqualTo(dm);
+        });
+    }
+
+    @Test
+    void aCaseAskedThroughTheApiTellsNobody() {
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Release blockers?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(results).isEmpty();
+    }
+
+    @Test
+    void aResultThatCannotBeDeliveredLeavesTheCaseAnswered() {
+        failResults = true;
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Release blockers?",
+                CaseLimits.defaults(), Map.of("provider", "slack", "team", "T1", "channel", "D1", "ts", "1.1"));
+        answer("carol", "None on frontend.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");   // the workflow completes; it doesn't fail
+        assertThat(org.query("select status from cases where id = ?", caseId)).singleElement()
+                .satisfies(row -> assertThat(row.get("status")).isEqualTo("answered"));
     }
 
     // ------------------------------------------------------------------ LLM agents (ADR-0019)

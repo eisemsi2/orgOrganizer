@@ -21,6 +21,8 @@ import com.orgask.orchestration.aggregation.AggregatedAnswer;
 import com.orgask.orchestration.aggregation.Aggregator;
 import com.orgask.orchestration.aggregation.ChildResult;
 import com.orgask.orchestration.notify.HumanTaskNotice;
+import com.orgask.orchestration.notify.CaseResultNotice;
+import com.orgask.orchestration.notify.CaseResultNotifier;
 import com.orgask.orchestration.notify.HumanTaskNotifier;
 import com.orgask.orchestration.models.LlmProviderQueries;
 import com.orgask.orchestration.models.ProviderConfig;
@@ -61,19 +63,21 @@ public final class CaseActivitiesImpl implements CaseActivities {
     private final Authorizer authorizer;
     private final Routers routers;
     private final Aggregator aggregator;
+    private final CaseResultNotifier results;
     private final AgentAnswerer agents;
     private final HumanTaskNotifier notifier;
     private final OrgGraphQueries graph = new OrgGraphQueries();
     private final LlmProviderQueries providers = new LlmProviderQueries();
 
     public CaseActivitiesImpl(TenantTransactions transactions, Authorizer authorizer, Routers routers,
-            Aggregator aggregator, AgentAnswerer agents, HumanTaskNotifier notifier) {
+            Aggregator aggregator, AgentAnswerer agents, HumanTaskNotifier notifier, CaseResultNotifier results) {
         this.transactions = Objects.requireNonNull(transactions);
         this.authorizer = Objects.requireNonNull(authorizer);
         this.routers = Objects.requireNonNull(routers);
         this.aggregator = Objects.requireNonNull(aggregator);
         this.agents = Objects.requireNonNull(agents);
         this.notifier = Objects.requireNonNull(notifier);
+        this.results = Objects.requireNonNull(results);
     }
 
     // ------------------------------------------------------------------ routing
@@ -505,6 +509,31 @@ public final class CaseActivitiesImpl implements CaseActivities {
                         Map.of("status", status));
             }
         });
+    }
+
+    @Override
+    public void notifyAsker(UUID tenantId, UUID caseId) {
+        TenantId tenant = new TenantId(tenantId);
+        Optional<CaseResultNotice> notice = transactions.inTenant(tenant, tx -> {
+            Map<String, String> channelRef = new HashMap<>();
+            tx.sql("select key, value from cases, jsonb_each_text(channel_ref) where id = ?")
+                    .param(caseId)
+                    .query((rs, row) -> channelRef.put(rs.getString("key"), rs.getString("value")))
+                    .list();
+            if (channelRef.isEmpty()) {
+                return Optional.<CaseResultNotice>empty();   // asked through the API: read through the API
+            }
+            return tx.sql("""
+                            select c.asker_user_id, c.status, r.answer
+                            from cases c left join responses r on r.id = c.final_response_id
+                            where c.id = ? and c.status <> 'open'
+                            """)
+                    .param(caseId)
+                    .query((rs, row) -> new CaseResultNotice(tenantId, caseId, rs.getObject("asker_user_id", UUID.class),
+                            rs.getString("status"), Optional.ofNullable(rs.getString("answer")), channelRef))
+                    .optional();
+        });
+        notice.ifPresent(results::notify);   // outside the transaction: chat calls never hold a connection
     }
 
     @Override

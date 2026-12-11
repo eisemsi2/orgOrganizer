@@ -1,0 +1,40 @@
+package com.orgask.orchestration.workflow;
+
+import io.temporal.common.WorkflowExecutionHistory;
+import io.temporal.testing.WorkflowReplayer;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Workflows still running when OrgAsk is upgraded are replayed by the new code; a change that records different
+ * steps breaks them (.claude/rules/workflows.md). These histories were recorded with earlier versions of the
+ * workflows and must keep replaying. Record a new one when a workflow changes shape, and keep the old ones.
+ *
+ * <ul>
+ *   <li>{@code case-answered-v0.json}: a case before ADR-0020 added {@code notifyAsker}.
+ *   <li>{@code task-human-v0.json}: a human task before ADR-0020 made {@code notifyHuman} best effort.
+ * </ul>
+ */
+class WorkflowReplayTest {
+
+    @Test
+    void aCaseFromBeforeTheAskerWasNotifiedStillReplays() throws Exception {
+        WorkflowReplayer.replayWorkflowExecution(history("case-answered-v0.json"), CaseWorkflowImpl.class);
+    }
+
+    @Test
+    void aHumanTaskFromBeforeNotificationsWereBestEffortStillReplays() throws Exception {
+        WorkflowReplayer.replayWorkflowExecution(history("task-human-v0.json"), TaskWorkflowImpl.class);
+    }
+
+    private static WorkflowExecutionHistory history(String name) throws IOException {
+        try (InputStream in = WorkflowReplayTest.class.getResourceAsStream("/histories/" + name)) {
+            if (in == null) {
+                throw new IllegalStateException("missing history " + name);
+            }
+            return WorkflowExecutionHistory.fromJson(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+}

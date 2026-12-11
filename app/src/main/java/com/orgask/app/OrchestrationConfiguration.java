@@ -6,7 +6,9 @@ import com.orgask.orchestration.HumanTaskService;
 import com.orgask.orchestration.agents.AgentAnswerer;
 import com.orgask.orchestration.agents.LlmAgentAnswerer;
 import com.orgask.orchestration.aggregation.Aggregator;
+import com.orgask.orchestration.notify.CaseResultNotifier;
 import com.orgask.orchestration.notify.HumanTaskNotifier;
+import com.orgask.orchestration.notify.LoggingCaseResultNotifier;
 import com.orgask.orchestration.notify.LoggingHumanTaskNotifier;
 import com.orgask.llm.EnvSecretResolver;
 import com.orgask.llm.OpenAiCompatibleLlmClient;
@@ -77,9 +79,14 @@ class OrchestrationConfiguration {
     }
 
     @Bean
+    CaseResultNotifier caseResultNotifier() {
+        return new LoggingCaseResultNotifier();
+    }
+
+    @Bean
     CaseActivitiesImpl caseActivities(TenantTransactions transactions, Authorizer authorizer, Routers routers,
-            AgentAnswerer agents, HumanTaskNotifier notifier) {
-        return new CaseActivitiesImpl(transactions, authorizer, routers, new Aggregator(), agents, notifier);
+            AgentAnswerer agents, HumanTaskNotifier notifier, CaseResultNotifier results) {
+        return new CaseActivitiesImpl(transactions, authorizer, routers, new Aggregator(), agents, notifier, results);
     }
 
     @Bean
