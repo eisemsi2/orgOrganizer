@@ -16,3 +16,4 @@
 | Q10 | ~~Minimum supported Postgres version~~ | **Decided: 16+** with pgvector and btree_gist; CI tests 16 and 18. |
 | Q13 | Should providers' "contributor" models (e.g. Meta `*-contributor`, where the provider trains on prompts and responses) be blocked, or allowed as an explicit tenant opt-in? | Not handled yet (user decision 2026-12-10); see [ADR-0019](adr/0019-llm-routing-and-agents.md). |
 | Q14 | Per-case cost limit (FR-B6): budget unit, who sets it, what happens when it is reached | Token usage is recorded per response from ADR-0019; limits come later. |
+| Q15 | One company with several Slack workspaces (Enterprise Grid), or one installation serving several companies: how is a workspace mapped to a tenant? | Config (one workspace = one tenant) until needed; then a lookup table behind `WorkspaceTenants` ([ADR-0020](adr/0020-slack-channel.md)). |
