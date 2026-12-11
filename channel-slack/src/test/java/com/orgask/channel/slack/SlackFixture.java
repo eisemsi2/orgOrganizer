@@ -49,6 +49,38 @@ final class SlackFixture {
         });
     }
 
+    /** Makes the fixture user the holder of the fixture node and of a new node with this title; returns its id. */
+    UUID holdNodes(String otherTitle) {
+        UUID other = Uuid7.generate();
+        TRANSACTIONS.runInTenant(tenant, tx -> {
+            tx.sql("insert into nodes (id, tenant_id, graph_id, parent_id, title) values (?, ?, ?, ?, ?)")
+                    .params(other, tenant.value(), graph, node, otherTitle).update();
+            for (UUID held : java.util.List.of(node, other)) {
+                tx.sql("""
+                                insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at)
+                                values (?, ?, ?, ?, 'holder', now() - interval '1 day')""")
+                        .params(Uuid7.generate(), tenant.value(), held, user).update();
+            }
+        });
+        return other;
+    }
+
+    /** Makes the fixture user the holder of the fixture node only. */
+    void holdNode() {
+        TRANSACTIONS.runInTenant(tenant, tx -> tx.sql("""
+                        insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at)
+                        values (?, ?, ?, ?, 'holder', now() - interval '1 day')""")
+                .params(Uuid7.generate(), tenant.value(), node, user).update());
+    }
+
+    /** Another active user in the tenant. */
+    UUID otherUser(String email) {
+        UUID id = Uuid7.generate();
+        TRANSACTIONS.runInTenant(tenant, tx -> tx.sql("insert into users (id, tenant_id, email, display_name) values (?, ?, ?, ?)")
+                .params(id, tenant.value(), email, email).update());
+        return id;
+    }
+
     SlackUser member(String slackId) {
         return new SlackUser(slackId, workspace, java.util.Optional.of("carol@acme.test"), false, false, false);
     }

@@ -1,5 +1,6 @@
 package com.orgask.channel.slack;
 
+import com.slack.api.model.view.View;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -58,6 +59,15 @@ final class FakeSlackApi implements SlackApi {
         calls.add("chat.update " + message.channel());
         fail();
         updates.put(message, replacement);
+    }
+
+    final List<View> modals = new ArrayList<>();
+
+    @Override
+    public synchronized void openModal(String triggerId, View view) {
+        calls.add("views.open " + triggerId);
+        fail();
+        modals.add(view);
     }
 
     synchronized List<Posted> postsTo(String channel) {

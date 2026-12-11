@@ -1,5 +1,6 @@
 package com.orgask.channel.slack;
 
+import com.slack.api.model.view.View;
 import java.util.Optional;
 
 /**
@@ -22,4 +23,7 @@ public interface SlackApi {
 
     /** {@code chat.update}. */
     void update(MessageRef message, SlackMessage replacement);
+
+    /** {@code views.open}: a modal, within 3 seconds of the interaction that gave the trigger id. */
+    void openModal(String triggerId, View view);
 }

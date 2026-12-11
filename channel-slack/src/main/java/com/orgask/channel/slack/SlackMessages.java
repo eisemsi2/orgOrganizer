@@ -47,11 +47,23 @@ public final class SlackMessages {
         return new SlackMessage(text, blocks);
     }
 
-    /** The question message after it was handled: the buttons are replaced by a line saying what happened. */
-    public static SlackMessage closed(String text, List<LayoutBlock> original, String outcome) {
-        List<LayoutBlock> blocks = new ArrayList<>(original.stream().filter(b -> !(b instanceof ActionsBlock)).toList());
+    /** The question message after it was handled: the question, and a line saying what happened instead of buttons. */
+    public static SlackMessage handled(String nodeTitle, String question, String outcome) {
+        String node = escape(nodeTitle);
+        List<LayoutBlock> blocks = new ArrayList<>();
+        blocks.add(section("Question at *" + node + "*:"));
+        quoted(question).forEach(blocks::add);
         blocks.add(context("*" + escape(outcome) + "*"));
-        return new SlackMessage(escape(outcome) + ": " + text, blocks);
+        return new SlackMessage(escape(outcome) + ": question at " + node, blocks);
+    }
+
+    /** The asker's copy of their question, when asking failed. */
+    public static SlackMessage askFailed(String nodeTitle, String question, String reason) {
+        String node = escape(nodeTitle);
+        List<LayoutBlock> blocks = new ArrayList<>();
+        blocks.add(section("Could not ask at *" + node + "*: " + escape(reason)));
+        quoted(question).forEach(blocks::add);
+        return new SlackMessage("Could not ask at " + node, blocks);
     }
 
     /** The asker's copy of their question; its thread is where the answer arrives. */

@@ -1,0 +1,254 @@
+package com.orgask.channel.slack;
+
+import static com.orgask.channel.slack.SlackText.MAX_SECTION;
+import static com.orgask.channel.slack.SlackText.escape;
+
+import com.orgask.channel.slack.SlackInputs.AskCommand;
+import com.orgask.channel.slack.SlackInputs.ButtonPress;
+import com.orgask.channel.slack.SlackInputs.ModalSubmission;
+import com.orgask.core.TenantId;
+import com.orgask.core.UserId;
+import com.orgask.graph.GraphNode;
+import com.orgask.graph.OrgGraphQueries;
+import com.orgask.orchestration.ConflictException;
+import com.orgask.orchestration.NotFoundException;
+import com.orgask.persistence.TenantTransactions;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * What happens when someone uses OrgAsk in Slack (ADR-0020): {@code /orgask}, the node picker, and the Answer and
+ * Decline modals. Every entry point first checks the workspace and links the Slack member to an active OrgAsk user;
+ * the services it calls enforce who may ask and answer. Case content is posted only to the person's DM.
+ */
+public final class SlackInteractions {
+
+    /** Shown when a request was answered, expired or escalated before the person acted. */
+    public static final String NO_LONGER_OPEN = "This question is no longer open.";
+
+    static final String HELP = "Ask a question at your node: `/orgask <your question>`";
+    static final String NOT_SET_UP =
+            "You are not set up in OrgAsk. Ask your admin to add you with the email you use in Slack.";
+    static final String NO_NODE = "You don't hold a node in OrgAsk, so there's nowhere to ask from yet.";
+    static final String TOO_LONG = "Slack questions and answers are limited to " + MAX_SECTION + " characters.";
+    static final String SLACK_TROUBLE = "OrgAsk couldn't reach Slack just now. Please try again.";
+
+    private static final Logger log = LoggerFactory.getLogger(SlackInteractions.class);
+
+    /** Asks a question (the app passes {@code CaseService.ask} with default limits). */
+    @FunctionalInterface
+    public interface Asking {
+        UUID ask(TenantId tenant, UserId asker, UUID node, String question, Map<String, String> channelRef);
+    }
+
+    /** Answers a request (the app passes {@code HumanTaskService}). */
+    public interface Answering {
+        boolean isOpen(TenantId tenant, UserId user, UUID requestId);
+
+        void answer(TenantId tenant, UserId user, UUID requestId, String text, boolean declined);
+    }
+
+    private final WorkspaceTenants tenants;
+    private final SlackIdentities identities;
+    private final SlackApi slack;
+    private final TenantTransactions transactions;
+    private final OrgGraphQueries graph;
+    private final Asking asking;
+    private final Answering answering;
+
+    public SlackInteractions(WorkspaceTenants tenants, SlackIdentities identities, SlackApi slack,
+            TenantTransactions transactions, OrgGraphQueries graph, Asking asking, Answering answering) {
+        this.tenants = Objects.requireNonNull(tenants, "tenants");
+        this.identities = Objects.requireNonNull(identities, "identities");
+        this.slack = Objects.requireNonNull(slack, "slack");
+        this.transactions = Objects.requireNonNull(transactions, "transactions");
+        this.graph = Objects.requireNonNull(graph, "graph");
+        this.asking = Objects.requireNonNull(asking, "asking");
+        this.answering = Objects.requireNonNull(answering, "answering");
+    }
+
+    // ------------------------------------------------------------------ asking
+
+    /** {@code /orgask}: the reply visible only to the person, if any (a modal may have opened instead). */
+    public Optional<String> onAsk(AskCommand command) {
+        Optional<TenantId> tenant = tenants.tenantFor(command.teamId());
+        if (tenant.isEmpty()) {
+            return Optional.empty();
+        }
+        String question = command.text().strip();
+        if (question.isEmpty()) {
+            return Optional.of(HELP);
+        }
+        if (question.length() > MAX_SECTION) {
+            return Optional.of(TOO_LONG);
+        }
+        try {
+            Optional<UserId> user = identities.user(tenant.get(), command.userId());
+            if (user.isEmpty()) {
+                return Optional.of(NOT_SET_UP);
+            }
+            List<GraphNode> nodes = heldNodes(tenant.get(), user.get());
+            if (nodes.isEmpty()) {
+                return Optional.of(NO_NODE);
+            }
+            if (nodes.size() == 1) {
+                Asked asked = askAt(tenant.get(), user.get(), command.teamId(), command.userId(), nodes.getFirst(), question);
+                return Optional.of(asked.message());
+            }
+            slack.openModal(command.triggerId(), SlackViews.pickNode(nodes, question));
+            return Optional.empty();
+        } catch (SlackException e) {
+            log.warn("Slack call failed for /orgask ({})", e.getMessage());
+            return Optional.of(SLACK_TROUBLE);
+        }
+    }
+
+    /** The node picker was submitted: field errors by block id, empty when the question was asked. */
+    public Map<String, String> onAskSubmitted(ModalSubmission submission) {
+        Optional<TenantId> tenant = tenants.tenantFor(submission.teamId());
+        if (tenant.isEmpty()) {
+            return Map.of();
+        }
+        Optional<UserId> user = identities.user(tenant.get(), submission.userId());
+        if (user.isEmpty()) {
+            return Map.of(SlackViews.NODE, NOT_SET_UP);
+        }
+        Optional<String> question = submission.value(SlackViews.QUESTION);
+        if (question.isEmpty()) {
+            return Map.of(SlackViews.QUESTION, "Write a question.");
+        }
+        if (question.get().length() > MAX_SECTION) {
+            return Map.of(SlackViews.QUESTION, TOO_LONG);
+        }
+        Optional<GraphNode> node = submission.value(SlackViews.NODE).flatMap(SlackInteractions::uuid)
+                .flatMap(id -> heldNodes(tenant.get(), user.get()).stream().filter(n -> n.id().equals(id)).findFirst());
+        if (node.isEmpty()) {
+            return Map.of(SlackViews.NODE, "You can only ask at a node you hold.");
+        }
+        Asked asked = askAt(tenant.get(), user.get(), submission.teamId(), submission.userId(), node.get(), question.get());
+        return asked.ok() ? Map.of() : Map.of(SlackViews.NODE, asked.message());
+    }
+
+    private record Asked(boolean ok, String message) {}
+
+    /** Posts the question to the asker's DM first: that message's thread is where the answer will arrive. */
+    private Asked askAt(TenantId tenant, UserId user, String teamId, String slackUserId, GraphNode node, String question) {
+        String dm = slack.openDm(slackUserId);
+        MessageRef posted = slack.post(dm, SlackMessages.asked(node.title(), question), Optional.empty());
+        try {
+            asking.ask(tenant, user, node.id(), question,
+                    Map.of("provider", "slack", "team", teamId, "channel", dm, "ts", posted.ts()));
+            return new Asked(true, "Asked at *" + escape(node.title()) + "*. I'll DM you the answer.");
+        } catch (NotFoundException | ConflictException | IllegalArgumentException e) {
+            slack.update(posted, SlackMessages.askFailed(node.title(), question, e.getMessage()));
+            return new Asked(false, "Could not ask at *" + escape(node.title()) + "*: " + escape(e.getMessage()));
+        }
+    }
+
+    private List<GraphNode> heldNodes(TenantId tenant, UserId user) {
+        return transactions.inTenant(tenant, tx -> graph.heldNodes(tx, user.value()));
+    }
+
+    // ------------------------------------------------------------------ answering
+
+    /** Answer or Decline was pressed on a question DM: opens the matching modal. */
+    public void onButton(ButtonPress press, boolean decline) {
+        Optional<TenantId> tenant = tenants.tenantFor(press.teamId());
+        Optional<UUID> request = Optional.ofNullable(press.value()).flatMap(SlackInteractions::uuid);
+        if (tenant.isEmpty() || request.isEmpty()) {
+            return;
+        }
+        Optional<UserId> user = identities.user(tenant.get(), press.userId());
+        if (user.isEmpty() || !answering.isOpen(tenant.get(), user.get(), request.get())) {
+            slack.openModal(press.triggerId(), SlackViews.noLongerOpen());
+            return;
+        }
+        Optional<Question> question = question(tenant.get(), request.get());
+        if (question.isEmpty()) {
+            slack.openModal(press.triggerId(), SlackViews.noLongerOpen());
+            return;
+        }
+        String metadata = request.get() + "|" + press.channelId() + "|" + press.messageTs();
+        slack.openModal(press.triggerId(), decline
+                ? SlackViews.decline(metadata, question.get().nodeTitle(), question.get().text())
+                : SlackViews.answer(metadata, question.get().nodeTitle(), question.get().text()));
+    }
+
+    /** An answer or decline modal was submitted: field errors by block id, empty when it was recorded. */
+    public Map<String, String> onReplySubmitted(ModalSubmission submission) {
+        Optional<TenantId> tenant = tenants.tenantFor(submission.teamId());
+        if (tenant.isEmpty()) {
+            return Map.of();
+        }
+        boolean declined = SlackViews.DECLINE_CALLBACK.equals(submission.callbackId());
+        String field = declined ? SlackViews.REASON : SlackViews.ANSWER;
+        Optional<UserId> user = identities.user(tenant.get(), submission.userId());
+        if (user.isEmpty()) {
+            return Map.of(field, NOT_SET_UP);
+        }
+        Optional<String> text = submission.value(field);
+        if (text.isEmpty()) {
+            return Map.of(field, declined ? "Give a reason." : "Write an answer.");
+        }
+        if (text.get().length() > MAX_SECTION) {
+            return Map.of(field, TOO_LONG);
+        }
+        String[] metadata = Optional.ofNullable(submission.privateMetadata()).orElse("").split("\\|", -1);
+        Optional<UUID> request = uuid(metadata[0]);
+        if (request.isEmpty()) {
+            return Map.of(field, NO_LONGER_OPEN);
+        }
+        try {
+            answering.answer(tenant.get(), user.get(), request.get(), text.get(), declined);
+        } catch (NotFoundException | ConflictException e) {
+            return Map.of(field, NO_LONGER_OPEN);
+        } catch (IllegalArgumentException e) {
+            return Map.of(field, e.getMessage());
+        }
+        if (metadata.length == 3) {
+            closeDm(tenant.get(), request.get(), metadata[1], metadata[2], declined ? "Declined" : "Answered");
+        }
+        return Map.of();
+    }
+
+    /** Replaces the buttons on the question DM. Best effort: the answer is already recorded. */
+    private void closeDm(TenantId tenant, UUID request, String channel, String ts, String outcome) {
+        if (!channel.startsWith("D") || ts.isBlank()) {
+            return;
+        }
+        question(tenant, request).ifPresent(question -> {
+            try {
+                slack.update(new MessageRef(channel, ts),
+                        SlackMessages.handled(question.nodeTitle(), question.text(), outcome));
+            } catch (SlackException e) {
+                log.warn("Could not update the DM for request {} ({})", request, e.getMessage());
+            }
+        });
+    }
+
+    private record Question(String nodeTitle, String text) {}
+
+    private Optional<Question> question(TenantId tenant, UUID request) {
+        return transactions.inTenant(tenant, tx -> tx.sql("""
+                        select n.title, t.question
+                        from hitl_requests h join tasks t on t.id = h.task_id join nodes n on n.id = t.assignee_node_id
+                        where h.id = ?
+                        """)
+                .param(request)
+                .query((rs, row) -> new Question(rs.getString("title"), rs.getString("question")))
+                .optional());
+    }
+
+    private static Optional<UUID> uuid(String text) {
+        try {
+            return Optional.of(UUID.fromString(text));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+}

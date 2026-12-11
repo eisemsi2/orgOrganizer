@@ -56,13 +56,21 @@ class SlackMessagesTest {
     }
 
     @Test
-    void aHandledQuestionLosesItsButtonsAndSaysWhatHappened() {
-        SlackMessage question = SlackMessages.question(notice("Frontend lead", "Ready?", false));
+    void aHandledQuestionHasNoButtonsAndSaysWhatHappened() {
+        SlackMessage handled = SlackMessages.handled("Frontend lead", "Ready? <!here>", "Answered");
 
-        SlackMessage closed = SlackMessages.closed(question.text(), question.blocks(), "Answered");
+        assertThat(handled.blocks()).noneMatch(ActionsBlock.class::isInstance);
+        assertThat(json(handled.blocks())).contains("Frontend lead").contains("Ready? &lt;!here&gt;").contains("Answered");
+        assertThat(handled.text()).contains("Answered");
+    }
 
-        assertThat(closed.blocks()).noneMatch(ActionsBlock.class::isInstance);
-        assertThat(json(closed.blocks())).contains("Ready?").contains("Answered");
+    @Test
+    void aFailedAskSaysWhyAndEscapesIt() {
+        SlackMessage failed = SlackMessages.askFailed("VP Engineering", "Who? <@U1>", "no node you can ask at");
+
+        assertThat(json(failed.blocks())).contains("VP Engineering").contains("Who? &lt;@U1&gt;")
+                .contains("no node you can ask at");
+        assertThat(failed.text()).containsIgnoringCase("could not");
     }
 
     @Test
