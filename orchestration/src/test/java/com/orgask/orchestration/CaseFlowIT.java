@@ -76,6 +76,8 @@ class CaseFlowIT {
     private CaseService cases;
     private HumanTaskService humans;
     private final Queue<HumanTaskNotice> notices = new ConcurrentLinkedQueue<>();
+    /** When set, every notification fails (ADR-0020 AC15). */
+    private volatile boolean failNotices;
     /** What the routing model answers, once a test sets a router model on the tenant's provider. */
     private volatile Function<LlmRequest, Map<String, Object>> routing = request -> Map.of("action", "decline",
             "targets", List.of(), "reason", "unscripted");
@@ -117,7 +119,12 @@ class CaseFlowIT {
         OrchestrationWorker.register(temporal.getWorkerFactory(), new CaseActivitiesImpl(transactions, spiceDb,
                 new Routers(modelClients, new RuleBasedRouter()), new Aggregator(),
                 new LlmAgentAnswerer(modelClients::client),
-                notices::add));
+                notice -> {
+                    if (failNotices) {
+                        throw new IllegalStateException("chat is down");   // not retried: fails the activity at once
+                    }
+                    notices.add(notice);
+                }));
         temporal.start();
         Clock serverClock = new Clock() {
             @Override
@@ -420,6 +427,20 @@ class CaseFlowIT {
                     assertThat(t.routingReason()).startsWith("LLM router unavailable (configuration)")
                             .contains("asks all 2 direct reports");
                 });
+    }
+
+    // ------------------------------------------------------------------ notifications (ADR-0020)
+
+    @Test
+    void aNotificationThatFailsDoesNotFailTheTaskThePersonCanStillAnswer() {
+        failNotices = true;
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Release blockers?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).contains("None on frontend.");
     }
 
     // ------------------------------------------------------------------ LLM agents (ADR-0019)

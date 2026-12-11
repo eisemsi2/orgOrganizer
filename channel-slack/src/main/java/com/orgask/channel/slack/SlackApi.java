@@ -13,4 +13,13 @@ public interface SlackApi {
 
     /** {@code users.lookupByEmail}; empty if no member has that email. */
     Optional<SlackUser> userByEmail(String email);
+
+    /** {@code conversations.open}: the bot's DM channel with a member. Case content is posted only to these. */
+    String openDm(String userId);
+
+    /** {@code chat.postMessage}, as a reply in a thread when {@code threadTs} is given. */
+    MessageRef post(String channel, SlackMessage message, Optional<String> threadTs);
+
+    /** {@code chat.update}. */
+    void update(MessageRef message, SlackMessage replacement);
 }

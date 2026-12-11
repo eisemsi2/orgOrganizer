@@ -1,6 +1,7 @@
 package com.orgask.orchestration.workflow;
 
 import io.temporal.activity.ActivityOptions;
+import io.temporal.failure.ActivityFailure;
 import io.temporal.workflow.Async;
 import io.temporal.workflow.CancellationScope;
 import io.temporal.workflow.ChildWorkflowOptions;
@@ -46,7 +47,7 @@ public class TaskWorkflowImpl implements TaskWorkflow {
     }
 
     private TaskOutcome askHuman(TaskInput input, RouteResult route) {
-        activities.notifyHuman(input.tenantId(), route.requestId(), false);
+        notifyHuman(input, route.requestId(), false);
         long sla = route.slaMillis();
         int attempt = 0;
         while (true) {
@@ -70,8 +71,22 @@ public class TaskWorkflowImpl implements TaskWorkflow {
                 }
                 continue;
             }
-            activities.notifyHuman(input.tenantId(), escalation.requestId(), escalation.reminder());
+            notifyHuman(input, escalation.requestId(), escalation.reminder());
             sla = escalation.slaMillis();
+        }
+    }
+
+    /**
+     * Delivery is best effort (ADR-0020): a notice that still fails after its retries is logged, and the person can
+     * still answer from the inbox; the next reminder is another delivery attempt. Catching the failure records no
+     * extra workflow step when nothing fails, so existing histories replay unchanged without a version check.
+     */
+    private void notifyHuman(TaskInput input, UUID requestId, boolean reminder) {
+        try {
+            activities.notifyHuman(input.tenantId(), requestId, reminder);
+        } catch (ActivityFailure failure) {
+            Workflow.getLogger(TaskWorkflowImpl.class)
+                    .warn("Could not notify request {}; still waiting for an answer", requestId, failure);
         }
     }
 

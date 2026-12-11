@@ -1,0 +1,63 @@
+package com.orgask.channel.slack;
+
+import com.orgask.core.TenantId;
+import com.orgask.core.Uuid7;
+import com.orgask.persistence.TenantTransactions;
+import com.orgask.testsupport.TestInfrastructure;
+import java.util.Locale;
+import java.util.UUID;
+import javax.sql.DataSource;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+/** A tenant with one node, its holder, an open case and a pending request: the rows Slack code reads and writes. */
+final class SlackFixture {
+
+    static final DataSource DATA_SOURCE = TestInfrastructure.database().dataSource();
+    static final TenantTransactions TRANSACTIONS = new TenantTransactions(DATA_SOURCE);
+
+    final String workspace = "T" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
+    final TenantId tenant = TenantId.generate();
+    final UUID user = Uuid7.generate();
+    final UUID graph = Uuid7.generate();
+    final UUID node = Uuid7.generate();
+    final UUID caseId = Uuid7.generate();
+    final UUID task = Uuid7.generate();
+    final UUID request = Uuid7.generate();
+
+    SlackFixture() {
+        JdbcClient.create(DATA_SOURCE).sql("insert into tenants (id, slug, name) values (?, ?, 'T')")
+                .params(tenant.value(), "t-" + tenant.value().toString().substring(24)).update();
+        TRANSACTIONS.runInTenant(tenant, tx -> {
+            tx.sql("insert into users (id, tenant_id, email, display_name) values (?, ?, 'carol@acme.test', 'Carol')")
+                    .params(user, tenant.value()).update();
+            tx.sql("insert into graphs (id, tenant_id, kind, name) values (?, ?, 'canonical', 'G')")
+                    .params(graph, tenant.value()).update();
+            tx.sql("insert into nodes (id, tenant_id, graph_id, title) values (?, ?, ?, 'Frontend lead')")
+                    .params(node, tenant.value(), graph).update();
+            tx.sql("""
+                            insert into cases (id, tenant_id, graph_id, origin_node_id, asker_user_id, question)
+                            values (?, ?, ?, ?, ?, 'Is the checkout ready?')""")
+                    .params(caseId, tenant.value(), graph, node, user).update();
+            tx.sql("""
+                            insert into tasks (id, tenant_id, graph_id, case_id, assignee_node_id, question, depth)
+                            values (?, ?, ?, ?, ?, 'Is the checkout UI ready?', 0)""")
+                    .params(task, tenant.value(), graph, caseId, node).update();
+            tx.sql("""
+                            insert into hitl_requests (id, tenant_id, task_id, recipient_user_id, kind, channel, due_at)
+                            values (?, ?, ?, ?, 'answer', 'web', now() + interval '4 hours')""")
+                    .params(request, tenant.value(), task, user).update();
+        });
+    }
+
+    SlackUser member(String slackId) {
+        return new SlackUser(slackId, workspace, java.util.Optional.of("carol@acme.test"), false, false, false);
+    }
+
+    /** The request's delivery channel and its stored channel_ref, as text. */
+    String[] delivery() {
+        return TRANSACTIONS.inTenant(tenant, tx -> tx.sql("select channel, channel_ref::text from hitl_requests where id = ?")
+                .param(request)
+                .query((rs, row) -> new String[] {rs.getString(1), rs.getString(2)})
+                .single());
+    }
+}
