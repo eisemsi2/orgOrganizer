@@ -9,6 +9,7 @@ import com.orgask.core.UserId;
 import com.orgask.core.Uuid7;
 import com.orgask.graph.GraphNode;
 import com.orgask.graph.OrgGraphQueries;
+import com.orgask.orchestration.routing.RoutingDecision;
 import com.orgask.orchestration.workflow.CaseInput;
 import com.orgask.orchestration.workflow.CaseLimits;
 import com.orgask.orchestration.workflow.CaseWorkflow;
@@ -30,7 +31,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 /** Opens cases (FR-B1) and shows them to the people allowed to see them (ADR-0015). */
 public final class CaseService {
 
-    public static final int MAX_QUESTION_LENGTH = 4000;
+    public static final int MAX_QUESTION_LENGTH = RoutingDecision.MAX_QUESTION_LENGTH;
 
     private final TenantTransactions transactions;
     private final Authorizer authorizer;
@@ -138,8 +139,9 @@ public final class CaseService {
 
     private static List<CaseView.TaskView> tasks(JdbcClient tx, UUID caseId) {
         return tx.sql("""
-                        select t.id, t.parent_task_id, t.assignee_node_id, n.title, t.depth, t.state,
+                        select t.id, t.parent_task_id, t.assignee_node_id, n.title, t.depth, t.question, t.state,
                                t.routing_decision ->> 'action' as action, t.routing_decision ->> 'reason' as reason,
+                               t.routing_decision ->> 'router' as router, t.routing_decision ->> 'model' as model,
                                r.answer, r.kind, r.produced_by
                         from tasks t
                         join nodes n on n.id = t.assignee_node_id
@@ -150,8 +152,9 @@ public final class CaseService {
                 .param(caseId)
                 .query((rs, row) -> new CaseView.TaskView(rs.getObject("id", UUID.class),
                         rs.getObject("parent_task_id", UUID.class), rs.getObject("assignee_node_id", UUID.class),
-                        rs.getString("title"), rs.getInt("depth"), rs.getString("state"), rs.getString("action"),
-                        rs.getString("reason"), rs.getString("answer"), rs.getString("kind"), rs.getString("produced_by")))
+                        rs.getString("title"), rs.getInt("depth"), rs.getString("question"), rs.getString("state"),
+                        rs.getString("action"), rs.getString("reason"), rs.getString("router"), rs.getString("model"),
+                        rs.getString("answer"), rs.getString("kind"), rs.getString("produced_by")))
                 .list();
     }
 

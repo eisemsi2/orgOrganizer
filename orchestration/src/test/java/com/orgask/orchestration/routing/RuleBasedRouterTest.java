@@ -6,6 +6,7 @@ import com.orgask.graph.BindingKind;
 import com.orgask.graph.GraphNode;
 import com.orgask.graph.NodeBinding;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -20,7 +21,7 @@ class RuleBasedRouterTest {
     @Test
     void delegatesToReportsBelowTheDepthLimit() {
         List<GraphNode> reports = List.of(node("a"), node("b"));
-        RoutingDecision decision = router.route(context(reports, 0, 4, 8, binding(BindingKind.HUMAN), Optional.of(HOLDER)));
+        RoutingDecision decision = route(context(reports, 0, 4, 8, binding(BindingKind.HUMAN), Optional.of(HOLDER)));
 
         assertThat(decision).isInstanceOfSatisfying(RoutingDecision.Delegate.class, delegate -> {
             assertThat(delegate.targets()).extracting(RoutingDecision.Target::nodeId)
@@ -33,7 +34,7 @@ class RuleBasedRouterTest {
     @Test
     void capsFanOutAndSaysSo() {
         List<GraphNode> reports = List.of(node("a"), node("b"), node("c"));
-        RoutingDecision decision = router.route(context(reports, 0, 4, 2, binding(BindingKind.HUMAN), Optional.of(HOLDER)));
+        RoutingDecision decision = route(context(reports, 0, 4, 2, binding(BindingKind.HUMAN), Optional.of(HOLDER)));
 
         assertThat(decision).isInstanceOfSatisfying(RoutingDecision.Delegate.class, delegate -> {
             assertThat(delegate.targets()).hasSize(2);
@@ -43,7 +44,7 @@ class RuleBasedRouterTest {
 
     @Test
     void atTheDepthLimitAsksTheHolder() {
-        RoutingDecision decision = router.route(
+        RoutingDecision decision = route(
                 context(List.of(node("a")), 2, 2, 8, binding(BindingKind.HUMAN), Optional.of(HOLDER)));
 
         assertThat(decision).isInstanceOfSatisfying(RoutingDecision.AskHuman.class, ask -> {
@@ -54,42 +55,48 @@ class RuleBasedRouterTest {
 
     @Test
     void leafAgentAnswersItself() {
-        assertThat(router.route(context(List.of(), 1, 4, 8, binding(BindingKind.AGENT), Optional.empty())))
+        assertThat(route(context(List.of(), 1, 4, 8, binding(BindingKind.AGENT), Optional.empty())))
                 .isInstanceOf(RoutingDecision.AnswerWithAgent.class);
     }
 
     @Test
     void hybridLeafAsksItsHolder() {
-        assertThat(router.route(context(List.of(), 1, 4, 8, binding(BindingKind.HYBRID), Optional.of(HOLDER))))
+        assertThat(route(context(List.of(), 1, 4, 8, binding(BindingKind.HYBRID), Optional.of(HOLDER))))
                 .isInstanceOf(RoutingDecision.AskHuman.class);
     }
 
     @Test
     void declinesWhenNobodyCanAnswer() {
-        assertThat(router.route(context(List.of(), 1, 4, 8, binding(BindingKind.HUMAN), Optional.empty())))
+        assertThat(route(context(List.of(), 1, 4, 8, binding(BindingKind.HUMAN), Optional.empty())))
                 .isInstanceOfSatisfying(RoutingDecision.Decline.class,
                         d -> assertThat(d.reason()).contains("nobody holds the node"));
-        assertThat(router.route(context(List.of(), 1, 4, 8, binding(BindingKind.VACANT), Optional.empty())))
+        assertThat(route(context(List.of(), 1, 4, 8, binding(BindingKind.VACANT), Optional.empty())))
                 .isInstanceOf(RoutingDecision.Decline.class);
-        assertThat(router.route(context(List.of(), 1, 4, 8, binding(BindingKind.EXTERNAL_AGENT), Optional.empty())))
+        assertThat(route(context(List.of(), 1, 4, 8, binding(BindingKind.EXTERNAL_AGENT), Optional.empty())))
                 .isInstanceOfSatisfying(RoutingDecision.Decline.class,
                         d -> assertThat(d.reason()).contains("external_agent bindings are not supported"));
     }
 
     @Test
     void neverAsksTheAskerTheirOwnQuestion() {
-        assertThat(router.route(context(List.of(), 0, 4, 8, binding(BindingKind.HUMAN), Optional.of(ASKER))))
+        assertThat(route(context(List.of(), 0, 4, 8, binding(BindingKind.HUMAN), Optional.of(ASKER))))
                 .isInstanceOfSatisfying(RoutingDecision.Decline.class,
                         d -> assertThat(d.reason()).contains("holder is the asker"));
     }
 
     private static RoutingContext context(List<GraphNode> candidates, int depth, int maxDepth, int maxFanOut,
             NodeBinding binding, Optional<UUID> holder) {
-        return new RoutingContext("Q?", node("self"), binding, holder, candidates, depth, maxDepth, maxFanOut, ASKER);
+        return new RoutingContext("Q?", node("self"), binding, holder, candidates, depth, maxDepth, maxFanOut, ASKER, Map.of());
+    }
+
+    private RoutingDecision route(RoutingContext context) {
+        Routed routed = router.route(context);
+        assertThat(routed.router()).isEqualTo(Routed.RULE_BASED);
+        return routed.decision();
     }
 
     private static NodeBinding binding(BindingKind kind) {
-        return new NodeBinding(kind, 0, Optional.empty(), Optional.empty());
+        return new NodeBinding(kind, 0, Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     private static GraphNode node(String title) {

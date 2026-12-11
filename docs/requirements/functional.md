@@ -33,6 +33,7 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 | FR-B9 | **Institutional memory:** reuse previous answers subject to freshness rules and the asker's permissions. | P1 |
 | FR-B10 | Follow-up questions keep case context (chat thread = case). | P0 |
 | FR-B11 | **Route preview / dry-run:** show which nodes a question would reach before sending. | P1 |
+| FR-B12 | **Graceful degradation:** if the routing model is unavailable, misconfigured or returns an invalid choice, routing falls back to deterministic rules and records why; a model never widens what authorization allows. | P0 |
 
 ## FR-C: Human-in-the-loop
 

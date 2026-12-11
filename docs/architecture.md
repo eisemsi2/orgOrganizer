@@ -172,7 +172,7 @@ See [ADR-0011](adr/0011-java-primary-language.md). Library choices are **candida
 | Vector search | pgvector |
 | Orchestration | Temporal Java SDK |
 | Authorization | SpiceDB + `authzed-java` gRPC client |
-| LLM access | Own thin `LlmClient` interface; implementations via Spring AI or LangChain4j, or vendor SDKs (OpenAI-compatible, Anthropic) |
+| LLM access | Own thin `LlmClient` interface (`llm` module); OpenAI-compatible Chat Completions via the official `openai-java` SDK ([ADR-0019](adr/0019-llm-routing-and-agents.md)) |
 | Tools | MCP Java SDK (client side) |
 | External agents | A2A Java SDK + plain webhook |
 | Slack | Slack Bolt for Java |
@@ -191,6 +191,7 @@ orgask/
 ├── persistence/         # TenantTransactions (RLS context); packages db/migration for Flyway
 ├── authz/               # Authorizer API, SpiceDB client, outbox relay  (+ schema.zed, validations/)
 ├── graph/               # read model of the org graph: nodes, holders, bindings, charters
+├── llm/                 # LlmClient, OpenAI-compatible Chat Completions client (openai-java), env: secret references
 ├── orchestration/       # case + task workflows (Temporal), router, aggregator, human tasks, agent seam
 ├── test-support/        # Postgres/SpiceDB for integration tests (env vars or Testcontainers)
 └── app/                 # Spring Boot application: config, REST API v0, Temporal workers, relay scheduler, ArchUnit rules
@@ -202,7 +203,6 @@ Planned modules, added when they get code:
 ├── graph (editing)      # graph service: CRUD, charters, projects
 ├── flow-guard           # label checks, redaction, declassification
 ├── bindings             # configured agent, human, integration, A2A, webhook adapters
-├── llm                  # LlmClient abstraction, provider impls, BYO-key config
 ├── tools-mcp            # MCP client, on-behalf-of credential handling
 ├── channel-slack        # Slack adapter
 ├── web-api              # REST API + admin/trace UI backend
@@ -215,6 +215,7 @@ Boundaries enforced by ArchUnit (`app/src/test/.../ArchitectureTest.java`):
 - only `authz.spicedb` may use SpiceDB, gRPC or protobuf types
 - only `orchestration` (and the app's wiring) may use Temporal; routing, aggregation, agents and notifiers don't touch Temporal at all
 - `graph` depends on no other OrgAsk module except `platform-core`
+- only `llm` may use the OpenAI SDK (`com.openai`), and `llm` depends on no other OrgAsk module
 - the `authz` API package doesn't depend on its implementations
 - `persistence` doesn't depend on `authz`
 - only `app` uses Spring Boot

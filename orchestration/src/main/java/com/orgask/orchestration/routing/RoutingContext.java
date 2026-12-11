@@ -3,6 +3,7 @@ package com.orgask.orchestration.routing;
 import com.orgask.graph.GraphNode;
 import com.orgask.graph.NodeBinding;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -13,6 +14,7 @@ import java.util.UUID;
  * @param candidates nodes this task may delegate to, already excluding nodes on the task's path (cycle guard)
  * @param holder     the user holding {@code node} now
  * @param asker      the user who opened the case
+ * @param charters   charter summaries of {@code node} and the candidates, by node id; a node without a charter is absent
  */
 public record RoutingContext(
         String question,
@@ -23,7 +25,8 @@ public record RoutingContext(
         int depth,
         int maxDepth,
         int maxFanOut,
-        UUID asker) {
+        UUID asker,
+        Map<UUID, String> charters) {
 
     public RoutingContext {
         Objects.requireNonNull(question, "question");
@@ -32,6 +35,17 @@ public record RoutingContext(
         Objects.requireNonNull(holder, "holder");
         candidates = List.copyOf(candidates);
         Objects.requireNonNull(asker, "asker");
+        charters = Map.copyOf(charters);
+    }
+
+    /** The charter summary of {@code nodeId}, if it has one. */
+    public Optional<String> charter(UUID nodeId) {
+        return Optional.ofNullable(charters.get(nodeId));
+    }
+
+    /** The same context without candidates: the node must handle the question itself. */
+    public RoutingContext withoutCandidates() {
+        return new RoutingContext(question, node, binding, holder, List.of(), depth, maxDepth, maxFanOut, asker, charters);
     }
 
     public boolean isRoot() {

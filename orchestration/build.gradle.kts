@@ -8,6 +8,7 @@ dependencies {
     api(project(":persistence"))
     api(project(":authz"))
     api(project(":graph"))
+    api(project(":llm"))
     api(libs.temporal.sdk)
     implementation(libs.slf4j.api)
 
