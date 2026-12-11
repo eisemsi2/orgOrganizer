@@ -1,6 +1,6 @@
 # ADR-0019: LLM routing and agent answers via OpenAI-compatible Chat Completions
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-10
 
 ## Context
