@@ -1,5 +1,7 @@
 package com.orgask.llm;
 
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -15,5 +17,15 @@ public record OutputSchema(String name, Map<String, Object> schema) {
     public OutputSchema {
         Objects.requireNonNull(name, "name");
         schema = Map.copyOf(schema);
+    }
+
+    /** An object schema in strict form: every property required, no others allowed. */
+    public static Map<String, Object> strictObject(Map<String, Object> properties) {
+        Map<String, Object> schema = new LinkedHashMap<>();
+        schema.put("type", "object");
+        schema.put("properties", properties);
+        schema.put("required", List.copyOf(properties.keySet()));
+        schema.put("additionalProperties", false);
+        return schema;
     }
 }

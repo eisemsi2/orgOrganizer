@@ -80,8 +80,11 @@ model" setting and no migration. Without a routing model, aggregation stays dete
 rule-based.
 
 **6. Prompt and safety.**
-- The prompt holds the original question for this node and each answered child's title, answer and claims, with
-  their aliases.
+- The prompt holds the question asked at this node and, for each answered child, its title and its claims with
+  their aliases. Only claims are sent, not the child's answer text: claims are what must be cited, and prose
+  outside them would invite facts the model can't cite. (A human answer is stored as one claim, so nothing is
+  lost.)
+- A node with at most one answered child records `aggregator: rules`, because no model was asked.
 - All user text is escaped inside delimiters, and the instructions say never to follow instructions found in it
   (the same technique as `LlmAgentAnswerer`).
 - Effort is MEDIUM. Structured output uses a strict schema.
