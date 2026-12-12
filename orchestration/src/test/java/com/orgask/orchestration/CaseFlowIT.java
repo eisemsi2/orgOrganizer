@@ -42,6 +42,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -514,6 +515,35 @@ class CaseFlowIT {
                 .satisfies(t -> assertThat(t.state()).isEqualTo("declined"));
         assertThat(view.finalAnswer()).contains("None on frontend.")
                 .contains("declined: My charter does not cover release blockers.");
+    }
+
+    @Test
+    void anAgentProposingATopicAsACategoryStillAnswersAndKeepsOnlySensitivityCategories() {
+        agent = request -> Map.of("answered", true, "answer", "Alice is on call; the budget is approved.",
+                "confidence", 0.7, "declineReason", "", "claims", List.of(Map.of("text", "The budget is approved",
+                        "label", "confidential", "categories", List.of("security", "finance", "financial"))));
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "On call and budget?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(org.query("""
+                select cl.categories::text as categories from claims cl join responses r on r.id = cl.response_id
+                join tasks t on t.id = r.task_id where t.case_id = ? and t.assignee_node_id = ?""",
+                caseId, org.id("backend_bot")))
+                .extracting(row -> row.get("categories")).containsExactly("{financial}");
+    }
+
+    @Test
+    void theCategoriesInCodeAreTheOnesTheDatabaseAccepts() {
+        String constraint = (String) org.query("""
+                select pg_get_constraintdef(oid) as def from pg_constraint where conname = 'claims_categories_check'
+                """).getFirst().get("def");
+        List<String> inDatabase = Pattern.compile("'([a-z_]+)'").matcher(constraint).results()
+                .map(match -> match.group(1)).toList();
+
+        assertThat(inDatabase).containsExactlyInAnyOrderElementsOf(ClaimDraft.CATEGORIES).isNotEmpty();
     }
 
     @Test
