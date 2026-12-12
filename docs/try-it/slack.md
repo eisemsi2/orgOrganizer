@@ -107,7 +107,9 @@ The links in `chat_identities` were made on first contact. Nobody set them up by
 Predict the outcome of each one before you run it.
 
 1. **Try to mention everyone:** `/orgask <!channel> are we on track? see <https://example.com|this>`.
-   *Prediction:* everything shows up literally. Nobody is notified, and there is no hidden link.
+   *Prediction:* the link shows as raw text, so nothing hides where it points. Slack's own message box turns the
+   typed `<!channel>` into `@channel` before OrgAsk gets it; it appears as plain text, with no highlight, and
+   nobody is notified.
 2. **Decline:** ask again, and as Carol press **Decline** with a reason. Maya's answer lists Carol as declined, with
    the reason.
 3. **No longer open:** ask again, then answer as Carol through the REST inbox (the LLM guide's `curl`). Then press

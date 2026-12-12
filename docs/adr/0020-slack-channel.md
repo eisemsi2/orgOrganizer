@@ -1,6 +1,6 @@
 # ADR-0020: Slack channel over Socket Mode
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-12, after a manual run in a real Slack workspace)
 - **Date:** 2026-12-11
 
 ## Context
