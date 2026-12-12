@@ -16,7 +16,7 @@
 | **Task** | One node's unit of work inside a case. Has a state machine (see [architecture](architecture.md#task-state-machine)). |
 | **Response** | A node's output for a task: answer, confidence, structured claims, sources, approver. Immutable once submitted; revisions create new versions. |
 | **Claim** | One atomic statement inside a response, with its sources and **sensitivity label**. The unit of information-flow control. |
-| **Sensitivity label** | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` + optional categories (`PII`, `HR`, `COMPENSATION`, `HEALTH`) + a **scope** (which graph it originated in). |
+| **Sensitivity label** | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` + optional categories, the kinds of sensitive data a claim contains (`pii`, `hr`, `compensation`, `health`, `financial`, `legal`; a fixed list, used by category restrictions, FR-D7) + a **scope** (which graph it originated in). |
 | <a id="declassification"></a>**Declassification** | The owner-approved act of publishing an edited **copy** of private-graph content into a public scope. Always creates a new object and an audit event. |
 | **Autonomy level** | Per-node setting from L0 (human only) to L4 (autonomous with audit). See [functional requirements](requirements/functional.md#fr-c-human-in-the-loop). |
 | **Shadow mode** | The agent drafts silently while the human answers. Agreement is measured to justify raising autonomy. |
