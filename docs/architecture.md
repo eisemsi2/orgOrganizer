@@ -63,7 +63,7 @@ flowchart TB
 ### Execution plane
 - **Case orchestrator:** one Temporal workflow per case, one child workflow per task. Handles timers (SLAs), human waits (signals), retries and cancellation.
 - **Router:** two-stage. (1) Shortlist candidates by pgvector similarity between the question and charters/projects, filtered to nodes the asking node may `ask`. (2) An LLM picks targets and explains why. Output: `ANSWER_LOCAL | DELEGATE(targets, subquestions) | ESCALATE_HUMAN | DECLINE(redirect)`.
-- **Decomposer / Aggregator:** writes per-target sub-questions; merges structured child responses, detects contradictions, compresses hierarchically to avoid context explosion.
+- **Decomposer / Aggregator:** writes per-target sub-questions; merges structured child responses, detects contradictions, compresses hierarchically to avoid context explosion. Built: aggregation into cited claims with the tenant's routing model, falling back to deterministic lists ([ADR-0021](adr/0021-llm-aggregation.md)).
 - **HITL task manager:** renders tasks into chat (drafts, approve/edit/reject, estimate confirmation), collects replies, sends Temporal signals.
 - **Flow guard:** runs before any response leaves a task. Checks every claim's label/scope against the destination; blocks, redacts, or routes to the owner for declassification.
 - **Binding adapters:** implement the Node Protocol for each binding type.

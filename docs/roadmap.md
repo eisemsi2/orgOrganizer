@@ -8,6 +8,7 @@
 - [x] Case flow v0 on Temporal: routing, delegation, human waits with SLA escalation, deadlines, aggregation with provenance, REST API ([ADR-0018](adr/0018-case-flow-v0.md))
 - [x] LLM routing (tailored sub-questions) and agent answers over OpenAI-compatible Chat Completions, Meta Muse models ([ADR-0019](adr/0019-llm-routing-and-agents.md)); try it: [guide](try-it/llm-routing-and-agents.md)
 - [x] Slack channel v0 ([ADR-0020](adr/0020-slack-channel.md)): `/orgask`, answer DMs with buttons, answers back to the asker
+- [x] LLM aggregation ([ADR-0021](adr/0021-llm-aggregation.md)): merged answers as cited claims, conflicts and gaps; rules as fallback
 - [ ] Spikes: Slack Bolt interactive approval (L1/L2 draft-and-approve); MCP Java client against a Jira/GitHub MCP server
 
 ## Phase 1: MVP (P0 requirements)
