@@ -1,0 +1,272 @@
+package com.orgask.channel.slack;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.orgask.channel.slack.SlackInputs.AskCommand;
+import com.orgask.channel.slack.SlackInputs.ButtonPress;
+import com.orgask.channel.slack.SlackInputs.ModalSubmission;
+import com.orgask.core.TenantId;
+import com.orgask.core.UserId;
+import com.orgask.graph.OrgGraphQueries;
+import com.orgask.orchestration.ConflictException;
+import com.orgask.orchestration.NotFoundException;
+import com.slack.api.model.block.ActionsBlock;
+import com.slack.api.model.block.InputBlock;
+import com.slack.api.model.block.element.StaticSelectElement;
+import com.slack.api.model.view.View;
+import com.slack.api.util.json.GsonFactory;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+/** ADR-0020 AC3, AC6-9, AC12-13: asking and answering from Slack, against real Postgres and a fake Slack. */
+class SlackInteractionsIT {
+
+    private static final String COMMAND_CHANNEL = "C0GENERAL";
+
+    private final SlackFixture org = new SlackFixture();
+    private final FakeSlackApi slack = new FakeSlackApi();
+    private final List<Asked> asks = new ArrayList<>();
+    private final List<Answered> answers = new ArrayList<>();
+    private final Set<UUID> open = new HashSet<>();
+    private RuntimeException askFailure;
+    private RuntimeException answerFailure;
+
+    private record Asked(TenantId tenant, UserId asker, UUID node, String question, Map<String, String> channelRef) {}
+
+    private record Answered(UserId user, UUID request, String text, boolean declined) {}
+
+    private final SlackInteractions slackUi = new SlackInteractions(
+            WorkspaceTenants.single(org.workspace, org.tenant),
+            new SlackIdentities(SlackFixture.TRANSACTIONS, slack, org.workspace), slack, SlackFixture.TRANSACTIONS,
+            new OrgGraphQueries(),
+            (tenant, asker, node, question, ref) -> {
+                if (askFailure != null) {
+                    throw askFailure;
+                }
+                asks.add(new Asked(tenant, asker, node, question, ref));
+                return UUID.randomUUID();
+            },
+            new SlackInteractions.Answering() {
+                @Override
+                public boolean isOpen(TenantId tenant, UserId user, UUID requestId) {
+                    return open.contains(requestId) && user.value().equals(org.user);
+                }
+
+                @Override
+                public void answer(TenantId tenant, UserId user, UUID requestId, String text, boolean declined) {
+                    if (answerFailure != null) {
+                        throw answerFailure;
+                    }
+                    if (!user.value().equals(org.user)) {
+                        throw new NotFoundException("no request " + requestId);   // as HumanTaskService does
+                    }
+                    answers.add(new Answered(user, requestId, text, declined));
+                }
+            });
+
+    // ------------------------------------------------------------------ AC3: other workspaces
+
+    @Test
+    void anythingFromAnotherWorkspaceIsIgnored() {
+        slack.member(org.member("U1"));
+        org.holdNode();
+
+        assertThat(slackUi.onAsk(new AskCommand("T0OTHER", "U1", COMMAND_CHANNEL, "Ready?", "trigger"))).isEmpty();
+        slackUi.onButton(new ButtonPress("T0OTHER", "U1", org.request.toString(), "trigger", "D-U1", "1.1"), false);
+        assertThat(slackUi.onReplySubmitted(answerSubmission("T0OTHER", "U1", "Yes."))).isEmpty();
+
+        assertThat(slack.calls).isEmpty();
+        assertThat(asks).isEmpty();
+        assertThat(answers).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ AC6-9: asking
+
+    @Test
+    void aHolderOfOneNodeAsksThereAndTheQuestionStartsADmThread() {
+        slack.member(org.member("U1"));
+        org.holdNode();
+
+        Optional<String> reply = slackUi.onAsk(command("Is the checkout ready?"));
+
+        FakeSlackApi.Posted dm = slack.postsTo("D-U1").getFirst();
+        assertThat(dm.message().text()).contains("Frontend lead");
+        assertThat(asks).singleElement().satisfies(asked -> {
+            assertThat(asked.asker()).isEqualTo(new UserId(org.user));
+            assertThat(asked.node()).isEqualTo(org.node);
+            assertThat(asked.question()).isEqualTo("Is the checkout ready?");
+            assertThat(asked.channelRef()).isEqualTo(Map.of("provider", "slack", "team", org.workspace,
+                    "channel", "D-U1", "ts", dm.ref().ts()));
+        });
+        assertThat(reply).hasValueSatisfying(text -> assertThat(text).contains("Frontend lead").containsIgnoringCase("DM"));
+        assertThat(slack.postsTo(COMMAND_CHANNEL)).isEmpty();
+    }
+
+    @Test
+    void aHolderOfSeveralNodesPicksOneInAModalWithTheQuestionPrefilled() {
+        slack.member(org.member("U1"));
+        UUID other = org.holdNodes("Acting VP Product");
+
+        assertThat(slackUi.onAsk(command("Is the checkout ready?"))).isEmpty();
+
+        View picker = slack.modals.getFirst();
+        assertThat(picker.getCallbackId()).isEqualTo(SlackViews.ASK_CALLBACK);
+        StaticSelectElement select = (StaticSelectElement) ((InputBlock) picker.getBlocks().getFirst()).getElement();
+        assertThat(select.getOptions()).extracting(option -> option.getValue())
+                .containsExactly(other.toString(), org.node.toString());
+        assertThat(json(picker)).contains("Is the checkout ready?");
+        assertThat(asks).isEmpty();
+
+        Map<String, String> errors = slackUi.onAskSubmitted(new ModalSubmission(org.workspace, "U1",
+                SlackViews.ASK_CALLBACK, "", Map.of(SlackViews.NODE, other.toString(), SlackViews.QUESTION, "Ready now?")));
+
+        assertThat(errors).isEmpty();
+        assertThat(asks).singleElement().satisfies(asked -> {
+            assertThat(asked.node()).isEqualTo(other);
+            assertThat(asked.question()).isEqualTo("Ready now?");
+        });
+    }
+
+    @Test
+    void aPickedNodeThePersonDoesNotHoldIsRefused() {
+        slack.member(org.member("U1"));
+        org.holdNodes("Acting VP Product");
+
+        Map<String, String> errors = slackUi.onAskSubmitted(new ModalSubmission(org.workspace, "U1",
+                SlackViews.ASK_CALLBACK, "", Map.of(SlackViews.NODE, UUID.randomUUID().toString(), SlackViews.QUESTION, "Q?")));
+
+        assertThat(errors).containsKey(SlackViews.NODE);
+        assertThat(asks).isEmpty();
+        assertThat(slack.posts).isEmpty();
+    }
+
+    @Test
+    void peopleWhoCannotAskAreToldWhyAndNothingIsCreated() {
+        slack.member(org.member("U1"));
+
+        assertThat(slackUi.onAsk(new AskCommand(org.workspace, "U404", COMMAND_CHANNEL, "Ready?", "t")))
+                .hasValueSatisfying(text -> assertThat(text).containsIgnoringCase("not set up"));
+        assertThat(slackUi.onAsk(command("Ready?")))
+                .hasValueSatisfying(text -> assertThat(text).containsIgnoringCase("don't hold"));
+        org.holdNode();
+        assertThat(slackUi.onAsk(command("   "))).hasValueSatisfying(text -> assertThat(text).contains("/orgask"));
+        assertThat(slackUi.onAsk(command("x".repeat(3001)))).hasValueSatisfying(text -> assertThat(text).contains("3000"));
+
+        assertThat(asks).isEmpty();
+        assertThat(slack.posts).isEmpty();
+    }
+
+    @Test
+    void whenAskingFailsTheDmSaysWhy() {
+        slack.member(org.member("U1"));
+        org.holdNode();
+        askFailure = new NotFoundException("no node you can ask at");
+
+        Optional<String> reply = slackUi.onAsk(command("Ready?"));
+
+        FakeSlackApi.Posted dm = slack.postsTo("D-U1").getFirst();
+        assertThat(slack.updates.get(dm.ref()).text()).containsIgnoringCase("could not ask");
+        assertThat(reply).hasValueSatisfying(text -> assertThat(text).containsIgnoringCase("could not ask"));
+    }
+
+    // ------------------------------------------------------------------ AC12-13: answering
+
+    @Test
+    void answerOpensAModalAndSubmittingRecordsItAndClosesTheDm() {
+        slack.member(org.member("U1"));
+        open.add(org.request);
+
+        slackUi.onButton(press("U1"), false);
+        View modal = slack.modals.getFirst();
+        assertThat(modal.getCallbackId()).isEqualTo(SlackViews.ANSWER_CALLBACK);
+        assertThat(json(modal)).contains("Is the checkout UI ready?");
+
+        Map<String, String> errors = slackUi.onReplySubmitted(new ModalSubmission(org.workspace, "U1",
+                SlackViews.ANSWER_CALLBACK, modal.getPrivateMetadata(), Map.of(SlackViews.ANSWER, " Yes, shipped. ")));
+
+        assertThat(errors).isEmpty();
+        assertThat(answers).containsExactly(new Answered(new UserId(org.user), org.request, "Yes, shipped.", false));
+        SlackMessage closed = slack.updates.get(new MessageRef("D-U1", "1700000000.000100"));
+        assertThat(closed.text()).contains("Answered");
+        assertThat(closed.blocks()).noneMatch(ActionsBlock.class::isInstance);
+    }
+
+    @Test
+    void declineAsksForAReasonAndRecordsADecline() {
+        slack.member(org.member("U1"));
+        open.add(org.request);
+
+        slackUi.onButton(press("U1"), true);
+        View modal = slack.modals.getFirst();
+        assertThat(modal.getCallbackId()).isEqualTo(SlackViews.DECLINE_CALLBACK);
+
+        slackUi.onReplySubmitted(new ModalSubmission(org.workspace, "U1", SlackViews.DECLINE_CALLBACK,
+                modal.getPrivateMetadata(), Map.of(SlackViews.REASON, "Not my area.")));
+
+        assertThat(answers).containsExactly(new Answered(new UserId(org.user), org.request, "Not my area.", true));
+        assertThat(slack.updates.values()).singleElement().satisfies(m -> assertThat(m.text()).contains("Declined"));
+    }
+
+    @Test
+    void aQuestionThatIsNoLongerOpenSaysSoAndRecordsNothing() {
+        slack.member(org.member("U1"));
+
+        slackUi.onButton(press("U1"), false);
+        assertThat(json(slack.modals.getFirst())).contains(SlackInteractions.NO_LONGER_OPEN);
+
+        answerFailure = new ConflictException("request is no longer open");
+        Map<String, String> errors = slackUi.onReplySubmitted(answerSubmission(org.workspace, "U1", "Late answer."));
+
+        assertThat(errors).containsEntry(SlackViews.ANSWER, SlackInteractions.NO_LONGER_OPEN);
+        assertThat(answers).isEmpty();
+        assertThat(slack.updates).isEmpty();
+    }
+
+    @Test
+    void someoneElseCannotAnswerAnotherPersonsQuestion() {
+        UUID other = org.otherUser("dana@acme.test");
+        slack.member(org.member("U1")).member(new SlackUser("U2", org.workspace, Optional.of("dana@acme.test"), false, false, false));
+        open.add(org.request);
+
+        Map<String, String> errors = slackUi.onReplySubmitted(answerSubmission(org.workspace, "U2", "Hijacked."));
+
+        assertThat(errors).containsEntry(SlackViews.ANSWER, SlackInteractions.NO_LONGER_OPEN);
+        assertThat(answers).isEmpty();
+        assertThat(other).isNotEqualTo(org.user);
+    }
+
+    @Test
+    void anEmptyAnswerIsAFieldError() {
+        slack.member(org.member("U1"));
+        open.add(org.request);
+
+        assertThat(slackUi.onReplySubmitted(answerSubmission(org.workspace, "U1", "  "))).containsKey(SlackViews.ANSWER);
+        assertThat(answers).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private AskCommand command(String text) {
+        return new AskCommand(org.workspace, "U1", COMMAND_CHANNEL, text, "trigger-1");
+    }
+
+    private ButtonPress press(String slackUser) {
+        return new ButtonPress(org.workspace, slackUser, org.request.toString(), "trigger-2", "D-U1", "1700000000.000100");
+    }
+
+    private ModalSubmission answerSubmission(String team, String slackUser, String text) {
+        return new ModalSubmission(team, slackUser, SlackViews.ANSWER_CALLBACK,
+                org.request + "|D-U1|1700000000.000100", Map.of(SlackViews.ANSWER, text));
+    }
+
+    private static String json(View view) {
+        return GsonFactory.createSnakeCase().toJson(view).replace("\\u003c", "<").replace("\\u003e", ">")
+                .replace("\\u0026", "&").replace("\\u0027", "'").replace("\\u003d", "=");
+    }
+}

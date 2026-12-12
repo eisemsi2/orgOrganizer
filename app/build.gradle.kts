@@ -11,6 +11,7 @@ dependencies {
     implementation(project(":graph"))
     implementation(project(":llm"))
     implementation(project(":orchestration"))
+    implementation(project(":channel-slack"))
 
     implementation(libs.spring.boot.starter.webmvc)
     implementation(libs.spring.boot.starter.actuator)

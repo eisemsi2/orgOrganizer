@@ -11,7 +11,7 @@ Suggested reading order:
 7. [roadmap.md](roadmap.md)
 8. [open-questions.md](open-questions.md)
 
-Hands-on guides, one per milestone: [try-it/llm-routing-and-agents.md](try-it/llm-routing-and-agents.md).
+Hands-on guides, one per milestone: [LLM routing and agents](try-it/llm-routing-and-agents.md), [OrgAsk in Slack](try-it/slack.md).
 
 ## Architecture Decision Records
 
@@ -38,3 +38,4 @@ Decisions are recorded as ADRs in [adr/](adr/) using [the template](adr/0000-tem
 | [0017](adr/0017-java-build-and-persistence-stack.md) | Java build layout and persistence stack | Accepted |
 | [0018](adr/0018-case-flow-v0.md) | Case flow v0: workflows, deterministic routing, first API | Accepted |
 | [0019](adr/0019-llm-routing-and-agents.md) | LLM routing and agent answers via OpenAI-compatible Chat Completions | Accepted |
+| [0020](adr/0020-slack-channel.md) | Slack channel over Socket Mode | Accepted |

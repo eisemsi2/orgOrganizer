@@ -2,7 +2,7 @@
 
 > An org-structure-native framework for adding AI agents and humans-in-the-loop to every level of an organization.
 
-**Status:** early development. Design docs, the authorization schema (`authz/`), the Postgres schema (`db/`) and the Java application exist and are tested in CI. The first end-to-end flow works over a REST API: ask a question at a node, it is routed down the org chart, people answer from their inbox (with SLA reminders and escalation), and answers roll up with provenance. With a model configured, an LLM router picks which reports to ask and writes each a tailored sub-question, and agent nodes answer from their charter ([ADR-0019](docs/adr/0019-llm-routing-and-agents.md)). Not yet: Slack, login, a graph editor.
+**Status:** early development. Design docs, the authorization schema (`authz/`), the Postgres schema (`db/`) and the Java application exist and are tested in CI. The first end-to-end flow works over a REST API: ask a question at a node, it is routed down the org chart, people answer from their inbox (with SLA reminders and escalation), and answers roll up with provenance. With a model configured, an LLM router picks which reports to ask and writes each a tailored sub-question, and agent nodes answer from their charter ([ADR-0019](docs/adr/0019-llm-routing-and-agents.md)). With Slack turned on, people ask with `/orgask`, answer from a DM with buttons, and get the answer back in their DM thread ([ADR-0020](docs/adr/0020-slack-channel.md)). Not yet: login, a graph editor, Teams.
 
 ## The idea
 
@@ -77,6 +77,8 @@ export MODEL_API_KEY=...          # only if a provider uses secret_ref 'env:MODE
 SpiceDB reports anonymous usage to authzed.com unless started with `--telemetry-endpoint=""`; OrgAsk's docs always pass it (NFR-16: no telemetry by default).
 
 **LLM routing and agents** are configured per tenant in the database, not in the app: a row in `llm_providers` (`api_style = 'openai_compatible'`, `base_url`, `secret_ref = 'env:NAME'`, `default_model`, and `router_model` on at most one provider) and `node_bindings.kind = 'agent'` for agent nodes. Without a `router_model`, routing stays rule-based. Step-by-step: [Try it: LLM routing and agent answers](docs/try-it/llm-routing-and-agents.md). Client settings: `orgask.llm.timeout` (default 90s) and `orgask.llm.max-retries` (default 1).
+
+**Slack** is off by default. To turn it on, create a Slack app from [`slack/manifest.yaml`](slack/manifest.yaml) (Socket Mode: OrgAsk connects out, so no public URL is needed), put its tokens in `SLACK_BOT_TOKEN` (`xoxb-…`) and `SLACK_APP_TOKEN` (`xapp-…`, scope `connections:write`), and set `ORGASK_SLACK_ENABLED=true`, `ORGASK_SLACK_WORKSPACE_ID=T…` and `ORGASK_SLACK_TENANT_ID=<tenant uuid>`. One installation serves one workspace and one tenant. Slack members are linked to OrgAsk users by email on first contact. Step-by-step: [Try it: OrgAsk in Slack](docs/try-it/slack.md).
 
 The database role must not be a superuser or have `BYPASSRLS` (row-level security). There is no graph editor yet: create users, nodes and holders with SQL (see `db/tests/` for examples).
 

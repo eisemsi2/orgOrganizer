@@ -1,6 +1,7 @@
 package com.orgask.orchestration.workflow;
 
 import io.temporal.activity.ActivityOptions;
+import io.temporal.failure.ActivityFailure;
 import io.temporal.failure.TemporalFailure;
 import io.temporal.workflow.ChildWorkflowOptions;
 import io.temporal.workflow.Workflow;
@@ -24,10 +25,27 @@ public class CaseWorkflowImpl implements CaseWorkflow {
             TaskOutcome outcome = root.run(new TaskInput(input.tenantId(), input.caseId(), input.rootTaskId(), 0,
                     input.limits(), input.deadlineEpochMillis(), List.of()));
             activities.closeCase(input.tenantId(), input.caseId(), outcome);
+            notifyAsker(input);
             return outcome;
         } catch (TemporalFailure failure) {
             activities.failCase(input.tenantId(), input.caseId(), failure.getMessage());
+            notifyAsker(input);
             throw failure;
+        }
+    }
+
+    /**
+     * Tells the asker how the case ended (FR-B13), best effort: a failure is logged, the case stays closed.
+     * Versioned (ADR-0020): cases started before this step existed replay without it (see WorkflowReplayTest).
+     */
+    private void notifyAsker(CaseInput input) {
+        if (Workflow.getVersion("notify-asker", Workflow.DEFAULT_VERSION, 1) == Workflow.DEFAULT_VERSION) {
+            return;
+        }
+        try {
+            activities.notifyAsker(input.tenantId(), input.caseId());
+        } catch (ActivityFailure failure) {
+            Workflow.getLogger(CaseWorkflowImpl.class).warn("Could not tell the asker of case {}", input.caseId(), failure);
         }
     }
 }

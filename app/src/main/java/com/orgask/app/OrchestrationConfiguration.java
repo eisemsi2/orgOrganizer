@@ -6,7 +6,9 @@ import com.orgask.orchestration.HumanTaskService;
 import com.orgask.orchestration.agents.AgentAnswerer;
 import com.orgask.orchestration.agents.LlmAgentAnswerer;
 import com.orgask.orchestration.aggregation.Aggregator;
+import com.orgask.orchestration.notify.CaseResultNotifier;
 import com.orgask.orchestration.notify.HumanTaskNotifier;
+import com.orgask.orchestration.notify.LoggingCaseResultNotifier;
 import com.orgask.orchestration.notify.LoggingHumanTaskNotifier;
 import com.orgask.llm.EnvSecretResolver;
 import com.orgask.llm.OpenAiCompatibleLlmClient;
@@ -24,6 +26,7 @@ import io.temporal.serviceclient.WorkflowServiceStubsOptions;
 import io.temporal.worker.WorkerFactory;
 import java.time.Clock;
 import java.util.concurrent.TimeUnit;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -71,15 +74,23 @@ class OrchestrationConfiguration {
         return new LlmAgentAnswerer(clients::client);
     }
 
+    /** Without a chat channel, notices go to the log and people use the inbox API. */
     @Bean
+    @ConditionalOnBooleanProperty(name = "orgask.slack.enabled", havingValue = false, matchIfMissing = true)
     HumanTaskNotifier humanTaskNotifier() {
         return new LoggingHumanTaskNotifier();
     }
 
     @Bean
+    @ConditionalOnBooleanProperty(name = "orgask.slack.enabled", havingValue = false, matchIfMissing = true)
+    CaseResultNotifier caseResultNotifier() {
+        return new LoggingCaseResultNotifier();
+    }
+
+    @Bean
     CaseActivitiesImpl caseActivities(TenantTransactions transactions, Authorizer authorizer, Routers routers,
-            AgentAnswerer agents, HumanTaskNotifier notifier) {
-        return new CaseActivitiesImpl(transactions, authorizer, routers, new Aggregator(), agents, notifier);
+            AgentAnswerer agents, HumanTaskNotifier notifier, CaseResultNotifier results) {
+        return new CaseActivitiesImpl(transactions, authorizer, routers, new Aggregator(), agents, notifier, results);
     }
 
     @Bean

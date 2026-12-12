@@ -28,6 +28,20 @@ public final class OrgGraphQueries {
                 .list();
     }
 
+    /** The active nodes the user holds right now, by title: where they can ask (FR-B1). */
+    public List<GraphNode> heldNodes(JdbcClient tx, UUID userId) {
+        return tx.sql("""
+                        select n.id, n.graph_id, n.parent_id, n.title, n.status
+                        from nodes n join node_assignments a on a.node_id = n.id
+                        where a.user_id = ? and a.kind = 'holder' and n.status = 'active'
+                          and a.starts_at <= now() and (a.ends_at is null or a.ends_at > now())
+                        order by n.title, n.id
+                        """)
+                .param(userId)
+                .query(OrgGraphQueries::mapNode)
+                .list();
+    }
+
     /** The user holding the node right now, if any. */
     public Optional<UUID> currentHolder(JdbcClient tx, UUID nodeId) {
         return tx.sql("""

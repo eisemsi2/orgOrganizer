@@ -20,6 +20,7 @@ include(
     "authz",
     "graph",
     "llm",
+    "channel-slack",
     "orchestration",
     "test-support",
     "app",

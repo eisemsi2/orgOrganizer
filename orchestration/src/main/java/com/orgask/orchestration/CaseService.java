@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -53,6 +54,16 @@ public final class CaseService {
      * @return the new case's id
      */
     public UUID ask(TenantId tenant, UserId asker, UUID originNodeId, String question, CaseLimits limits) {
+        return ask(tenant, asker, originNodeId, question, limits, Map.of());
+    }
+
+    /**
+     * Asks from a chat: {@code channelRef} says where the conversation lives ({@code cases.channel_ref}), so the
+     * answer can be delivered there (FR-B13). It is stored with the case, before the workflow starts.
+     */
+    public UUID ask(TenantId tenant, UserId asker, UUID originNodeId, String question, CaseLimits limits,
+            Map<String, String> channelRef) {
+        Objects.requireNonNull(channelRef, "channelRef");
         if (question == null || question.isBlank()) {
             throw new IllegalArgumentException("the question is empty");
         }
@@ -72,13 +83,15 @@ public final class CaseService {
                     .filter(GraphNode::active)
                     .orElseThrow(() -> new NotFoundException("no node " + originNodeId + " you can ask at"));
             tx.sql("""
-                            insert into cases (id, tenant_id, graph_id, origin_node_id, asker_user_id, question, limits, workflow_id)
+                            insert into cases (id, tenant_id, graph_id, origin_node_id, asker_user_id, question, limits,
+                                               workflow_id, channel_ref)
                             values (?, ?, ?, ?, ?, ?, jsonb_build_object('max_depth', ?, 'max_fan_out', ?,
-                                    'timeout_ms', ?, 'human_sla_ms', ?, 'deadline', ?::text), ?)
+                                    'timeout_ms', ?, 'human_sla_ms', ?, 'deadline', ?::text), ?, ?::jsonb)
                             """)
                     .params(caseId, tenant.value(), origin.graphId(), originNodeId, asker.value(), question.strip(),
                             limits.maxDepth(), limits.maxFanOut(), limits.timeoutMillis(), limits.humanSlaMillis(),
-                            deadline.toString(), WorkflowIds.forCase(caseId))
+                            deadline.toString(), WorkflowIds.forCase(caseId),
+                            channelRef.isEmpty() ? null : Json.object(channelRef))
                     .update();
             tx.sql("""
                             insert into tasks (id, tenant_id, graph_id, case_id, assignee_node_id, question, depth, deadline)

@@ -31,6 +31,13 @@ orgask:
   temporal:
     target: ${ORGASK_TEMPORAL_TARGET:localhost:7233}
     namespace: ${ORGASK_TEMPORAL_NAMESPACE:default}
+  slack:
+    # Slack over Socket Mode (ADR-0020). Tokens are env: references, never the tokens themselves.
+    enabled: ${ORGASK_SLACK_ENABLED:false}
+    workspace-id: ${ORGASK_SLACK_WORKSPACE_ID:}
+    tenant-id: ${ORGASK_SLACK_TENANT_ID:}
+    bot-token-ref: env:SLACK_BOT_TOKEN
+    app-token-ref: env:SLACK_APP_TOKEN
   security:
     dev-identity:
       # DEVELOPMENT ONLY: trusts X-OrgAsk-Tenant / X-OrgAsk-User headers. Replaced by OIDC.

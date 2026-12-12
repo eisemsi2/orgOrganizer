@@ -1,5 +1,11 @@
 package com.orgask.app;
 
+import com.orgask.channel.slack.SlackInteractions;
+import com.orgask.orchestration.notify.CaseResultNotifier;
+import com.orgask.orchestration.notify.HumanTaskNotifier;
+import com.orgask.orchestration.notify.LoggingCaseResultNotifier;
+import com.orgask.orchestration.notify.LoggingHumanTaskNotifier;
+import org.springframework.context.ApplicationContext;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.orgask.authz.Authorizer;
@@ -88,6 +94,16 @@ class ApplicationIT {
 
     @Autowired
     SchemaManager schemaManager;
+
+    @Autowired
+    ApplicationContext context;
+
+    @Test
+    void slackIsOffUnlessEnabledAndNoticesGoToTheLog() {   // ADR-0020 AC1
+        assertThat(context.getBeanNamesForType(SlackInteractions.class)).isEmpty();
+        assertThat(context.getBean(HumanTaskNotifier.class)).isInstanceOf(LoggingHumanTaskNotifier.class);
+        assertThat(context.getBean(CaseResultNotifier.class)).isInstanceOf(LoggingCaseResultNotifier.class);
+    }
 
     @Test
     void healthEndpointIsUp() throws Exception {
