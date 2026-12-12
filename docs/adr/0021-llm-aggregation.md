@@ -99,8 +99,8 @@ rule-based.
 now `route` had 30 s, shorter than a model call may take (`orgask.llm.timeout`, 90 s).
 
 **8. Recorded.**
-- The response keeps `produced_by = 'system'`. Its `model` and `cost` (token usage) are set when the model
-  aggregated.
+- The response keeps `produced_by = 'system'`. Its `model` and `cost` (token usage) are set
+  whenever a model was asked, also when its answer was rejected, because those tokens were spent.
 - The audit event `response.submitted` carries `aggregator: llm | rules`, and `fallback: <reason>` when it fell
   back.
 

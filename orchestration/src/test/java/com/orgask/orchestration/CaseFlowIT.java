@@ -15,7 +15,9 @@ import com.orgask.orchestration.aggregation.Aggregator;
 import com.orgask.orchestration.notify.CaseResultNotice;
 import com.orgask.orchestration.notify.HumanTaskNotice;
 import com.orgask.llm.EnvSecretResolver;
+import com.orgask.llm.LlmException;
 import com.orgask.llm.LlmRequest;
+import com.orgask.orchestration.models.Aggregators;
 import com.orgask.orchestration.models.ModelClients;
 import com.orgask.orchestration.models.Routers;
 import com.orgask.orchestration.routing.RuleBasedRouter;
@@ -90,9 +92,15 @@ class CaseFlowIT {
     private volatile Function<LlmRequest, Map<String, Object>> agent = request -> Map.of("answered", true,
             "answer", "3 services, 2 engineers on call.", "confidence", 0.8, "declineReason", "",
             "claims", List.of(Map.of("text", "2 engineers on call", "label", "confidential", "categories", List.of("hr"))));
-    /** The tenant's model: one fake for both uses, told apart by the output schema the request asks for. */
-    private final FakeLlmClient model = new FakeLlmClient(
-            request -> "agent_answer".equals(request.output().name()) ? agent.apply(request) : routing.apply(request));
+    /** What the aggregating model answers; by default nothing usable, so aggregation falls back to rules. */
+    private volatile Function<LlmRequest, Map<String, Object>> aggregation = request -> Map.of("claims", List.of(),
+            "conflicts", List.of());
+    /** The tenant's model: one fake for every use, told apart by the output schema the request asks for. */
+    private final FakeLlmClient model = new FakeLlmClient(request -> switch (request.output().name()) {
+        case "agent_answer" -> agent.apply(request);
+        case "aggregated_answer" -> aggregation.apply(request);
+        default -> routing.apply(request);
+    });
 
     @BeforeAll
     static void connect() {
@@ -122,7 +130,7 @@ class CaseFlowIT {
         ModelClients modelClients = new ModelClients(new EnvSecretResolver(Map.of("TEST_LLM_KEY", "sk-test")::get),
                 endpoint -> model);
         OrchestrationWorker.register(temporal.getWorkerFactory(), new CaseActivitiesImpl(transactions, spiceDb,
-                new Routers(modelClients, new RuleBasedRouter()), new Aggregator(),
+                new Routers(modelClients, new RuleBasedRouter()), new Aggregators(modelClients, new Aggregator()),
                 new LlmAgentAnswerer(modelClients::client),
                 notice -> {
                     if (failNotices) {
@@ -558,6 +566,115 @@ class CaseFlowIT {
         assertThat(model.requests()).isEmpty();
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
                 .contains("declined: agent unavailable: no model configured");
+    }
+
+    // ------------------------------------------------------------------ LLM aggregation (ADR-0021)
+
+    @Test
+    void withoutARouterModelAggregationStaysRuleBased() {
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Release blockers?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).startsWith("Answers from 2 of 2 nodes:");
+        assertThat(aggregationRequests()).isEmpty();
+        assertThat(rootAggregation(caseId)).containsEntry("aggregator", "rules").containsEntry("fallback", null)
+                .containsEntry("model", null);
+    }
+
+    @Test
+    void aRouterModelMergesTheAnswersIntoCitedClaims() {
+        useRouterModel("muse-ember-1.1");
+        routing = request -> delegate(Map.of("frontend_lead", "Frontend blockers?", "backend_bot", "Backend blockers?"),
+                "Both teams ship.");
+        aggregation = request -> Map.of("claims", List.of(
+                        Map.of("text", "Frontend has no blockers.", "sources", List.of(alias(request, "None on frontend."))),
+                        Map.of("text", "Two engineers are on call.", "sources", List.of(alias(request, "2 engineers on call")))),
+                "conflicts", List.of());
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Release blockers?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).isEqualTo("""
+                - Frontend has no blockers. (frontend_lead)
+                - Two engineers are on call. (backend_bot)""");
+        assertThat(aggregationRequests()).singleElement()
+                .satisfies(request -> assertThat(request.model()).isEqualTo("muse-ember-1.1"));
+        assertThat(rootAggregation(caseId)).containsEntry("aggregator", "llm").containsEntry("fallback", null)
+                .containsEntry("model", "muse-ember-1.1").containsEntry("input_tokens", 100)
+                .containsEntry("produced_by", "system");
+        // The agent's confidential HR claim stays confidential HR in the merged claim that cites it.
+        assertThat(org.query("""
+                select cl.label, cl.categories::text as categories, cardinality(cl.derived_from_claim_ids) as sources
+                from cases c join claims cl on cl.response_id = c.final_response_id
+                where c.id = ? and cl.text = 'Two engineers are on call.'""", caseId))
+                .singleElement().satisfies(row -> {
+                    assertThat(row.get("label")).isEqualTo("confidential");
+                    assertThat(row.get("categories")).isEqualTo("{hr}");
+                    assertThat(row.get("sources")).isEqualTo(1);
+                });
+    }
+
+    @Test
+    void anUnavailableAggregatorFallsBackToRulesAndTheCaseCompletes() {
+        useRouterModel("muse-ember-1.1");
+        routing = request -> delegate(Map.of("frontend_lead", "Frontend blockers?", "backend_bot", "Backend blockers?"),
+                "Both teams ship.");
+        aggregation = request -> {
+            throw new LlmException(LlmException.Kind.TRANSIENT, "HTTP 503");
+        };
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Release blockers?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).startsWith("Answers from 2 of 2 nodes:");
+        assertThat(rootAggregation(caseId)).containsEntry("aggregator", "rules")
+                .containsEntry("fallback", "LLM aggregator unavailable (transient)").containsEntry("model", null);
+    }
+
+    @Test
+    void routingAndAggregationMayTakeLongerThanThirtySeconds() {
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Release blockers?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+        result(caseId);
+        UUID rootTask = (UUID) org.query("select id from tasks where case_id = ? and depth = 0", caseId)
+                .getFirst().get("id");
+
+        Map<String, Long> timeouts = new HashMap<>();
+        temporal.getWorkflowClient().fetchHistory(WorkflowIds.forTask(rootTask)).getEvents().stream()
+                .filter(event -> event.hasActivityTaskScheduledEventAttributes())
+                .map(event -> event.getActivityTaskScheduledEventAttributes())
+                .forEach(scheduled -> timeouts.put(scheduled.getActivityType().getName(),
+                        scheduled.getStartToCloseTimeout().getSeconds()));
+
+        assertThat(timeouts).containsEntry("Route", 300L).containsEntry("Aggregate", 300L);
+    }
+
+    /** The audit details and response of the case's root aggregation. */
+    private Map<String, Object> rootAggregation(UUID caseId) {
+        return org.query("""
+                select a.details ->> 'aggregator' as aggregator, a.details ->> 'fallback' as fallback, r.model,
+                       (r.cost ->> 'input_tokens')::int as input_tokens, r.produced_by
+                from cases c join responses r on r.id = c.final_response_id
+                join audit_events a on a.object_id = r.id and a.action = 'response.submitted'
+                where c.id = ?""", caseId).getFirst();
+    }
+
+    private List<LlmRequest> aggregationRequests() {
+        return model.requests().stream().filter(request -> request.output().name().equals("aggregated_answer")).toList();
+    }
+
+    /** The alias (c1, c2, ...) the aggregation request gives the claim with this text. */
+    private static String alias(LlmRequest request, String claimText) {
+        return Pattern.compile("<claim id=\"(c\\d+)\">" + Pattern.quote(claimText) + "</claim>")
+                .matcher(request.input()).results().map(match -> match.group(1)).findFirst()
+                .orElseThrow(() -> new AssertionError("no claim '" + claimText + "' in " + request.input()));
     }
 
     private List<LlmRequest> routingRequests() {
