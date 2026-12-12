@@ -77,6 +77,10 @@ decline when the charter does not support an answer rather than guess.
 
 - **Labels fail closed.** A claim's stored label is the stricter of the model's label and `INTERNAL`. An unknown
   label becomes `RESTRICTED`.
+- **Categories are a fixed list**, not topics: `pii`, `hr`, `compensation`, `health`, `financial`, `legal`
+  (`ClaimDraft.CATEGORIES`, matching the database's `claims_categories_check`). The output schema offers only these;
+  anything else a model returns is dropped, and the label floor still applies. *(Fixed after the first release, which
+  let the model invent topics such as `security`, so the agent's answer failed to save.)*
 - **Recorded with the response:** `produced_by = 'agent'`, the model, the confidence, and token usage in
   `responses.cost`. Each claim's source is `{type: agent, nodeId, model}`.
 - **Failures:** transient errors (429, 5xx, timeouts) are retried by the activity. Permanent ones (4xx, invalid

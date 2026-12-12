@@ -16,3 +16,4 @@
 | Q10 | ~~Minimum supported Postgres version~~ | **Decided: 16+** with pgvector and btree_gist; CI tests 16 and 18. |
 | Q13 | Should providers' "contributor" models (e.g. Meta `*-contributor`, where the provider trains on prompts and responses) be blocked, or allowed as an explicit tenant opt-in? | Not handled yet (user decision 2026-12-10); see [ADR-0019](adr/0019-llm-routing-and-agents.md). |
 | Q14 | Per-case cost limit (FR-B6): budget unit, who sets it, what happens when it is reached | Token usage is recorded per response from ADR-0019; limits come later. |
+| Q16 | Should errors that can never succeed on retry (a database constraint violation) fail an activity at once instead of being retried for about 10 minutes (`Retries.DEFAULT`)? | Found with the agent-categories bug: the task failed only after retries ran out. Today only `IllegalArgumentException` / `IllegalStateException` are not retried. |

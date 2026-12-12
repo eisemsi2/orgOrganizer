@@ -19,10 +19,21 @@ public record ClaimDraft(
         List<Map<String, String>> sources,
         List<UUID> derivedFrom) {
 
+    /**
+     * The kinds of sensitive data a claim can be marked as containing (glossary: sensitivity label). Category
+     * restrictions (FR-D7) will act on them. Must match {@code claims_categories_check} in migration V4.
+     */
+    public static final List<String> CATEGORIES = List.of("pii", "hr", "compensation", "health", "financial", "legal");
+
     public ClaimDraft {
         Objects.requireNonNull(text, "text");
         Objects.requireNonNull(label, "label");
         categories = List.copyOf(categories);
+        for (String category : categories) {
+            if (!CATEGORIES.contains(category)) {
+                throw new IllegalArgumentException("unknown sensitivity category '" + category + "'");
+            }
+        }
         sources = List.copyOf(sources);
         derivedFrom = List.copyOf(derivedFrom);
     }

@@ -111,6 +111,33 @@ class LlmAgentAnswererTest {
 
     // ------------------------------------------------------------------ AC12: declining instead of guessing
 
+    // ------------------------------------------------------------------ sensitivity categories (FR-D7)
+
+    @Test
+    void onlyTheSensitivityCategoriesClaimsMayCarryAreKept() {
+        FakeLlmClient model = FakeLlmClient.answering(answered("A.", 0.5, List.of(
+                claim("Alice is on call", "internal", List.of("finance", "security", " HR ", "Health", "hr")))));
+
+        AgentAnswer answer = answerer(model).answer(request(Optional.empty(), Optional.of(PROVIDER)));
+
+        assertThat(answer.declined()).isFalse();
+        assertThat(answer.claims()).singleElement()
+                .satisfies(claim -> assertThat(claim.categories()).containsExactly("hr", "health"));
+    }
+
+    @Test
+    void theModelIsOfferedExactlyTheSensitivityCategories() {
+        FakeLlmClient model = FakeLlmClient.answering(answered("A.", 0.5, List.of()));
+
+        answerer(model).answer(request(Optional.empty(), Optional.of(PROVIDER)));
+
+        LlmRequest request = model.lastRequest();
+        assertThat(ClaimDraft.CATEGORIES).containsExactly("pii", "hr", "compensation", "health", "financial", "legal");
+        assertThat(request.output().schema().toString()).contains("enum=" + ClaimDraft.CATEGORIES);
+        assertThat(request.instructions()).contains(String.join(", ", ClaimDraft.CATEGORIES))
+                .doesNotContain("security");
+    }
+
     @Test
     void declinesWhenTheCharterDoesNotCoverTheQuestion() {
         FakeLlmClient model = FakeLlmClient.answering(Map.of("answered", false, "answer", "", "confidence", 0,
