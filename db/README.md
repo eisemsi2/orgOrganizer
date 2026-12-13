@@ -11,7 +11,8 @@ db/
 │   ├── V6__authz_relationships_view.sql
 │   ├── V7__row_level_security.sql
 │   ├── V8__system_produced_responses.sql   # produced_by = 'system' for v0 aggregation
-│   └── V9__llm_router_model.sql            # llm_providers.router_model: at most one routing model per tenant (ADR-0019)
+│   ├── V9__llm_router_model.sql            # llm_providers.router_model: at most one routing model per tenant (ADR-0019)
+│   └── V10__aggregation_holds.sql          # hold_policies, holds, review requests, tenant default case timeout (ADR-0022)
 └── tests/
     ├── 00_helpers.sql               # test schema: assertions, deterministic ids, fixture
     ├── 10_tenancy_and_rls.sql
@@ -19,6 +20,7 @@ db/
     ├── 30_cases_and_flow_control.sql
     ├── 40_archival_outbox_audit.sql
     ├── 50_llm_providers.sql         # one routing model per tenant, isolated by RLS
+    ├── 60_aggregation_holds.sql     # hold policies, the hold state machine, review requests, tenant timeout
     └── mapping/                     # Postgres state -> SpiceDB relationships, compared with authz/validations
 ```
 
@@ -57,9 +59,12 @@ erDiagram
     responses ||--o{ claims : contains
     responses ||--o| declassifications : "copy of private response"
     tasks ||--o{ hitl_requests : "asks humans"
+    nodes ||--o| hold_policies : "hold policy"
+    tasks ||--o| holds : "held for review"
+    responses ||--o{ holds : "draft / final"
 ```
 
-Tables: `tenants`, `users`, `chat_identities`, `graphs`, `graph_shares`, `nodes`, `node_assignments`, `consult_links`, `charter_versions`, `llm_providers`, `mcp_servers`, `user_credentials`, `node_bindings`, `node_tools`, `projects`, `project_nodes`, `cases`, `case_shares`, `tasks`, `responses`, `response_shares`, `claims`, `declassifications`, `hitl_requests`, `audit_events`, `authz_outbox`. View: `authz_relationships`.
+Tables: `tenants`, `users`, `chat_identities`, `graphs`, `graph_shares`, `nodes`, `node_assignments`, `consult_links`, `charter_versions`, `llm_providers`, `mcp_servers`, `user_credentials`, `node_bindings`, `node_tools`, `projects`, `project_nodes`, `cases`, `case_shares`, `tasks`, `responses`, `response_shares`, `claims`, `declassifications`, `hitl_requests`, `hold_policies`, `holds`, `audit_events`, `authz_outbox`. View: `authz_relationships`.
 
 ## 2. Conventions
 
@@ -128,6 +133,18 @@ The only legal way across scopes. `declassifications_check` requires:
 - Triggers call it when a holder assignment changes and when a user is deactivated. A scheduled workflow also calls it periodically, to catch hand-overs that were scheduled in advance.
 - `purge_expired_private_graphs()` hard-deletes graphs past retention: cases first, then the graph cascade. Declassified copies and audit events remain.
 - Archived graphs can't be reactivated.
+
+### Aggregation holds (ADR-0022)
+| Rule | Mechanism |
+|---|---|
+| One policy per node, one tenant default (`node_id` null) | Partial unique indexes |
+| Only conditions the code can evaluate (`conflict` for now) | CHECK on `hold_policies.hold_when` and `holds.triggered`, widened by the migration that builds a condition |
+| A hold's draft and final responses belong to its task | Composite FKs to `responses (tenant_id, task_id, id)` |
+| One hold per task; it starts `held`, moves only as `HoldMachine` allows, ends exactly once, and never changes what it holds | `unique (task_id)` + `holds_check_transition` trigger |
+| A resolved hold has a decision and a decider; a released one has neither | CHECK constraints |
+| A review request names the draft it reviews | CHECK `hitl_requests_review_has_draft` |
+
+`tasks.hold_policy` is the policy copied onto the task when it routed, so the reserved time and the hold decision use the same values. `tenants.default_case_timeout` (1 minute to 30 days, null = 3 days) applies to cases asked without a timeout.
 
 ### Audit log
 `audit_events` is append-only: triggers reject UPDATE, DELETE and TRUNCATE. Object references are plain ids (no FKs), so purges never break it. `details` must contain ids, reasons and decisions only, **never private content**.
