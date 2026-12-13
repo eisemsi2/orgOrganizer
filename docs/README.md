@@ -40,3 +40,4 @@ Decisions are recorded as ADRs in [adr/](adr/) using [the template](adr/0000-tem
 | [0019](adr/0019-llm-routing-and-agents.md) | LLM routing and agent answers via OpenAI-compatible Chat Completions | Accepted |
 | [0020](adr/0020-slack-channel.md) | Slack channel over Socket Mode | Accepted |
 | [0021](adr/0021-llm-aggregation.md) | LLM aggregation with cited claims | Proposed |
+| [0022](adr/0022-aggregation-holds.md) | Aggregation holds: review before an answer goes up | Proposed |
