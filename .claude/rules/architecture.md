@@ -18,7 +18,7 @@ Boundaries:
 - Only `authz.spicedb` touches SpiceDB, gRPC or protobuf types. Everything else uses the `Authorizer` interface (ADR-0008).
 - The `com.orgask.authz` API package does not depend on `authz.sync` or `authz.spicedb`.
 - Only `orchestration` (and wiring in `app`) uses Temporal. `orchestration.routing`, `.aggregation`, `.agents`,
-  `.notify` are plain Java with no Temporal and no `orchestration.workflow` imports (testable without Temporal).
+  `.notify`, `.hold` are plain Java with no Temporal and no `orchestration.workflow` imports (testable without Temporal).
 - `graph` depends on no other OrgAsk module except `platform-core`.
 - `persistence` does not depend on `authz`.
 - Only `app` uses Spring Boot. Library modules may use plain Spring JDBC at most.
