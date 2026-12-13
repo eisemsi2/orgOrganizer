@@ -1,5 +1,8 @@
 package com.orgask.orchestration.routing;
 
+import static com.orgask.llm.OutputSchema.strictObject;
+import static com.orgask.llm.PromptText.escape;
+
 import com.orgask.graph.BindingKind;
 import com.orgask.graph.GraphNode;
 import com.orgask.llm.LlmClient;
@@ -9,7 +12,6 @@ import com.orgask.llm.LlmResult;
 import com.orgask.llm.OutputSchema;
 import com.orgask.llm.ReasoningEffort;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -142,30 +144,16 @@ public final class LlmRouter implements Router {
         return input.toString();
     }
 
-    /** Escapes markup so user text cannot close or open the elements that delimit it. */
-    private static String escape(String text) {
-        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
-    }
-
     /** Strict, flat schema: the model can only name allowed actions and candidate ids. */
     private static OutputSchema schema(RoutingContext context, Set<String> allowed) {
         List<String> candidateIds = context.candidates().stream().map(node -> node.id().toString()).toList();
-        Map<String, Object> target = object(Map.of(
+        Map<String, Object> target = strictObject(Map.of(
                 "nodeId", Map.of("type", "string", "enum", candidateIds),
                 "question", Map.of("type", "string")));
-        return new OutputSchema("routing_decision", object(Map.of(
+        return new OutputSchema("routing_decision", strictObject(Map.of(
                 "action", Map.of("type", "string", "enum", List.copyOf(allowed)),
                 "targets", Map.of("type", "array", "items", target),
                 "reason", Map.of("type", "string"))));
-    }
-
-    private static Map<String, Object> object(Map<String, Object> properties) {
-        Map<String, Object> schema = new LinkedHashMap<>();
-        schema.put("type", "object");
-        schema.put("properties", properties);
-        schema.put("required", List.copyOf(properties.keySet()));
-        schema.put("additionalProperties", false);
-        return schema;
     }
 
     // ------------------------------------------------------------------ validating the answer

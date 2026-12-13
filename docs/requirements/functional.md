@@ -25,7 +25,7 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 | FR-B1 | Any node owner can ask a question at their node via Slack/Teams (primary), web or API. | P0 |
 | FR-B2 | At each node the router decides: **answer locally**, **decompose & delegate** (children / consulted nodes / project members), **escalate to human**, or **decline & redirect**. Every decision records a reason. | P0 |
 | FR-B3 | Sub-questions are tailored to each recipient's charter, not broadcast verbatim. | P0 |
-| FR-B4 | Aggregation merges child responses, detects contradictions and reports gaps (non-responders). | P0 |
+| FR-B4 | Aggregation merges child responses, detects contradictions and reports gaps (non-responders). Every statement in a merged answer cites the child answers it comes from, and no child answer is silently dropped ([ADR-0021](../adr/0021-llm-aggregation.md)). | P0 |
 | FR-B5 | **Provenance:** every claim in a final answer traces to node → source → approver; drill-down available from chat. | P0 |
 | FR-B6 | Per-case limits: max depth, fan-out, wall-clock time, cost. | P0 |
 | FR-B7 | Cycle detection across `CONSULTS` edges. | P0 |

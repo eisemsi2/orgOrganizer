@@ -20,8 +20,11 @@ public class TaskWorkflowImpl implements TaskWorkflow {
                     .setRetryOptions(Retries.DEFAULT)
                     .build());
 
-    /** Agents call LLMs and tools: longer timeout, same retries. */
-    private final CaseActivities agentActivities = Workflow.newActivityStub(CaseActivities.class,
+    /**
+     * Activities that may call a model or tools (routing, agents, aggregation): longer than a model call may take
+     * ({@code orgask.llm.timeout}), same retries. Only the timeout differs, which replay does not compare.
+     */
+    private final CaseActivities modelActivities = Workflow.newActivityStub(CaseActivities.class,
             ActivityOptions.newBuilder()
                     .setStartToCloseTimeout(Duration.ofMinutes(5))
                     .setRetryOptions(Retries.DEFAULT)
@@ -31,11 +34,11 @@ public class TaskWorkflowImpl implements TaskWorkflow {
 
     @Override
     public TaskOutcome run(TaskInput input) {
-        RouteResult route = activities.route(input);
+        RouteResult route = modelActivities.route(input);
         return switch (route.action()) {
             case RouteResult.DELEGATE -> delegate(input, route);
             case RouteResult.ASK_HUMAN -> askHuman(input, route);
-            case RouteResult.ANSWER_WITH_AGENT -> agentActivities.answerWithAgent(input);
+            case RouteResult.ANSWER_WITH_AGENT -> modelActivities.answerWithAgent(input);
             case RouteResult.DECLINE -> activities.decline(input, route.reason());
             default -> throw new IllegalStateException("unknown routing action " + route.action());
         };
@@ -129,7 +132,7 @@ public class TaskWorkflowImpl implements TaskWorkflow {
         if (!failed.isEmpty()) {
             activities.closeUnfinished(input.tenantId(), failed, "cancelled");
         }
-        return activities.aggregate(input);
+        return modelActivities.aggregate(input);
     }
 
     private static long millisUntil(long epochMillis) {

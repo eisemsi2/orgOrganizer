@@ -18,12 +18,13 @@ import com.orgask.orchestration.agents.AgentAnswer;
 import com.orgask.orchestration.agents.AgentAnswerer;
 import com.orgask.orchestration.agents.AgentRequest;
 import com.orgask.orchestration.aggregation.AggregatedAnswer;
-import com.orgask.orchestration.aggregation.Aggregator;
+import com.orgask.orchestration.aggregation.Aggregation;
 import com.orgask.orchestration.aggregation.ChildResult;
 import com.orgask.orchestration.notify.HumanTaskNotice;
 import com.orgask.orchestration.notify.CaseResultNotice;
 import com.orgask.orchestration.notify.CaseResultNotifier;
 import com.orgask.orchestration.notify.HumanTaskNotifier;
+import com.orgask.orchestration.models.Aggregators;
 import com.orgask.orchestration.models.LlmProviderQueries;
 import com.orgask.orchestration.models.ProviderConfig;
 import com.orgask.orchestration.models.Routers;
@@ -62,7 +63,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
     private final TenantTransactions transactions;
     private final Authorizer authorizer;
     private final Routers routers;
-    private final Aggregator aggregator;
+    private final Aggregators aggregators;
     private final CaseResultNotifier results;
     private final AgentAnswerer agents;
     private final HumanTaskNotifier notifier;
@@ -70,11 +71,11 @@ public final class CaseActivitiesImpl implements CaseActivities {
     private final LlmProviderQueries providers = new LlmProviderQueries();
 
     public CaseActivitiesImpl(TenantTransactions transactions, Authorizer authorizer, Routers routers,
-            Aggregator aggregator, AgentAnswerer agents, HumanTaskNotifier notifier, CaseResultNotifier results) {
+            Aggregators aggregators, AgentAnswerer agents, HumanTaskNotifier notifier, CaseResultNotifier results) {
         this.transactions = Objects.requireNonNull(transactions);
         this.authorizer = Objects.requireNonNull(authorizer);
         this.routers = Objects.requireNonNull(routers);
-        this.aggregator = Objects.requireNonNull(aggregator);
+        this.aggregators = Objects.requireNonNull(aggregators);
         this.agents = Objects.requireNonNull(agents);
         this.notifier = Objects.requireNonNull(notifier);
         this.results = Objects.requireNonNull(results);
@@ -429,20 +430,45 @@ public final class CaseActivitiesImpl implements CaseActivities {
     @Override
     public TaskOutcome aggregate(TaskInput input) {
         TenantId tenant = new TenantId(input.tenantId());
+        // 1. Read the children's results, then let go of the transaction: aggregation may call a model.
+        record Prepared(Optional<TaskOutcome> done, String question, List<ChildResult> children,
+                Optional<ProviderConfig> provider) {}
+        Prepared prepared = transactions.inTenant(tenant, tx -> {
+            Task task = lockTask(tx, input.taskId());
+            Optional<TaskOutcome> existing = submittedOutcome(tx, task.id());
+            if (existing.isPresent()) {
+                return new Prepared(existing, null, List.of(), Optional.empty());
+            }
+            setState(tx, task.id(), "aggregating");
+            return new Prepared(Optional.empty(), task.question(), childResults(tx, task.id()),
+                    providers.routerProvider(tx));
+        });
+        if (prepared.done().isPresent()) {
+            return prepared.done().get();
+        }
+
+        // 2. Aggregate, with no transaction open (ADR-0021).
+        Aggregation aggregation = aggregators.aggregate(prepared.provider(), prepared.question(), prepared.children());
+        AggregatedAnswer aggregated = aggregation.answer();
+
+        // 3. Store, unless a retry of this activity got there first.
         return transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
             Optional<TaskOutcome> existing = submittedOutcome(tx, task.id());
             if (existing.isPresent()) {
                 return existing.get();
             }
-            setState(tx, task.id(), "aggregating");
-            AggregatedAnswer aggregated = aggregator.aggregate(childResults(tx, task.id()));
             UUID responseId = insertResponse(tx, tenant, task, aggregated.kind(), aggregated.text(), "system", null,
-                    null, null);
+                    null, aggregation.model().orElse(null));
+            aggregation.usage().ifPresent(usage -> recordCost(tx, responseId, usage));
             insertClaims(tx, tenant, task.graphId(), responseId, aggregated.claims());
             setState(tx, task.id(), aggregated.kind().equals("declined") ? "declined" : "submitted");
-            audit(tx, tenant, "system", null, task.assigneeNode(), "response.submitted", "response", responseId,
-                    Map.of("kind", aggregated.kind(), "producedBy", "system"));
+            Map<String, String> details = new LinkedHashMap<>();
+            details.put("kind", aggregated.kind());
+            details.put("producedBy", "system");
+            details.put("aggregator", aggregation.aggregator());
+            aggregation.fallback().ifPresent(why -> details.put("fallback", why));
+            audit(tx, tenant, "system", null, task.assigneeNode(), "response.submitted", "response", responseId, details);
             return new TaskOutcome(task.id(), aggregated.kind(), responseId);
         });
     }

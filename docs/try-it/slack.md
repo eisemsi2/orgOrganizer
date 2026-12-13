@@ -89,7 +89,9 @@ export ORGASK_SLACK_TENANT_ID=01900000-0000-7000-8000-000000000001     # Acme
 - Click **Answer**, write something, and press **Send**. The DM changes to **Answered** and the buttons disappear.
 
 **As Maya,** check the thread under your question. It now has *"Here is the answer:"*, combining Carol's answer and
-the backend bot's answer.
+the backend bot's answer. With a routing model set, that's a short list of merged lines, each ending with the nodes
+it came from, such as *(Frontend lead; Backend on-call bot)* ([ADR-0021](../adr/0021-llm-aggregation.md)).
+Without one, it's the plain "Answers from 2 of 2 nodes" list.
 
 ## 5. Look underneath
 

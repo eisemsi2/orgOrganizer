@@ -3,6 +3,7 @@ package com.orgask.orchestration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.orgask.core.SensitivityLabel;
 import com.orgask.graph.BindingKind;
 import com.orgask.graph.GraphNode;
 import com.orgask.graph.NodeBinding;
@@ -10,6 +11,10 @@ import com.orgask.llm.ApiKey;
 import com.orgask.llm.LlmEndpoint;
 import com.orgask.llm.OpenAiCompatibleLlmClient;
 import com.orgask.orchestration.agents.AgentAnswer;
+import com.orgask.orchestration.aggregation.Aggregation;
+import com.orgask.orchestration.aggregation.Aggregator;
+import com.orgask.orchestration.aggregation.ChildResult;
+import com.orgask.orchestration.aggregation.LlmAggregator;
 import com.orgask.orchestration.agents.AgentRequest;
 import com.orgask.orchestration.agents.LlmAgentAnswerer;
 import com.orgask.orchestration.models.ProviderConfig;
@@ -19,6 +24,7 @@ import com.orgask.orchestration.routing.RoutingContext;
 import com.orgask.orchestration.routing.RoutingDecision;
 import com.orgask.orchestration.routing.RuleBasedRouter;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -29,7 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 /**
- * ADR-0019 acceptance criterion 15: the real prompts and schemas against a real OpenAI-compatible API (by default
+ * ADR-0019 acceptance criterion 15 (and ADR-0021's aggregation): the real prompts and schemas against a real OpenAI-compatible API (by default
  * Meta's). Opt-in only, because it costs money and needs a key: runs when {@code ORGASK_LIVE_LLM=true} and
  * {@code MODEL_API_KEY} is set, and is <b>skipped</b> otherwise. CI never sets these.
  *
@@ -105,6 +111,43 @@ class LlmLiveIT {
         assertThat(answer.declined()).isFalse();
         assertThat(answer.text()).containsIgnoringCase("alice");
         assertThat(answer.usage().inputTokens()).isPositive();
+    }
+
+    @Test
+    void theRouterModelMergesAnswersIntoCitedClaims() {
+        // ADR-0021: three teams, five claims, one disagreement (QA vs backend on load testing).
+        StoredClaim ui = claim("The checkout UI is done and tested", SensitivityLabel.INTERNAL, List.of());
+        StoredClaim api = claim("The payment API passed load testing on 9 Dec", SensitivityLabel.INTERNAL, List.of());
+        StoredClaim onCall = claim("Alice is primary on-call this week, Bob secondary", SensitivityLabel.CONFIDENTIAL,
+                List.of("hr"));
+        StoredClaim blockers = claim("Two launch blockers are open: a refund rounding bug and a flaky payment test",
+                SensitivityLabel.INTERNAL, List.of());
+        StoredClaim loadFail = claim("The payment API failed the last load test at 2x traffic",
+                SensitivityLabel.INTERNAL, List.of());
+        List<ChildResult> children = List.of(
+                new ChildResult("Frontend lead", "answer", Optional.of("UI done."), List.of(ui)),
+                new ChildResult("Backend on-call bot", "answer", Optional.of("API ready."), List.of(api, onCall)),
+                new ChildResult("QA lead", "answer", Optional.of("Not ready."), List.of(blockers, loadFail)),
+                new ChildResult("VP Sales", "timed_out", Optional.empty(), List.of()));
+        LlmAggregator aggregator = new LlmAggregator(client, env("ORGASK_LIVE_LLM_ROUTER_MODEL", "muse-ember-1.1"),
+                new Aggregator());
+
+        List<String> outcomes = new ArrayList<>();
+        for (int run = 1; run <= 3; run++) {
+            Aggregation aggregation = aggregator.aggregate("Is the launch on track for Friday?", children);
+            System.out.printf("aggregation run %d: %s %s model=%s usage=%s%n%s%n  claims=%s%n%n", run,
+                    aggregation.aggregator(), aggregation.fallback().orElse(""), aggregation.model().orElse("-"),
+                    aggregation.usage().map(Object::toString).orElse("-"), aggregation.answer().text(),
+                    aggregation.answer().claims().stream()
+                            .map(c -> c.label().dbValue() + c.categories() + " cites " + c.derivedFrom().size())
+                            .toList());
+            outcomes.add(aggregation.aggregator() + aggregation.fallback().map(why -> " (" + why + ")").orElse(""));
+        }
+        assertThat(outcomes).as("every run used the model's merged claims").containsOnly("llm");
+    }
+
+    private static StoredClaim claim(String text, SensitivityLabel label, List<String> categories) {
+        return new StoredClaim(UUID.randomUUID(), text, label, categories);
     }
 
     private static GraphNode node(String title) {
