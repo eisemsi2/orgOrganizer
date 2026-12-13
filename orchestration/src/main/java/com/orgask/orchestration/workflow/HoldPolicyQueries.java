@@ -36,6 +36,18 @@ final class HoldPolicyQueries {
                 .orElse(HoldPolicy.DEFAULT);
     }
 
+    /** The policy the task routed with; empty when its node can't hold (ADR-0022 §1). */
+    Optional<HoldPolicy> snapshotOf(JdbcClient tx, UUID taskId) {
+        return tx.sql("""
+                        select array(select jsonb_array_elements_text(hold_policy -> 'hold_when')) as hold_when,
+                               hold_policy ->> 'on_timeout' as on_timeout, (hold_policy ->> 'reserve_ms')::bigint as reserve_ms
+                        from tasks where id = ? and hold_policy is not null
+                        """)
+                .param(taskId)
+                .query(HoldPolicyQueries::map)
+                .optional();
+    }
+
     /** Stores the policy and the time it kept back on the task, so the hold check later uses the same policy. */
     void snapshot(JdbcClient tx, UUID taskId, HoldPolicy policy, long reservedMillis) {
         String[] holdWhen = policy.holdWhen().stream().map(HoldPolicyQueries::dbValue).sorted().toArray(String[]::new);

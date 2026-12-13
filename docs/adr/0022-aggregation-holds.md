@@ -180,9 +180,24 @@ delegate → aggregate ─ no hold ───────────────
 ```
 
 - **While held:** the aggregated response is stored as a **draft** (not visible upward), and the task is
-  `awaiting_approval`.
-- **When the hold ends:** the decision or timeout action produces the submitted version. Responses are immutable,
-  so an edit adds a version and the draft becomes `superseded`.
+  `awaiting_approval`. The hold row starts `held` and moves to `awaiting_review` in the same transaction as its
+  review request (`hitl_requests.kind = 'review'`, pointing at the draft).
+- **When the hold ends:**
+  - **Approved as is:** the draft itself goes up (status `submitted`), with the reviewer as approver.
+  - **Anything else** (a rewrite or a timeout action) changes what goes up, so it is a new version of the
+    response (`FinalAnswer`), and the draft becomes `superseded`. V4 requires `submitted_at` on every status but
+    `draft`, so on a superseded draft it records when the draft left draft.
+  - **A note is also a claim.** The next aggregation up works on claims and must cite every one, so a note
+    ("Not reviewed: …", "3 statements withheld …") can't be lost on its way to the asker.
+  - **`withhold_all`:** a `declined` response with the note and no claims goes up. The parent then lists the node
+    under "No answer from:" with the reason, as for any child that declined.
+- **Reminders and escalation** reuse the human-task path (FR-C3): `escalate` reminds the reviewer, then asks the
+  holder of the parent node, with a new `review` request. The hold's state is `escalated` once its SLA was missed.
+- **Decisions** arrive as the `decide` signal (`ReviewDecision`). `HumanTaskService.approve` / `rewrite` check that
+  the caller is the recipient of an open review request. The `decideHold` activity checks again under a lock, so a
+  decision racing the window's end is refused if the hold was released first (AC9).
+- **Review notices** carry `review = true`. Until the Slack review DM exists, the Slack notifier sends them to its
+  fallback (the log), so nobody gets a question DM for a review.
 - **Versioning:** the new step sits behind `Workflow.getVersion("aggregation-holds", …)`. Cases started before it
   replay their recorded path, which has no holds.
 - **The model call stays outside DB transactions,** and decisions arrive as signals, as human answers do today.

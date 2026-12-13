@@ -32,6 +32,10 @@ class PayloadSerializationTest {
                 new RouteResult(RouteResult.DELEGATE, "reason", id, List.of(id), null, 0, 1_700_000_000_000L),
                 new RouteResult(RouteResult.ASK_HUMAN, "reason", id, List.of(), id, 3_600_000, null),
                 new HumanAnswer(id, id, "text", false),
+                new ReviewDecision(id, id, ReviewDecision.APPROVE, null),
+                new ReviewDecision(id, id, ReviewDecision.REWRITE, "text"),
+                AggregateResult.wentUp(new TaskOutcome(id, "answer", id)),
+                AggregateResult.held(id, id, 3_600_000, "RELEASE_MARKED"),
                 new Escalation(id, true, 3_600_000),
                 Escalation.exhausted());
     }

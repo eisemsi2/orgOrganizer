@@ -83,7 +83,7 @@ create table holds (
     window_ends_at     timestamptz not null,
     decision           text check (decision in ('approve', 'rewrite')),
     decided_by         uuid,
-    final_response_id  uuid,                -- what went up; null when nothing did (withhold_all)
+    final_response_id  uuid,                -- what went up; for withhold_all, a 'declined' response with the note
     created_at         timestamptz not null default now(),
     closed_at          timestamptz,
     unique (tenant_id, id),

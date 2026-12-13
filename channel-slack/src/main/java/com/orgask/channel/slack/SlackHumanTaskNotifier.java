@@ -36,6 +36,12 @@ public final class SlackHumanTaskNotifier implements HumanTaskNotifier {
 
     @Override
     public void notify(HumanTaskNotice notice) {
+        if (notice.review()) {
+            // Review DMs (Approve / Write the answer) come with ADR-0022's Slack unit. Until then a question DM would
+            // ask the reviewer for the wrong thing, so reviews go to the fallback.
+            fallback.notify(notice);
+            return;
+        }
         TenantId tenant = new TenantId(notice.tenantId());
         if (!notice.reminder() && alreadyPosted(tenant, notice.requestId())) {
             return;

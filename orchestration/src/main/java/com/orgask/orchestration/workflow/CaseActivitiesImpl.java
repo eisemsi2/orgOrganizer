@@ -19,7 +19,14 @@ import com.orgask.orchestration.agents.AgentAnswerer;
 import com.orgask.orchestration.agents.AgentRequest;
 import com.orgask.orchestration.aggregation.AggregatedAnswer;
 import com.orgask.orchestration.aggregation.Aggregation;
+import com.orgask.orchestration.aggregation.Aggregator;
 import com.orgask.orchestration.aggregation.ChildResult;
+import com.orgask.orchestration.hold.FinalAnswer;
+import com.orgask.orchestration.hold.Hold;
+import com.orgask.orchestration.hold.HoldDecision;
+import com.orgask.orchestration.hold.HoldInput;
+import com.orgask.orchestration.hold.HeldDraft;
+import com.orgask.orchestration.hold.TimeoutAction;
 import com.orgask.orchestration.hold.HoldPolicy;
 import com.orgask.orchestration.notify.HumanTaskNotice;
 import com.orgask.orchestration.notify.CaseResultNotice;
@@ -49,6 +56,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -179,9 +187,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
             case RoutingDecision.AskHuman ask -> {
                 action = RouteResult.ASK_HUMAN;
                 state = "awaiting_human";
-                NodeBinding binding = graph.binding(tx, task.assigneeNode());
-                sla = binding.sla().map(Duration::toMillis).orElse(input.limits().humanSlaMillis());
-                requestId = insertHumanRequest(tx, tenant, task.id(), ask.userId(), sla);
+                sla = humanSla(tx, task.assigneeNode(), input);
+                requestId = insertHumanRequest(tx, tenant, task.id(), ask.userId(), sla, "answer", null);
             }
             case RoutingDecision.AnswerWithAgent agent -> {
                 action = RouteResult.ANSWER_WITH_AGENT;
@@ -255,15 +262,26 @@ public final class CaseActivitiesImpl implements CaseActivities {
         return id;
     }
 
-    private static UUID insertHumanRequest(JdbcClient tx, TenantId tenant, UUID taskId, UUID recipient, long slaMillis) {
+    /**
+     * @param kind          {@code answer} (a question) or {@code review} (a held answer)
+     * @param draftResponse the held draft, for a review; null for a question
+     */
+    private static UUID insertHumanRequest(JdbcClient tx, TenantId tenant, UUID taskId, UUID recipient, long slaMillis,
+            String kind, UUID draftResponse) {
         UUID id = Uuid7.generate();
         tx.sql("""
-                        insert into hitl_requests (id, tenant_id, task_id, recipient_user_id, kind, channel, due_at)
-                        values (?, ?, ?, ?, 'answer', 'web', now() + make_interval(secs => ?::double precision / 1000))
+                        insert into hitl_requests (id, tenant_id, task_id, recipient_user_id, kind, draft_response_id,
+                                                   channel, due_at)
+                        values (?, ?, ?, ?, ?, ?, 'web', now() + make_interval(secs => ?::double precision / 1000))
                         """)
-                .params(id, tenant.value(), taskId, recipient, slaMillis)
+                .params(id, tenant.value(), taskId, recipient, kind, draftResponse, slaMillis)
                 .update();
         return id;
+    }
+
+    /** How long a person at the node has before a reminder: the binding's SLA, else the case default (FR-C3). */
+    private long humanSla(JdbcClient tx, UUID nodeId, TaskInput input) {
+        return graph.binding(tx, nodeId).sla().map(Duration::toMillis).orElse(input.limits().humanSlaMillis());
     }
 
     // ------------------------------------------------------------------ humans
@@ -271,7 +289,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
     @Override
     public void notifyHuman(UUID tenantId, UUID requestId, boolean reminder) {
         HumanTaskNotice notice = transactions.inTenant(new TenantId(tenantId), tx -> tx.sql("""
-                        select h.recipient_user_id, h.due_at, t.case_id, t.question, n.title
+                        select h.recipient_user_id, h.due_at, h.kind, t.case_id, t.question, n.title
                         from hitl_requests h
                         join tasks t on t.id = h.task_id
                         join nodes n on n.id = t.assignee_node_id
@@ -280,7 +298,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 .param(requestId)
                 .query((rs, row) -> new HumanTaskNotice(tenantId, requestId, rs.getObject("recipient_user_id", UUID.class),
                         rs.getObject("case_id", UUID.class), rs.getString("title"), rs.getString("question"),
-                        instant(rs, "due_at"), reminder))
+                        instant(rs, "due_at"), reminder, rs.getString("kind").equals("review")))
                 .single());
         notifier.notify(notice);
     }
@@ -334,7 +352,14 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     .param(task.id())
                     .query((rs, row) -> Map.entry(rs.getObject("id", UUID.class), rs.getObject("recipient_user_id", UUID.class)))
                     .optional();
-            long sla = task.slaMillis();
+            // A held answer's review (ADR-0022): the task delegated, so its routing SLA is 0; use the node's.
+            Optional<UUID> draft = tx.sql("select draft_response_id from holds where task_id = ?")
+                    .param(task.id()).query(UUID.class).optional();
+            long sla = draft.isPresent() ? humanSla(tx, task.assigneeNode(), input) : task.slaMillis();
+            if (draft.isPresent()) {
+                tx.sql("update holds set state = 'escalated' where task_id = ? and state in ('awaiting_review', 'escalated')")
+                        .param(task.id()).update();
+            }
             if (attempt == 0 && open.isPresent()) {
                 tx.sql("update hitl_requests set due_at = now() + make_interval(secs => ?::double precision / 1000) where id = ?")
                         .params(sla, open.get().getKey()).update();
@@ -354,8 +379,11 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     }
                     tx.sql("update hitl_requests set status = 'escalated' where task_id = ? and status = 'pending'")
                             .param(task.id()).update();
-                    UUID requestId = insertHumanRequest(tx, tenant, task.id(), parentHolder.get(), sla);
-                    setState(tx, task.id(), "escalated");
+                    UUID requestId = insertHumanRequest(tx, tenant, task.id(), parentHolder.get(), sla,
+                            draft.isPresent() ? "review" : "answer", draft.orElse(null));
+                    if (draft.isEmpty()) {
+                        setState(tx, task.id(), "escalated");   // a held task stays awaiting_approval
+                    }
                     audit(tx, tenant, "system", null, task.assigneeNode(), "task.escalated", "task", task.id(),
                             Map.of("to", parentHolder.get().toString()));
                     return new Escalation(requestId, false, sla);
@@ -456,13 +484,23 @@ public final class CaseActivitiesImpl implements CaseActivities {
 
     @Override
     public TaskOutcome aggregate(TaskInput input) {
+        return aggregate(input, false).submitted();
+    }
+
+    @Override
+    public AggregateResult aggregateForReview(TaskInput input) {
+        return aggregate(input, true);
+    }
+
+    /** @param mayHold false for workflows started before ADR-0022, which can't wait for a review */
+    private AggregateResult aggregate(TaskInput input, boolean mayHold) {
         TenantId tenant = new TenantId(input.tenantId());
         // 1. Read the children's results, then let go of the transaction: aggregation may call a model.
-        record Prepared(Optional<TaskOutcome> done, String question, List<ChildResult> children,
+        record Prepared(Optional<AggregateResult> done, String question, List<ChildResult> children,
                 Optional<ProviderConfig> provider) {}
         Prepared prepared = transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
-            Optional<TaskOutcome> existing = submittedOutcome(tx, task.id());
+            Optional<AggregateResult> existing = aggregated(tx, task, input);
             if (existing.isPresent()) {
                 return new Prepared(existing, null, List.of(), Optional.empty());
             }
@@ -481,9 +519,19 @@ public final class CaseActivitiesImpl implements CaseActivities {
         // 3. Store, unless a retry of this activity got there first.
         return transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
-            Optional<TaskOutcome> existing = submittedOutcome(tx, task.id());
+            Optional<AggregateResult> existing = aggregated(tx, task, input);
             if (existing.isPresent()) {
                 return existing.get();
+            }
+            // 4. Hold? Code decides, from the policy the task routed with (ADR-0022 §1, §2). Someone must be there to
+            // review: if the node lost its holder since routing, the answer goes up with the conflict marked.
+            if (mayHold) {
+                Optional<Hold> hold = holdPolicies.snapshotOf(tx, task.id())
+                        .flatMap(policy -> policy.check(HoldInput.of(aggregated)));
+                Optional<UUID> reviewer = graph.currentHolder(tx, task.assigneeNode());
+                if (hold.isPresent() && reviewer.isPresent()) {
+                    return hold(tx, tenant, task, input, aggregation, hold.get(), reviewer.get());
+                }
             }
             UUID responseId = insertResponse(tx, tenant, task, aggregated.kind(), aggregated.text(), "system", null,
                     null, aggregation.model().orElse(null));
@@ -496,8 +544,222 @@ public final class CaseActivitiesImpl implements CaseActivities {
             details.put("aggregator", aggregation.aggregator());
             aggregation.fallback().ifPresent(why -> details.put("fallback", why));
             audit(tx, tenant, "system", null, task.assigneeNode(), "response.submitted", "response", responseId, details);
-            return new TaskOutcome(task.id(), aggregated.kind(), responseId);
+            return AggregateResult.wentUp(new TaskOutcome(task.id(), aggregated.kind(), responseId));
         });
+    }
+
+    /** What an earlier attempt already stored: the answer that went up, or the hold it is waiting in. */
+    private Optional<AggregateResult> aggregated(JdbcClient tx, Task task, TaskInput input) {
+        Optional<TaskOutcome> submitted = submittedOutcome(tx, task.id());
+        if (submitted.isPresent()) {
+            return submitted.map(AggregateResult::wentUp);
+        }
+        return tx.sql("""
+                        select h.id, h.on_timeout,
+                               (select r.id from hitl_requests r where r.task_id = h.task_id and r.kind = 'review'
+                                order by r.created_at limit 1) as request_id
+                        from holds h where h.task_id = ?""")
+                .param(task.id())
+                .query((rs, row) -> AggregateResult.held(rs.getObject("id", UUID.class),
+                        rs.getObject("request_id", UUID.class), humanSla(tx, task.assigneeNode(), input),
+                        rs.getString("on_timeout").toUpperCase(Locale.ROOT)))
+                .optional();
+    }
+
+    /**
+     * Stores the aggregated answer as a draft nobody above can read, the hold, and a review request for the node's
+     * holder; the task waits in {@code awaiting_approval} (ADR-0022 §8). The hold is inserted {@code held} and moves
+     * to {@code awaiting_review} with its request, as {@code HoldMachine} does on {@code Started}.
+     */
+    private AggregateResult hold(JdbcClient tx, TenantId tenant, Task task, TaskInput input, Aggregation aggregation,
+            Hold hold, UUID reviewer) {
+        AggregatedAnswer aggregated = aggregation.answer();
+        UUID draftId = insertResponse(tx, tenant, task, aggregated.kind(), aggregated.text(), "system", null, null,
+                aggregation.model().orElse(null), true);
+        aggregation.usage().ifPresent(usage -> recordCost(tx, draftId, usage));
+        List<UUID> claimIds = insertClaims(tx, tenant, task.graphId(), draftId, aggregated.claims());
+
+        UUID holdId = Uuid7.generate();
+        String conflicts = aggregated.conflicts().stream()
+                .map(conflict -> "{\"claim_id\":\"%s\",\"confidence\":%s}".formatted(
+                        claimIds.get(conflict.claimIndex()), Double.toString(conflict.confidence())))
+                .collect(Collectors.joining(",", "[", "]"));
+        tx.sql("""
+                        insert into holds (id, tenant_id, task_id, draft_response_id, triggered, held_claim_ids,
+                                           conflicts, on_timeout, window_ends_at)
+                        values (?, ?, ?, ?, ?::text[], ?::uuid[], ?::jsonb, ?, ?)
+                        """)
+                .params(holdId, tenant.value(), task.id(), draftId,
+                        hold.triggered().stream().map(c -> c.name().toLowerCase(Locale.ROOT)).sorted()
+                                .collect(Collectors.joining(",", "{", "}")),
+                        uuidArray(hold.heldClaims().stream().sorted().map(claimIds::get).toList()), conflicts,
+                        hold.onTimeout().name().toLowerCase(Locale.ROOT),
+                        timestamp(Instant.ofEpochMilli(input.deadlineEpochMillis())))
+                .update();
+        long sla = humanSla(tx, task.assigneeNode(), input);
+        UUID requestId = insertHumanRequest(tx, tenant, task.id(), reviewer, sla, "review", draftId);
+        tx.sql("update holds set state = 'awaiting_review' where id = ?").param(holdId).update();
+        setState(tx, task.id(), "awaiting_approval");
+        audit(tx, tenant, "system", null, task.assigneeNode(), "response.held", "hold", holdId, Map.of(
+                "triggered", String.join(",", hold.triggered().stream().map(Enum::name).sorted().toList()),
+                "heldClaims", Integer.toString(hold.heldClaims().size()),
+                "onTimeout", hold.onTimeout().name()));
+        return AggregateResult.held(holdId, requestId, sla, hold.onTimeout().name());
+    }
+
+    // ------------------------------------------------------------------ holds (ADR-0022)
+
+    @Override
+    public TaskOutcome decideHold(TaskInput input, ReviewDecision decision) {
+        TenantId tenant = new TenantId(input.tenantId());
+        Optional<HoldDecision> parsed = decision.toHoldDecision();
+        if (parsed.isEmpty()) {
+            return null;
+        }
+        return transactions.inTenant(tenant, tx -> {
+            Task task = lockTask(tx, input.taskId());
+            Optional<OpenHold> hold = openHold(tx, task.id());
+            boolean validRequest = tx.sql("""
+                            select count(*) from hitl_requests
+                            where id = ? and task_id = ? and recipient_user_id = ? and kind = 'review'
+                              and status in ('pending', 'escalated')
+                            """)
+                    .params(decision.requestId(), task.id(), decision.userId())
+                    .query(Long.class).single() == 1;
+            if (hold.isEmpty() || !validRequest) {
+                return null;   // the hold ended, or this person may not decide it (AC9)
+            }
+            UUID finalId;
+            String kind;
+            switch (parsed.get()) {
+                case HoldDecision.Approve approve -> {
+                    tx.sql("""
+                                    update responses set status = 'submitted', submitted_at = now(), approved_by_user_id = ?
+                                    where id = ?""")
+                            .params(approve.reviewer(), hold.get().draftId()).update();
+                    finalId = hold.get().draftId();
+                    kind = tx.sql("select kind from responses where id = ?").param(finalId).query(String.class).single();
+                }
+                case HoldDecision.Rewrite rewrite -> {
+                    FinalAnswer answer = FinalAnswer.rewrite(heldDraft(tx, task, hold.get()), rewrite.text(),
+                            rewrite.reviewer());
+                    finalId = supersede(tx, tenant, task, hold.get(), answer, rewrite.reviewer());
+                    kind = answer.kind();
+                }
+            }
+            tx.sql("""
+                            update holds set state = 'resolved', decision = ?, decided_by = ?, final_response_id = ?,
+                                             closed_at = now()
+                            where id = ?""")
+                    .params(decision.decision(), decision.userId(), finalId, hold.get().id()).update();
+            tx.sql("update hitl_requests set status = 'completed', completed_at = now() where id = ?")
+                    .param(decision.requestId()).update();
+            tx.sql("update hitl_requests set status = 'cancelled' where task_id = ? and status in ('pending', 'escalated')")
+                    .param(task.id()).update();
+            setState(tx, task.id(), kind.equals("declined") ? "declined" : "submitted");
+            audit(tx, tenant, "user", decision.userId(), task.assigneeNode(), "hold.resolved", "hold", hold.get().id(),
+                    Map.of("decision", decision.decision(), "response", finalId.toString()));
+            return new TaskOutcome(task.id(), kind, finalId);
+        });
+    }
+
+    @Override
+    public TaskOutcome releaseHold(TaskInput input) {
+        TenantId tenant = new TenantId(input.tenantId());
+        return transactions.inTenant(tenant, tx -> {
+            Task task = lockTask(tx, input.taskId());
+            Optional<OpenHold> hold = openHold(tx, task.id());
+            if (hold.isEmpty()) {
+                // A retry, or a decision that got there first: what went up stays.
+                return submittedOutcome(tx, task.id()).orElseThrow(
+                        () -> new IllegalStateException("task " + task.id() + " has no open hold and no answer"));
+            }
+            FinalAnswer answer = FinalAnswer.release(heldDraft(tx, task, hold.get()), hold.get().onTimeout());
+            UUID finalId = supersede(tx, tenant, task, hold.get(), answer, null);
+            tx.sql("update holds set state = 'released', final_response_id = ?, closed_at = now() where id = ?")
+                    .params(finalId, hold.get().id()).update();
+            tx.sql("update hitl_requests set status = 'expired' where task_id = ? and status in ('pending', 'escalated')")
+                    .param(task.id()).update();
+            setState(tx, task.id(), answer.kind().equals("declined") ? "declined" : "submitted");
+            audit(tx, tenant, "system", null, task.assigneeNode(), "hold.released", "hold", hold.get().id(),
+                    Map.of("onTimeout", hold.get().onTimeout().name(), "response", finalId.toString()));
+            return new TaskOutcome(task.id(), answer.kind(), finalId);
+        });
+    }
+
+    private record OpenHold(UUID id, UUID draftId, List<UUID> heldClaimIds, TimeoutAction onTimeout) {}
+
+    private static Optional<OpenHold> openHold(JdbcClient tx, UUID taskId) {
+        return tx.sql("""
+                        select id, draft_response_id, held_claim_ids, on_timeout from holds
+                        where task_id = ? and state in ('held', 'awaiting_review', 'escalated')
+                        for update""")
+                .param(taskId)
+                .query((rs, row) -> new OpenHold(rs.getObject("id", UUID.class),
+                        rs.getObject("draft_response_id", UUID.class),
+                        List.of((UUID[]) rs.getArray("held_claim_ids").getArray()),
+                        TimeoutAction.valueOf(rs.getString("on_timeout").toUpperCase(Locale.ROOT))))
+                .optional();
+    }
+
+    /** The draft as {@link FinalAnswer} needs it: its claims with sources and derivation, and the gaps today. */
+    private HeldDraft heldDraft(JdbcClient tx, Task task, OpenHold hold) {
+        Map.Entry<String, String> draft = tx.sql("select kind, answer from responses where id = ?")
+                .param(hold.draftId())
+                .query((rs, row) -> Map.entry(rs.getString("kind"), rs.getString("answer")))
+                .single();
+        Map<Integer, List<Map<String, String>>> sources = new HashMap<>();
+        tx.sql("""
+                        select c.ordinal, e.ord, kv.key, kv.value
+                        from claims c
+                        cross join lateral jsonb_array_elements(c.sources) with ordinality e(elem, ord)
+                        cross join lateral jsonb_each_text(e.elem) kv
+                        where c.response_id = ?
+                        order by c.ordinal, e.ord""")
+                .param(hold.draftId())
+                .query((rs, row) -> {
+                    List<Map<String, String>> list = sources.computeIfAbsent(rs.getInt("ordinal"), k -> new ArrayList<>());
+                    int ord = rs.getInt("ord");
+                    while (list.size() < ord) {
+                        list.add(new LinkedHashMap<>());
+                    }
+                    list.get(ord - 1).put(rs.getString("key"), rs.getString("value"));
+                    return 0;
+                })
+                .list();
+        List<UUID> ids = new ArrayList<>();
+        List<ClaimDraft> claims = tx.sql("""
+                        select id, ordinal, text, label, categories, derived_from_claim_ids from claims
+                        where response_id = ? order by ordinal""")
+                .param(hold.draftId())
+                .query((rs, row) -> {
+                    ids.add(rs.getObject("id", UUID.class));
+                    return new ClaimDraft(rs.getString("text"), SensitivityLabel.fromDbValue(rs.getString("label")),
+                            textArray(rs.getArray("categories")),
+                            sources.getOrDefault(rs.getInt("ordinal"), List.of()).stream().map(Map::copyOf).toList(),
+                            List.of((UUID[]) rs.getArray("derived_from_claim_ids").getArray()));
+                })
+                .list();
+        Set<Integer> held = new HashSet<>();
+        for (int i = 0; i < ids.size(); i++) {
+            if (hold.heldClaimIds().contains(ids.get(i))) {
+                held.add(i);
+            }
+        }
+        String nodeTitle = graph.node(tx, task.assigneeNode()).map(GraphNode::title).orElseThrow();
+        return new HeldDraft(draft.getKey(), draft.getValue(), claims, held, nodeTitle,
+                Aggregator.gaps(childResults(tx, task.id())));
+    }
+
+    /** Stores what goes up as the next version of the node's response; the draft becomes superseded. */
+    private static UUID supersede(JdbcClient tx, TenantId tenant, Task task, OpenHold hold, FinalAnswer answer,
+            UUID approvedBy) {
+        // Responses keep submitted_at for every status but draft (V4): for a superseded draft it is when it left draft.
+        tx.sql("update responses set status = 'superseded', submitted_at = now() where id = ?")
+                .param(hold.draftId()).update();
+        UUID id = insertResponse(tx, tenant, task, answer.kind(), answer.text(), "system", approvedBy, null, null);
+        insertClaims(tx, tenant, task.graphId(), id, answer.claims());
+        return id;
     }
 
     private List<ChildResult> childResults(JdbcClient tx, UUID taskId) {
@@ -652,15 +914,21 @@ public final class CaseActivitiesImpl implements CaseActivities {
 
     private static UUID insertResponse(JdbcClient tx, TenantId tenant, Task task, String kind, String answer,
             String producedBy, UUID approvedBy, BigDecimal confidence, String model) {
+        return insertResponse(tx, tenant, task, kind, answer, producedBy, approvedBy, confidence, model, false);
+    }
+
+    /** @param draft true for a held answer (ADR-0022): stored, but nobody above reads it until the hold ends */
+    private static UUID insertResponse(JdbcClient tx, TenantId tenant, Task task, String kind, String answer,
+            String producedBy, UUID approvedBy, BigDecimal confidence, String model, boolean draft) {
         UUID id = Uuid7.generate();
         tx.sql("""
                         insert into responses (id, tenant_id, graph_id, task_id, author_node_id, version, status, kind,
                                                answer, confidence, produced_by, approved_by_user_id, model, submitted_at)
                         values (?, ?, ?, ?, ?, (select coalesce(max(version), 0) + 1 from responses where task_id = ?),
-                                'submitted', ?, ?, ?, ?, ?, ?, now())
+                                ?, ?, ?, ?, ?, ?, ?, case when ? then null else now() end)
                         """)
-                .params(id, tenant.value(), task.graphId(), task.id(), task.assigneeNode(), task.id(), kind, answer,
-                        confidence, producedBy, approvedBy, model)
+                .params(id, tenant.value(), task.graphId(), task.id(), task.assigneeNode(), task.id(),
+                        draft ? "draft" : "submitted", kind, answer, confidence, producedBy, approvedBy, model, draft)
                 .update();
         return id;
     }
@@ -679,19 +947,25 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 .update();
     }
 
-    private static void insertClaims(JdbcClient tx, TenantId tenant, UUID graphId, UUID responseId, List<ClaimDraft> claims) {
+    /** Returns the new claims' ids, in order. */
+    private static List<UUID> insertClaims(JdbcClient tx, TenantId tenant, UUID graphId, UUID responseId,
+            List<ClaimDraft> claims) {
+        List<UUID> ids = new ArrayList<>();
         for (int ordinal = 0; ordinal < claims.size(); ordinal++) {
             ClaimDraft claim = claims.get(ordinal);
+            UUID id = Uuid7.generate();
+            ids.add(id);
             tx.sql("""
                             insert into claims (id, tenant_id, graph_id, response_id, ordinal, text, label, categories,
                                                 sources, derived_from_claim_ids)
                             values (?, ?, ?, ?, ?, ?, ?, ?::text[], ?::jsonb, ?::uuid[])
                             """)
-                    .params(Uuid7.generate(), tenant.value(), graphId, responseId, ordinal, claim.text(),
+                    .params(id, tenant.value(), graphId, responseId, ordinal, claim.text(),
                             claim.label().dbValue(), "{" + String.join(",", claim.categories()) + "}",
                             Json.objects(claim.sources()), uuidArray(claim.derivedFrom()))
                     .update();
         }
+        return ids;
     }
 
     private static void audit(JdbcClient tx, TenantId tenant, String actorKind, UUID actorUser, UUID actorNode,

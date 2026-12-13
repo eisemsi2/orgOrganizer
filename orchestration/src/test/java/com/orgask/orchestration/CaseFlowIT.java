@@ -656,10 +656,219 @@ class CaseFlowIT {
                 .forEach(scheduled -> timeouts.put(scheduled.getActivityType().getName(),
                         scheduled.getStartToCloseTimeout().getSeconds()));
 
-        assertThat(timeouts).containsEntry("Route", 300L).containsEntry("Aggregate", 300L);
+        // New cases aggregate through AggregateForReview (ADR-0022); Aggregate is only replayed by older ones.
+        assertThat(timeouts).containsEntry("Route", 300L).containsEntry("AggregateForReview", 300L);
     }
 
     /** The audit details and response of the case's root aggregation. */
+    // ------------------------------------------------------------------ holds (ADR-0022)
+
+    @Test
+    void aConflictAtAHumanNodeWaitsForItsHolderAndGoesUpOnceApproved() {
+        UUID caseId = conflictAtVpEng(CaseLimits.defaults());
+        UUID review = awaitReview(caseId, "priya");
+
+        // AC1: held. A draft nobody above can read, the task waits, priya is asked, and the case is still open.
+        assertThat(vpEng(caseId, "select state from tasks t where t.case_id = ? and t.assignee_node_id = ?"))
+                .containsEntry("state", "awaiting_approval");
+        assertThat(vpEng(caseId, """
+                select h.state, h.triggered::text as triggered, cardinality(h.held_claim_ids) as held,
+                       (h.conflicts -> 0 ->> 'confidence')::numeric::text as confidence, r.status as draft
+                from holds h join responses r on r.id = h.draft_response_id
+                join tasks t on t.id = h.task_id where t.case_id = ? and t.assignee_node_id = ?"""))
+                .containsEntry("state", "awaiting_review").containsEntry("triggered", "{conflict}")
+                .containsEntry("held", 3).containsEntry("confidence", "0.8").containsEntry("draft", "draft");
+        await(() -> notices.stream().anyMatch(n -> n.requestId().equals(review) && n.review() && !n.reminder()),
+                "priya asked to review");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).status()).isEqualTo("open");
+
+        // AC2: approved as is. The draft goes up unchanged, with priya as approver, and the case completes.
+        humans.approve(org.tenant(), org.user("priya"), review);
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).finalAnswer())
+                .contains("Frontend says on track; backend reports two blockers.");
+        assertThat(vpEng(caseId, """
+                select r.status, r.version, r.approved_by_user_id, h.state, h.decision, h.decided_by,
+                       h.final_response_id = h.draft_response_id as draft_went_up
+                from holds h join responses r on r.id = h.final_response_id
+                join tasks t on t.id = h.task_id where t.case_id = ? and t.assignee_node_id = ?"""))
+                .containsEntry("status", "submitted").containsEntry("version", 1)
+                .containsEntry("approved_by_user_id", org.id("priya")).containsEntry("state", "resolved")
+                .containsEntry("decision", "approve").containsEntry("decided_by", org.id("priya"))
+                .containsEntry("draft_went_up", true);
+    }
+
+    @Test
+    void aReviewerWhoWritesTheAnswerReplacesTheHeldClaims() {
+        UUID caseId = conflictAtVpEng(CaseLimits.defaults());
+        UUID review = awaitReview(caseId, "priya");
+
+        humans.rewrite(org.tenant(), org.user("priya"), review, "Backend has two blockers; launch slips a week.");
+
+        // AC3: a second version goes up, the draft is superseded, and the held claims don't reach the asker.
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).finalAnswer())
+                .contains("Backend has two blockers; launch slips a week. (reviewed at vp_eng)")
+                .doesNotContain("The web app is on track.");
+        assertThat(org.query("""
+                select r.version, r.status, r.approved_by_user_id from responses r join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ? order by r.version""", caseId, org.id("vp_eng")))
+                .extracting(row -> row.get("version"), row -> row.get("status"), row -> row.get("approved_by_user_id"))
+                .containsExactly(tuple(1, "superseded", null), tuple(2, "submitted", org.id("priya")));
+        assertThat(vpEng(caseId, """
+                select cl.label, cardinality(cl.derived_from_claim_ids) as sources
+                from responses r join claims cl on cl.response_id = r.id join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ? and r.status = 'submitted'"""))
+                .containsEntry("label", "confidential").containsEntry("sources", 2);
+    }
+
+    @Test
+    void aHoldNobodyDecidesIsRemindedEscalatedAndReleasedMarkedWhenTheWindowEnds() {
+        UUID caseId = conflictAtVpEng(new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        UUID review = awaitReview(caseId, "priya");
+
+        // AC11: the SLA passes: priya is reminded, then the manager above (maya) is asked.
+        temporal.sleep(HOUR.plusMinutes(1));
+        await(() -> notices.stream().anyMatch(n -> n.requestId().equals(review) && n.reminder()), "reminder sent");
+        temporal.sleep(HOUR.plusMinutes(1));
+        UUID escalated = awaitReview(caseId, "maya");
+        assertThat(vpEng(caseId, "select h.state from holds h join tasks t on t.id = h.task_id "
+                + "where t.case_id = ? and t.assignee_node_id = ?")).containsEntry("state", "escalated");
+
+        // AC4: nobody decides. When the window ends the answer goes up unchanged, marked as not reviewed.
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).finalAnswer())
+                .contains("Frontend says on track; backend reports two blockers.")
+                .contains("Not reviewed: vp_eng held this answer for review, but nobody decided before the deadline.");
+        assertThat(vpEng(caseId, "select h.state, h.decision from holds h join tasks t on t.id = h.task_id "
+                + "where t.case_id = ? and t.assignee_node_id = ?"))
+                .containsEntry("state", "released").containsEntry("decision", null);
+
+        // AC9: a decision after the release is refused, and what went up doesn't change.
+        assertThatThrownBy(() -> humans.approve(org.tenant(), org.user("maya"), escalated))
+                .isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> humans.rewrite(org.tenant(), org.user("priya"), review, "Too late."))
+                .isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void theManagerAHoldEscalatedToCanDecide() {
+        UUID caseId = conflictAtVpEng(new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        awaitReview(caseId, "priya");
+        temporal.sleep(HOUR.plusMinutes(1));
+        temporal.sleep(HOUR.plusMinutes(1));
+
+        humans.approve(org.tenant(), org.user("maya"), awaitReview(caseId, "maya"));
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(vpEng(caseId, "select h.state, h.decided_by from holds h join tasks t on t.id = h.task_id "
+                + "where t.case_id = ? and t.assignee_node_id = ?"))
+                .containsEntry("state", "resolved").containsEntry("decided_by", org.id("maya"));
+    }
+
+    @Test
+    void onlyTheReviewerCanDecideAndOnlyOnce() {
+        UUID caseId = conflictAtVpEng(CaseLimits.defaults());
+        UUID review = awaitReview(caseId, "priya");
+
+        assertThatThrownBy(() -> humans.approve(org.tenant(), org.user("sam"), review))
+                .isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> humans.rewrite(org.tenant(), org.user("priya"), review, " "))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> humans.answer(org.tenant(), org.user("priya"), review, "An answer.", false))
+                .as("a review is not a question").isInstanceOf(ConflictException.class);
+
+        humans.approve(org.tenant(), org.user("priya"), review);
+        result(caseId);
+        assertThatThrownBy(() -> humans.approve(org.tenant(), org.user("priya"), review))
+                .isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void aConflictAtTheOriginIsNotHeldTheAskerSeesIt() {
+        scriptConflict();
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is engineering ready?",
+                CaseLimits.defaults());
+        answer("carol", "The web app is on track.");
+
+        // AC6: the origin never holds; the conflict is marked in the answer as before.
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
+                .contains("Conflicting answers:").contains("Frontend says on track; backend reports two blockers.");
+        assertThat(org.query("select h.id from holds h join tasks t on t.id = h.task_id where t.case_id = ?", caseId))
+                .isEmpty();
+    }
+
+    @Test
+    void anAnswerWithoutConflictsGoesUpAtOnce() {
+        scriptConflict();
+        aggregation = request -> request.input().contains("<question>Is engineering ready?</question>")
+                ? Map.of("claims", List.of(
+                        Map.of("text", "The web app is on track.",
+                                "sources", List.of(alias(request, "The web app is on track."))),
+                        Map.of("text", "Backend has two blockers.",
+                                "sources", List.of(alias(request, "Backend has two blockers.")))),
+                        "conflicts", List.of())
+                : Map.of("claims", List.of(), "conflicts", List.of());
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                CaseLimits.defaults());
+        answer("carol", "The web app is on track.");
+
+        // AC5 (and AC7: rule-based aggregation reports no conflicts, so the other tests here never hold either).
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(org.query("select h.id from holds h join tasks t on t.id = h.task_id where t.case_id = ?", caseId))
+                .isEmpty();
+    }
+
+    /**
+     * maya asks at ceo; ceo asks vp_eng, which asks frontend_lead (carol answers) and backend_bot (the agent). Their
+     * answers contradict each other, and the model reports the conflict at vp_eng with confidence 0.8.
+     */
+    private UUID conflictAtVpEng(CaseLimits limits) {
+        scriptConflict();
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?", limits);
+        answer("carol", "The web app is on track.");
+        return caseId;
+    }
+
+    private void scriptConflict() {
+        useRouterModel("muse-ember-1.1");
+        routing = request -> offers(request, "vp_eng")
+                ? delegate(Map.of("vp_eng", "Is engineering ready?"), "Launch readiness is engineering.")
+                : delegate(Map.of("frontend_lead", "Is the web app ready?", "backend_bot", "Is the backend ready?"),
+                        "Both teams ship.");
+        agent = request -> Map.of("answered", true, "answer", "Backend has two blockers.", "confidence", 0.8,
+                "declineReason", "", "claims", List.of(Map.of("text", "Backend has two blockers.", "label",
+                        "confidential", "categories", List.of())));
+        // vp_eng's aggregation reports the conflict; ceo's gets nothing usable and falls back to rules.
+        aggregation = request -> request.input().contains("<question>Is engineering ready?</question>")
+                ? Map.of("claims", List.of(
+                        Map.of("text", "The web app is on track.",
+                                "sources", List.of(alias(request, "The web app is on track."))),
+                        Map.of("text", "Backend has two blockers.",
+                                "sources", List.of(alias(request, "Backend has two blockers.")))),
+                        "conflicts", List.of(Map.of("text", "Frontend says on track; backend reports two blockers.",
+                                "sources", List.of(alias(request, "The web app is on track."),
+                                        alias(request, "Backend has two blockers.")),
+                                "confidence", 0.8)))
+                : Map.of("claims", List.of(), "conflicts", List.of());
+    }
+
+    /** The open review request {@code person} has for the case, once there is one. */
+    private UUID awaitReview(UUID caseId, String person) {
+        String sql = """
+                select h.id from hitl_requests h join tasks t on t.id = h.task_id
+                where t.case_id = ? and h.recipient_user_id = ? and h.kind = 'review' and h.status = 'pending'""";
+        await(() -> !org.query(sql, caseId, org.id(person)).isEmpty(), person + "'s review request");
+        return (UUID) org.query(sql, caseId, org.id(person)).getFirst().get("id");
+    }
+
+    /** One row about vp_eng's task: the query takes the case id and the node id. */
+    private Map<String, Object> vpEng(UUID caseId, String sql) {
+        return org.query(sql, caseId, org.id("vp_eng")).getFirst();
+    }
+
     // ------------------------------------------------------------------ hold policies (ADR-0022 §4)
 
     @Test

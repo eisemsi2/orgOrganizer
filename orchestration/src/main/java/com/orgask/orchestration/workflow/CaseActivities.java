@@ -21,7 +21,10 @@ public interface CaseActivities {
     /** Stores a person's answer; returns null if the answer is not valid (any more) for this task. */
     TaskOutcome recordHumanAnswer(TaskInput input, HumanAnswer answer);
 
-    /** After a missed SLA: remind the same person first, then ask the holder of the parent node. */
+    /**
+     * After a missed SLA: remind the same person first, then ask the holder of the parent node. Works for both
+     * questions and reviews: the next request has the kind of the one that was missed.
+     */
     Escalation escalate(TaskInput input, int attempt);
 
     TaskOutcome decline(TaskInput input, String reason);
@@ -36,7 +39,23 @@ public interface CaseActivities {
      */
     void closeUnfinished(UUID tenantId, List<UUID> taskIds, String state);
 
+    /** Aggregates the children's answers; never holds. Kept for cases started before ADR-0022. */
     TaskOutcome aggregate(TaskInput input);
+
+    /**
+     * Aggregates, then checks the task's hold policy (ADR-0022): the answer either goes up, or is stored as a draft
+     * with a hold and a review request for the node's holder.
+     */
+    AggregateResult aggregateForReview(TaskInput input);
+
+    /**
+     * Records a reviewer's decision and sends up what it produces. Returns null if the decision isn't valid (any
+     * more): not the recipient of an open review request, or the hold already ended.
+     */
+    TaskOutcome decideHold(TaskInput input, ReviewDecision decision);
+
+    /** The hold's window ended without a decision: its timeout action decides what goes up. */
+    TaskOutcome releaseHold(TaskInput input);
 
     void closeCase(UUID tenantId, UUID caseId, TaskOutcome rootOutcome);
 
