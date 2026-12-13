@@ -1,5 +1,6 @@
 package com.orgask.orchestration.hold;
 
+import com.orgask.graph.BindingKind;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.Objects;
@@ -69,5 +70,14 @@ public record HoldPolicy(Set<HoldCondition> holdWhen, Optional<TimeoutAction> on
             return 0;
         }
         return Math.min(reserve.toMillis(), remainingMillis / 4);
+    }
+
+    /**
+     * Whether a node can hold at all (ADR-0022 §4): a person must be there to review, so only a human or hybrid node
+     * with a holder, and never the node the question was asked at, whose answer goes straight to the asker.
+     */
+    public static boolean nodeCanHold(BindingKind binding, boolean hasHolder, boolean origin) {
+        boolean personBound = binding == BindingKind.HUMAN || binding == BindingKind.HYBRID;
+        return personBound && hasHolder && !origin;
     }
 }

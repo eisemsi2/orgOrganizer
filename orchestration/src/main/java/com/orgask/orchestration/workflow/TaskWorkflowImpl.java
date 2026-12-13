@@ -94,7 +94,11 @@ public class TaskWorkflowImpl implements TaskWorkflow {
     }
 
     private TaskOutcome delegate(TaskInput input, RouteResult route) {
-        long childDeadline = input.childDeadlineEpochMillis();
+        // The route activity gives the children less time when this node may hold its answer for review (ADR-0022
+        // §4). A route recorded before that has no deadline: those cases keep the old one, so they replay unchanged.
+        long childDeadline = route.childDeadlineEpochMillis() != null
+                ? route.childDeadlineEpochMillis()
+                : input.childDeadlineEpochMillis();
         List<UUID> childPath = new ArrayList<>(input.path());
         childPath.add(route.assigneeNode());
 

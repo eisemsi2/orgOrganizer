@@ -58,6 +58,11 @@ callers. The tenant default needs a tenant admin.
 reserve (section 4) and the hold check (section 2) use the same copy, so a policy edited mid-case can't make the
 deadline budget and the hold disagree.
 
+The copy is `tasks.hold_policy`, written only for a node that can hold:
+`{"hold_when": ["conflict"], "on_timeout": null, "reserve_ms": 14400000, "reserved_ms": 14400000}`, where
+`reserved_ms` is the time actually kept back (the ¼ cap may make it smaller than `reserve_ms`). Null means the node
+can't hold, so its answer is never held.
+
 ### 2. Conditions
 
 | Condition | Holds when | Default `on_timeout` | Built in |
@@ -110,8 +115,16 @@ child deadline = node deadline − aggregation margin − reserve
 - **Conflict.** The reviewer has at least the reserve, or more if the children finished early. While they have
   it, the normal human-task loop applies: reminder, then escalation (FR-C3), with the node's SLA.
 - **The ¼ cap** keeps short cases usable. In a 1-hour case a node keeps at most 15 minutes.
-- **The reserve is carried in `TaskInput`,** computed by the `route` activity from the snapshot. The workflow only
-  does arithmetic on recorded values, which is deterministic.
+- **The `route` activity computes the children's deadline** and returns it in `RouteResult.childDeadlineEpochMillis`.
+  The workflow passes it to each child's `TaskInput`. It does no arithmetic of its own on the reserve, so it never
+  needs the clock or the policy. "Remaining time" is counted from when Temporal scheduled the routing attempt, the
+  same clock as the workflow's deadlines. A retry of `route` returns the deadline already stored on the children.
+- **No `getVersion` for this step.** The new value comes from a recorded activity result, not from new workflow
+  logic. A route recorded before this change has no `childDeadlineEpochMillis` (it reads as null), and the workflow
+  then uses the old `TaskInput.childDeadlineEpochMillis()`. So an old history replays the same path, and
+  `task-delegated-v0.json` in `WorkflowReplayTest` checks it. Even a case whose `route` ran on the old code and
+  whose delegation runs on the new code gets the old deadline, which `getVersion` alone would not ensure. The hold
+  step (section 8) is new workflow logic and still needs `getVersion`.
 
 ### 5. When nobody decides: `on_timeout`
 

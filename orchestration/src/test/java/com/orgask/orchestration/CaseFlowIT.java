@@ -2,6 +2,7 @@ package com.orgask.orchestration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
 
 import com.orgask.authz.AuthzSchema;
@@ -35,6 +36,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -71,6 +73,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 class CaseFlowIT {
 
     private static final Duration HOUR = Duration.ofHours(1);
+    private static final long MINUTE_MS = 60_000;
 
     private static SpiceDbClient spiceDb;
     private static DataSource dataSource;
@@ -657,6 +660,98 @@ class CaseFlowIT {
     }
 
     /** The audit details and response of the case's root aggregation. */
+    // ------------------------------------------------------------------ hold policies (ADR-0022 §4)
+
+    @Test
+    void aHumanNodeThatMayHoldGivesItsChildrenLessTimeAndKeepsThePolicyItUsed() {
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                CaseLimits.defaults());
+        long ceo = deadline(caseId, "ceo");
+
+        // The origin never holds: its children lose only the aggregation margin, and it keeps no policy.
+        assertThat(deadline(caseId, "vp_eng")).isEqualTo(ceo - MINUTE_MS);
+        assertThat(deadline(caseId, "vp_sales")).isEqualTo(ceo - MINUTE_MS);
+        assertThat(holdPolicy(caseId, "ceo")).isNull();
+
+        // vp_eng is held by priya and below the origin: the default policy keeps 4 hours back from its children.
+        assertThat(deadline(caseId, "frontend_lead")).isEqualTo(ceo - 2 * MINUTE_MS - 4 * HOUR.toMillis());
+        assertThat(deadline(caseId, "backend_bot")).isEqualTo(ceo - 2 * MINUTE_MS - 4 * HOUR.toMillis());
+        assertThat(holdPolicy(caseId, "vp_eng")).containsExactly(
+                entry("hold_when", "[\"conflict\"]"), entry("on_timeout", null),
+                entry("reserve_ms", 4 * HOUR.toMillis()), entry("reserved_ms", 4 * HOUR.toMillis()));
+
+        answer("carol", "Frontend is on track for Friday.");
+        answer("sam", "Two launch customers are waiting.");
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+    }
+
+    @Test
+    void inAShortCaseANodeKeepsAtMostAQuarterOfItsRemainingTime() {
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                new CaseLimits(4, 8, HOUR.toMillis(), HOUR.toMillis() / 2));
+        long vpEng = deadline(caseId, "vp_eng");
+        long frontend = deadline(caseId, "frontend_lead");
+
+        long reserved = (Long) holdPolicy(caseId, "vp_eng").get("reserved_ms");
+        long quarterOfVpEngTime = (HOUR.toMillis() - MINUTE_MS) / 4;   // the ceo kept its 1-minute margin
+        assertThat(reserved).isBetween(quarterOfVpEngTime - 10_000, quarterOfVpEngTime);
+        assertThat(frontend).isEqualTo(vpEng - MINUTE_MS - reserved);
+    }
+
+    @Test
+    void aNodesOwnPolicyWinsOverTheTenantDefault() {
+        org.run(jdbc -> jdbc.sql("""
+                        insert into hold_policies (id, tenant_id, node_id, reserve, updated_by)
+                        values (?, ?, null, interval '2 hours', ?)""")
+                .params(Uuid7.generate(), org.tenant().value(), org.id("maya")).update());
+        UUID first = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                CaseLimits.defaults());
+        assertThat(deadline(first, "frontend_lead"))
+                .isEqualTo(deadline(first, "ceo") - 2 * MINUTE_MS - 2 * HOUR.toMillis());
+
+        // vp_eng never holds, so its children get all its time, and its own timeout choice is what it kept.
+        org.run(jdbc -> jdbc.sql("""
+                        insert into hold_policies (id, tenant_id, node_id, hold_when, on_timeout, updated_by)
+                        values (?, ?, ?, '{}', 'withhold_all', ?)""")
+                .params(Uuid7.generate(), org.tenant().value(), org.id("vp_eng"), org.id("maya")).update());
+        UUID second = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Who is on call?",
+                CaseLimits.defaults());
+        assertThat(deadline(second, "frontend_lead")).isEqualTo(deadline(second, "ceo") - 2 * MINUTE_MS);
+        assertThat(holdPolicy(second, "vp_eng")).containsExactly(
+                entry("hold_when", "[]"), entry("on_timeout", "withhold_all"),
+                entry("reserve_ms", 4 * HOUR.toMillis()), entry("reserved_ms", 0L));
+    }
+
+    /** The task's deadline in epoch millis, once routing has created it. */
+    private long deadline(UUID caseId, String node) {
+        await(() -> !taskRows(caseId, node).isEmpty(), node + "'s task");
+        return (Long) taskRows(caseId, node).getFirst().get("deadline_ms");
+    }
+
+    /** The policy snapshot the node kept when it routed, or null when it can't hold. */
+    private Map<String, Object> holdPolicy(UUID caseId, String node) {
+        await(() -> taskRows(caseId, node).stream().anyMatch(row -> row.get("routed") != null), node + " routed");
+        Map<String, Object> row = taskRows(caseId, node).getFirst();
+        if (row.get("hold_when") == null) {
+            return null;
+        }
+        Map<String, Object> policy = new LinkedHashMap<>();
+        for (String key : new String[] {"hold_when", "on_timeout", "reserve_ms", "reserved_ms"}) {
+            policy.put(key, row.get(key));
+        }
+        return policy;
+    }
+
+    private List<Map<String, Object>> taskRows(UUID caseId, String node) {
+        return org.query("""
+                select (extract(epoch from deadline) * 1000)::bigint as deadline_ms,
+                       routing_decision ->> 'action' as routed,
+                       (hold_policy -> 'hold_when')::text as hold_when, hold_policy ->> 'on_timeout' as on_timeout,
+                       (hold_policy ->> 'reserve_ms')::bigint as reserve_ms,
+                       (hold_policy ->> 'reserved_ms')::bigint as reserved_ms
+                from tasks where case_id = ? and assignee_node_id = ?""", caseId, org.id(node));
+    }
+
     private Map<String, Object> rootAggregation(UUID caseId) {
         return org.query("""
                 select a.details ->> 'aggregator' as aggregator, a.details ->> 'fallback' as fallback, r.model,

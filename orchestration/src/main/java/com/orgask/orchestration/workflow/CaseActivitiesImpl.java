@@ -20,6 +20,7 @@ import com.orgask.orchestration.agents.AgentRequest;
 import com.orgask.orchestration.aggregation.AggregatedAnswer;
 import com.orgask.orchestration.aggregation.Aggregation;
 import com.orgask.orchestration.aggregation.ChildResult;
+import com.orgask.orchestration.hold.HoldPolicy;
 import com.orgask.orchestration.notify.HumanTaskNotice;
 import com.orgask.orchestration.notify.CaseResultNotice;
 import com.orgask.orchestration.notify.CaseResultNotifier;
@@ -33,6 +34,7 @@ import com.orgask.orchestration.routing.Router;
 import com.orgask.orchestration.routing.RoutingContext;
 import com.orgask.orchestration.routing.RoutingDecision;
 import com.orgask.persistence.TenantTransactions;
+import io.temporal.activity.Activity;
 import java.math.BigDecimal;
 import java.sql.Array;
 import java.sql.ResultSet;
@@ -69,6 +71,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
     private final HumanTaskNotifier notifier;
     private final OrgGraphQueries graph = new OrgGraphQueries();
     private final LlmProviderQueries providers = new LlmProviderQueries();
+    private final HoldPolicyQueries holdPolicies = new HoldPolicyQueries();
 
     public CaseActivitiesImpl(TenantTransactions transactions, Authorizer authorizer, Routers routers,
             Aggregators aggregators, AgentAnswerer agents, HumanTaskNotifier notifier, CaseResultNotifier results) {
@@ -162,13 +165,15 @@ public final class CaseActivitiesImpl implements CaseActivities {
         UUID requestId = null;
         String action;
         String state;
+        Long childDeadline = null;
         switch (decision) {
             case RoutingDecision.Delegate delegate -> {
                 action = RouteResult.DELEGATE;
                 state = "delegated";
+                childDeadline = childDeadline(tx, task, input);
                 children = new ArrayList<>();
                 for (RoutingDecision.Target target : delegate.targets()) {
-                    children.add(insertChildTask(tx, tenant, task, target, input));
+                    children.add(insertChildTask(tx, tenant, task, target, input.depth() + 1, childDeadline));
                 }
             }
             case RoutingDecision.AskHuman ask -> {
@@ -201,7 +206,25 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 .update();
         audit(tx, tenant, "system", null, task.assigneeNode(), "task.routed", "task", task.id(),
                 Map.of("action", action, "router", routed.router(), "reason", decision.reason()));
-        return new RouteResult(action, decision.reason(), task.assigneeNode(), children, requestId, sla);
+        return new RouteResult(action, decision.reason(), task.assigneeNode(), children, requestId, sla, childDeadline);
+    }
+
+    /**
+     * The children's deadline (ADR-0022 §4): this task's deadline, less the aggregation margin, less the time the node
+     * keeps back for a review. Only a node that can hold keeps time back, and only that node gets a policy snapshot.
+     * "Now" is when Temporal scheduled this attempt: the same clock the workflow's deadlines are counted on.
+     */
+    private long childDeadline(JdbcClient tx, Task task, TaskInput input) {
+        boolean canHold = HoldPolicy.nodeCanHold(graph.binding(tx, task.assigneeNode()).kind(),
+                graph.currentHolder(tx, task.assigneeNode()).isPresent(), input.depth() == 0);
+        if (!canHold) {
+            return input.childDeadlineEpochMillis();
+        }
+        HoldPolicy policy = holdPolicies.policyFor(tx, task.assigneeNode());
+        long now = Activity.getExecutionContext().getInfo().getCurrentAttemptScheduledTimestamp();
+        long reserved = policy.reserveMillis(true, Math.max(0, input.deadlineEpochMillis() - now));
+        holdPolicies.snapshot(tx, task.id(), policy, reserved);
+        return input.childDeadlineEpochMillis() - reserved;
     }
 
     private RouteResult storedRoute(JdbcClient tx, Task task) {
@@ -209,12 +232,17 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 .param(task.id()).query(UUID.class).list();
         Optional<UUID> request = tx.sql("select id from hitl_requests where task_id = ? order by created_at limit 1")
                 .param(task.id()).query(UUID.class).optional();
+        // A retry returns the deadline the first attempt gave the children, not one computed again.
+        Long childDeadline = tx.sql("""
+                        select (extract(epoch from deadline) * 1000)::bigint from tasks
+                        where parent_task_id = ? order by created_at, id limit 1""")
+                .param(task.id()).query(Long.class).optional().orElse(null);
         return new RouteResult(task.routingAction(), task.routingReason(), task.assigneeNode(), children,
-                request.orElse(null), task.slaMillis());
+                request.orElse(null), task.slaMillis(), childDeadline);
     }
 
     private static UUID insertChildTask(JdbcClient tx, TenantId tenant, Task parent, RoutingDecision.Target target,
-            TaskInput input) {
+            int depth, long deadlineEpochMillis) {
         UUID id = Uuid7.generate();
         tx.sql("""
                         insert into tasks (id, tenant_id, graph_id, case_id, parent_task_id, caller_node_id,
@@ -222,8 +250,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
                         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """)
                 .params(id, tenant.value(), parent.graphId(), parent.caseId(), parent.id(), parent.assigneeNode(),
-                        target.nodeId(), target.question(), input.depth() + 1,
-                        timestamp(Instant.ofEpochMilli(input.childDeadlineEpochMillis())))
+                        target.nodeId(), target.question(), depth, timestamp(Instant.ofEpochMilli(deadlineEpochMillis)))
                 .update();
         return id;
     }

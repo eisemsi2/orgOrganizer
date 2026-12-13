@@ -3,6 +3,7 @@ package com.orgask.orchestration.hold;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.orgask.graph.BindingKind;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.Set;
@@ -79,5 +80,21 @@ class HoldPolicyTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new HoldPolicy(Set.of(), Optional.empty(), Duration.ofDays(31)))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void onlyAHumanOrHybridNodeWithAHolderBelowTheOriginCanHold() {
+        assertThat(HoldPolicy.nodeCanHold(BindingKind.HUMAN, true, false)).isTrue();
+        assertThat(HoldPolicy.nodeCanHold(BindingKind.HYBRID, true, false)).isTrue();
+    }
+
+    @Test
+    void theOriginAVacantNodeAndNodesWithoutAPersonNeverHold() {
+        assertThat(HoldPolicy.nodeCanHold(BindingKind.HUMAN, true, true)).as("origin").isFalse();
+        assertThat(HoldPolicy.nodeCanHold(BindingKind.HUMAN, false, false)).as("nobody holds it").isFalse();
+        for (BindingKind kind : new BindingKind[] {BindingKind.AGENT, BindingKind.VACANT, BindingKind.INTEGRATION,
+                BindingKind.EXTERNAL_AGENT}) {
+            assertThat(HoldPolicy.nodeCanHold(kind, true, false)).as(kind.name()).isFalse();
+        }
     }
 }

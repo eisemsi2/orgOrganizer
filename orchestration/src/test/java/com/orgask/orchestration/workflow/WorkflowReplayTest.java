@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
  * <ul>
  *   <li>{@code case-answered-v0.json}: a case before ADR-0020 added {@code notifyAsker}.
  *   <li>{@code task-human-v0.json}: a human task before ADR-0020 made {@code notifyHuman} best effort.
+ *   <li>{@code task-delegated-v0.json}: a delegating task before ADR-0022 moved its children's deadline earlier.
  * </ul>
  */
 class WorkflowReplayTest {
@@ -27,6 +28,11 @@ class WorkflowReplayTest {
     @Test
     void aHumanTaskFromBeforeNotificationsWereBestEffortStillReplays() throws Exception {
         WorkflowReplayer.replayWorkflowExecution(history("task-human-v0.json"), TaskWorkflowImpl.class);
+    }
+
+    @Test
+    void aDelegatingTaskFromBeforeHoldsStillReplays() throws Exception {
+        WorkflowReplayer.replayWorkflowExecution(history("task-delegated-v0.json"), TaskWorkflowImpl.class);
     }
 
     private static WorkflowExecutionHistory history(String name) throws IOException {

@@ -11,6 +11,9 @@ import java.util.UUID;
  * @param childTaskIds  tasks created for a delegation
  * @param requestId     the human request created for {@code ASK_HUMAN}
  * @param slaMillis     how long the human has before a reminder
+ * @param childDeadlineEpochMillis for {@code DELEGATE}: the children's deadline, earlier by the time this node
+ *                      keeps back for a review (ADR-0022 §4); null otherwise, and in routes recorded before
+ *                      ADR-0022, where the workflow falls back to {@link TaskInput#childDeadlineEpochMillis()}
  */
 public record RouteResult(
         String action,
@@ -18,7 +21,8 @@ public record RouteResult(
         UUID assigneeNode,
         List<UUID> childTaskIds,
         UUID requestId,
-        long slaMillis) {
+        long slaMillis,
+        Long childDeadlineEpochMillis) {
 
     public static final String DELEGATE = "DELEGATE";
     public static final String ASK_HUMAN = "ASK_HUMAN";
