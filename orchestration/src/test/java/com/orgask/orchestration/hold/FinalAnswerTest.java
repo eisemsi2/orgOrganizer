@@ -1,0 +1,148 @@
+package com.orgask.orchestration.hold;
+
+import static com.orgask.orchestration.hold.HoldFixtures.BACKEND;
+import static com.orgask.orchestration.hold.HoldFixtures.FRONTEND;
+import static com.orgask.orchestration.hold.HoldFixtures.QA;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.orgask.core.SensitivityLabel;
+import com.orgask.orchestration.ClaimDraft;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+/** What goes up when a hold ends (ADR-0022 §3 and §5). */
+class FinalAnswerTest {
+
+    private static final UUID PRIYA = UUID.fromString("00000000-0000-7000-8000-0000000000aa");
+
+    /**
+     * The fixture's answer as the aggregator stores it, with sources naming the child nodes. Claims 0, 1 and 3 are
+     * held; QA's claim is confidential HR.
+     */
+    private static HeldDraft draft(Optional<String> gaps) {
+        List<ClaimDraft> claims = List.of(
+                new ClaimDraft("The launch is on track.", SensitivityLabel.INTERNAL, List.of(), nodes("frontend_lead"),
+                        List.of(FRONTEND)),
+                new ClaimDraft("Two blockers are open.", SensitivityLabel.CONFIDENTIAL, List.of("hr"), nodes("qa_lead"),
+                        List.of(QA)),
+                new ClaimDraft("Alice is on call this week.", SensitivityLabel.INTERNAL, List.of(), nodes("backend_bot"),
+                        List.of(BACKEND)),
+                new ClaimDraft("Frontend says on track; QA says two blockers are open.", SensitivityLabel.CONFIDENTIAL,
+                        List.of("hr"), nodes("frontend_lead", "qa_lead"), List.of(FRONTEND, QA)));
+        return new HeldDraft("answer", "(the aggregated text)", claims, Set.of(0, 1, 3), "vp_eng", gaps);
+    }
+
+    private static List<Map<String, String>> nodes(String... titles) {
+        return List.of(titles).stream().map(title -> Map.of("type", "node", "title", title)).toList();
+    }
+
+    // ------------------------------------------------------------------ the reviewer writes the answer
+
+    @Test
+    void theReviewersStatementReplacesTheHeldClaimsAndTheOthersStay() {
+        FinalAnswer answer = FinalAnswer.rewrite(draft(Optional.empty()), "Two blockers; launch slips a week.", PRIYA);
+
+        assertThat(answer.kind()).isEqualTo("answer");
+        assertThat(answer.claims()).extracting(ClaimDraft::text)
+                .containsExactly("Alice is on call this week.", "Two blockers; launch slips a week.");
+        assertThat(answer.text()).isEqualTo("""
+                - Alice is on call this week. (backend_bot)
+                - Two blockers; launch slips a week. (reviewed at vp_eng)""");
+    }
+
+    @Test
+    void theReviewersStatementIsNeverLessSensitiveThanWhatItReplaces() {
+        ClaimDraft reviewed = FinalAnswer.rewrite(draft(Optional.empty()), "Two blockers; launch slips a week.", PRIYA)
+                .claims().getLast();
+
+        // It derives from every child claim the held claims cite, so the database checks it against them too.
+        assertThat(reviewed.derivedFrom()).containsExactly(FRONTEND, QA);
+        assertThat(reviewed.label()).isEqualTo(SensitivityLabel.CONFIDENTIAL);
+        assertThat(reviewed.categories()).containsExactly("hr");
+        assertThat(reviewed.sources()).containsExactly(Map.of("type", "human", "userId", PRIYA.toString()),
+                Map.of("type", "node", "title", "vp_eng"));
+    }
+
+    @Test
+    void aKeptClaimGoesUpAsItWasWithItsProvenance() {
+        ClaimDraft kept = FinalAnswer.rewrite(draft(Optional.empty()), "Settled.", PRIYA).claims().getFirst();
+
+        assertThat(kept).isEqualTo(draft(Optional.empty()).claims().get(2));
+    }
+
+    @Test
+    void childrenThatDidNotAnswerAreStillListed() {
+        FinalAnswer answer = FinalAnswer.rewrite(draft(Optional.of("No answer from:\n- sre (declined)")), "Settled.",
+                PRIYA);
+
+        assertThat(answer.text()).endsWith("- Settled. (reviewed at vp_eng)\n\nNo answer from:\n- sre (declined)");
+    }
+
+    @Test
+    void thereIsNothingToRewriteWhenNothingIsHeld() {
+        HeldDraft nothingHeld = new HeldDraft("answer", "t", draft(Optional.empty()).claims(), Set.of(), "vp_eng",
+                Optional.empty());
+
+        assertThatThrownBy(() -> FinalAnswer.rewrite(nothingHeld, "Settled.", PRIYA))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    // ------------------------------------------------------------------ nobody decided
+
+    @Test
+    void releaseMarkedSendsTheAnswerUnchangedWithANote() {
+        FinalAnswer answer = FinalAnswer.release(draft(Optional.empty()), TimeoutAction.RELEASE_MARKED);
+
+        String note = "Not reviewed: vp_eng held this answer for review, but nobody decided before the deadline.";
+        assertThat(answer.kind()).isEqualTo("answer");
+        assertThat(answer.text()).isEqualTo("(the aggregated text)\n\n" + note);
+        // The note is a claim too, so it survives the next aggregation up, which works on claims.
+        assertThat(answer.claims()).hasSize(5).last().satisfies(claim -> {
+            assertThat(claim.text()).isEqualTo(note);
+            assertThat(claim.derivedFrom()).isEmpty();
+            assertThat(claim.sources()).containsExactly(Map.of("type", "node", "title", "vp_eng"));
+        });
+        assertThat(answer.claims().subList(0, 4)).isEqualTo(draft(Optional.empty()).claims());
+    }
+
+    @Test
+    void withholdHeldSendsOnlyWhatWasNotHeldAndSaysHowMuchIsMissing() {
+        FinalAnswer answer = FinalAnswer.release(draft(Optional.of("No answer from:\n- sre (declined)")),
+                TimeoutAction.WITHHOLD_HELD);
+
+        assertThat(answer.kind()).isEqualTo("answer");
+        assertThat(answer.claims()).extracting(ClaimDraft::text).containsExactly("Alice is on call this week.",
+                "3 statements withheld pending review at vp_eng.");
+        assertThat(answer.text()).isEqualTo("""
+                - Alice is on call this week. (backend_bot)
+
+                3 statements withheld pending review at vp_eng.
+
+                No answer from:
+                - sre (declined)""");
+    }
+
+    @Test
+    void withholdAllSendsNothingButTheNoteAndTheNodeBecomesAGap() {
+        FinalAnswer answer = FinalAnswer.release(draft(Optional.empty()), TimeoutAction.WITHHOLD_ALL);
+
+        assertThat(answer.kind()).isEqualTo("declined");
+        assertThat(answer.text()).isEqualTo("Held for review at vp_eng, not released.");
+        assertThat(answer.claims()).isEmpty();
+    }
+
+    @Test
+    void notesNeverQuoteAHeldClaim() {
+        for (TimeoutAction action : TimeoutAction.values()) {
+            FinalAnswer answer = FinalAnswer.release(draft(Optional.empty()), action);
+            String notes = answer.claims().stream().filter(claim -> claim.derivedFrom().isEmpty())
+                    .map(ClaimDraft::text).reduce("", String::concat);
+            assertThat(notes).as(action.name()).doesNotContain("blockers").doesNotContain("on track");
+        }
+    }
+}

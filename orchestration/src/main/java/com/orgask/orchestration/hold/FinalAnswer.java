@@ -1,0 +1,120 @@
+package com.orgask.orchestration.hold;
+
+import com.orgask.core.SensitivityLabel;
+import com.orgask.orchestration.ClaimDraft;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.IntStream;
+
+/**
+ * What goes up when a hold ends without being approved as is (ADR-0022 §3 and §5). Pure: the activity stores what
+ * this returns as a new version of the node's response, and the draft becomes superseded.
+ *
+ * <ul>
+ *   <li>Kept claims go up exactly as the aggregator made them, with their sources and derivation.</li>
+ *   <li>The reviewer's statement derives from every child claim the held claims cite, so it keeps their strictest
+ *       label and all their categories, and the database re-checks it ({@code claims_check_derivation}).</li>
+ *   <li>A note is a claim as well as text: the next aggregation up works on claims and must cite every one, so the
+ *       note can't be lost on the way to the asker. Notes come from {@link TimeoutAction} and never quote a held
+ *       claim.</li>
+ * </ul>
+ *
+ * @param kind   {@code answer} or {@code partial} as aggregated; {@code declined} when nothing goes up (a gap)
+ * @param text   the readable answer
+ * @param claims the claims that go up, in order
+ */
+public record FinalAnswer(String kind, String text, List<ClaimDraft> claims) {
+
+    public FinalAnswer {
+        Objects.requireNonNull(kind, "kind");
+        Objects.requireNonNull(text, "text");
+        claims = List.copyOf(claims);
+    }
+
+    /** The reviewer wrote the answer: their statement replaces the held claims, and the rest stay. */
+    public static FinalAnswer rewrite(HeldDraft draft, String reviewerText, UUID reviewer) {
+        Objects.requireNonNull(reviewer, "reviewer");
+        if (draft.heldClaims().isEmpty()) {
+            throw new IllegalArgumentException("nothing is held, so there is nothing to rewrite");
+        }
+        List<ClaimDraft> held = draft.heldClaims().stream().sorted().map(draft.claims()::get).toList();
+        Set<UUID> derivedFrom = new LinkedHashSet<>();
+        Set<String> categories = new LinkedHashSet<>();
+        held.forEach(claim -> {
+            derivedFrom.addAll(claim.derivedFrom());
+            categories.addAll(claim.categories());
+        });
+        ClaimDraft reviewed = new ClaimDraft(reviewerText.strip(),
+                SensitivityLabel.strictest(held.stream().map(ClaimDraft::label).toList()),
+                ClaimDraft.CATEGORIES.stream().filter(categories::contains).toList(),
+                List.of(Map.of("type", "human", "userId", reviewer.toString()), node(draft.nodeTitle())),
+                List.copyOf(derivedFrom));
+
+        List<ClaimDraft> claims = new ArrayList<>(kept(draft, notHeld(draft)));
+        claims.add(reviewed);
+        return new FinalAnswer(draft.kind(), render(claims, draft, null), claims);
+    }
+
+    /** Nobody decided before the window ended: the timeout action decides what goes up. */
+    public static FinalAnswer release(HeldDraft draft, TimeoutAction action) {
+        TimeoutAction.Release release = action.apply(draft.claims().size(), draft.heldClaims(), draft.nodeTitle());
+        if (!release.releasesAnswer()) {
+            return new FinalAnswer("declined", release.note(), List.of());
+        }
+        ClaimDraft note = new ClaimDraft(release.note(), SensitivityLabel.INTERNAL, List.of(),
+                List.of(node(draft.nodeTitle())), List.of());
+        List<ClaimDraft> claims = new ArrayList<>(kept(draft, release.keptClaims()));
+        if (release.keptClaims().size() == draft.claims().size()) {
+            // Everything goes up: the text the aggregator wrote, conflicts and gaps included, then the note.
+            claims.add(note);
+            return new FinalAnswer(draft.kind(), draft.text() + "\n\n" + release.note(), claims);
+        }
+        String text = render(claims, draft, release.note());
+        claims.add(note);
+        return new FinalAnswer(draft.kind(), text, claims);
+    }
+
+    private static Set<Integer> notHeld(HeldDraft draft) {
+        Set<Integer> indexes = new LinkedHashSet<>();
+        IntStream.range(0, draft.claims().size()).filter(i -> !draft.heldClaims().contains(i)).forEach(indexes::add);
+        return indexes;
+    }
+
+    private static List<ClaimDraft> kept(HeldDraft draft, Set<Integer> indexes) {
+        return IntStream.range(0, draft.claims().size()).filter(indexes::contains).mapToObj(draft.claims()::get)
+                .toList();
+    }
+
+    /** One line per claim, as the aggregator writes them, then the note and the gaps as paragraphs. */
+    private static String render(List<ClaimDraft> claims, HeldDraft draft, String note) {
+        StringBuilder text = new StringBuilder();
+        for (ClaimDraft claim : claims) {
+            text.append("\n- ").append(claim.text()).append(" (").append(attribution(claim, draft.nodeTitle()))
+                    .append(')');
+        }
+        if (note != null) {
+            text.append("\n\n").append(note);
+        }
+        draft.gaps().ifPresent(gaps -> text.append("\n\n").append(gaps));
+        return text.toString().stripLeading();
+    }
+
+    private static String attribution(ClaimDraft claim, String nodeTitle) {
+        if (claim.sources().stream().anyMatch(source -> "human".equals(source.get("type")))) {
+            return "reviewed at " + nodeTitle;
+        }
+        return String.join("; ", claim.sources().stream()
+                .filter(source -> "node".equals(source.get("type")))
+                .map(source -> source.get("title"))
+                .toList());
+    }
+
+    private static Map<String, String> node(String title) {
+        return Map.of("type", "node", "title", title);
+    }
+}
