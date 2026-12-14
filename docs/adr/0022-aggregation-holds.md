@@ -329,3 +329,8 @@ delegate → aggregate ─ no hold ───────────────
   - the policy in the graph editor,
   - L2 approval on the same `HoldMachine`,
   - maybe moving the whole task lifecycle onto the state-machine pattern.
+  - **Known gap:** a held task that its parent cancels (its parent's deadline passed first) closes, but its hold
+    row stays open. That's rare, because the reserve gives a held node's children an earlier deadline. The fix
+    releases or closes the hold in the same step.
+  - Measure how long the Slack Review button takes to open its modal (a DB read plus SpiceDB checks, against
+    Slack's 3 seconds).
