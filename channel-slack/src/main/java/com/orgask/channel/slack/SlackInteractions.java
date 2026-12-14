@@ -13,6 +13,7 @@ import com.orgask.graph.OrgGraphQueries;
 import com.orgask.orchestration.ConflictException;
 import com.orgask.orchestration.NotFoundException;
 import com.orgask.persistence.TenantTransactions;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -40,10 +41,14 @@ public final class SlackInteractions {
 
     private static final Logger log = LoggerFactory.getLogger(SlackInteractions.class);
 
-    /** Asks a question (the app passes {@code CaseService.ask} with default limits). */
-    @FunctionalInterface
+    /** Asks a question (the app passes {@code CaseService}). */
     public interface Asking {
-        UUID ask(TenantId tenant, UserId asker, UUID node, String question, Map<String, String> channelRef);
+        /** @param within the case timeout the asker chose; empty means the tenant's default */
+        UUID ask(TenantId tenant, UserId asker, UUID node, String question, Optional<Duration> within,
+                Map<String, String> channelRef);
+
+        /** How long a case runs when the asker doesn't choose (the tenant's default, ADR-0022 §6). */
+        Duration defaultTimeout(TenantId tenant);
     }
 
     /** Answers a request (the app passes {@code HumanTaskService}). */
@@ -96,11 +101,8 @@ public final class SlackInteractions {
             if (nodes.isEmpty()) {
                 return Optional.of(NO_NODE);
             }
-            if (nodes.size() == 1) {
-                Asked asked = askAt(tenant.get(), user.get(), command.teamId(), command.userId(), nodes.getFirst(), question);
-                return Optional.of(asked.message());
-            }
-            slack.openModal(command.triggerId(), SlackViews.pickNode(nodes, question));
+            // Always a modal, so the asker can choose "Answer within" (ADR-0022 §6).
+            slack.openModal(command.triggerId(), SlackViews.ask(nodes, question, asking.defaultTimeout(tenant.get())));
             return Optional.empty();
         } catch (SlackException e) {
             log.warn("Slack call failed for /orgask ({})", e.getMessage());
@@ -125,23 +127,36 @@ public final class SlackInteractions {
         if (question.get().length() > MAX_SECTION) {
             return Map.of(SlackViews.QUESTION, TOO_LONG);
         }
-        Optional<GraphNode> node = submission.value(SlackViews.NODE).flatMap(SlackInteractions::uuid)
+        // The picked node, or the only one, named in the metadata. Either way it must still be one they hold.
+        boolean picked = submission.value(SlackViews.NODE).isPresent();
+        Optional<GraphNode> node = submission.value(SlackViews.NODE)
+                .or(() -> Optional.ofNullable(submission.privateMetadata()).filter(m -> !m.isBlank()))
+                .flatMap(SlackInteractions::uuid)
                 .flatMap(id -> heldNodes(tenant.get(), user.get()).stream().filter(n -> n.id().equals(id)).findFirst());
         if (node.isEmpty()) {
-            return Map.of(SlackViews.NODE, "You can only ask at a node you hold.");
+            return Map.of(picked ? SlackViews.NODE : SlackViews.QUESTION, "You can only ask at a node you hold.");
         }
-        Asked asked = askAt(tenant.get(), user.get(), submission.teamId(), submission.userId(), node.get(), question.get());
-        return asked.ok() ? Map.of() : Map.of(SlackViews.NODE, asked.message());
+        Optional<String> withinValue = submission.value(SlackViews.WITHIN);
+        Optional<Duration> within = withinValue.flatMap(SlackInteractions::duration)
+                .filter(SlackViews.WITHIN_CHOICES::contains);
+        if (withinValue.isPresent() && within.isEmpty()) {
+            return Map.of(SlackViews.WITHIN, "Choose one of the listed times.");
+        }
+        Asked asked = askAt(tenant.get(), user.get(), submission.teamId(), submission.userId(), node.get(),
+                question.get(), within);
+        // On the question: a modal for one node has no node field, and Slack refuses errors for missing blocks.
+        return asked.ok() ? Map.of() : Map.of(SlackViews.QUESTION, asked.message());
     }
 
     private record Asked(boolean ok, String message) {}
 
     /** Posts the question to the asker's DM first: that message's thread is where the answer will arrive. */
-    private Asked askAt(TenantId tenant, UserId user, String teamId, String slackUserId, GraphNode node, String question) {
+    private Asked askAt(TenantId tenant, UserId user, String teamId, String slackUserId, GraphNode node, String question,
+            Optional<Duration> within) {
         String dm = slack.openDm(slackUserId);
         MessageRef posted = slack.post(dm, SlackMessages.asked(node.title(), question), Optional.empty());
         try {
-            asking.ask(tenant, user, node.id(), question,
+            asking.ask(tenant, user, node.id(), question, within,
                     Map.of("provider", "slack", "team", teamId, "channel", dm, "ts", posted.ts()));
             return new Asked(true, "Asked at *" + escape(node.title()) + "*. I'll DM you the answer.");
         } catch (NotFoundException | ConflictException | IllegalArgumentException e) {
@@ -242,6 +257,14 @@ public final class SlackInteractions {
                 .param(request)
                 .query((rs, row) -> new Question(rs.getString("title"), rs.getString("question")))
                 .optional());
+    }
+
+    private static Optional<Duration> duration(String text) {
+        try {
+            return Optional.of(Duration.parse(text));
+        } catch (java.time.format.DateTimeParseException e) {
+            return Optional.empty();
+        }
     }
 
     private static Optional<UUID> uuid(String text) {

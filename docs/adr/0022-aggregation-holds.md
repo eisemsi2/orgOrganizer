@@ -173,7 +173,12 @@ When the window ends without a decision, one of three actions decides what goes 
   - The default human SLA becomes `min(4 hours, timeout)`, so a short default stays valid. Before this change, a REST
     ask with a `timeout` under 4 hours and no `humanSla` was refused.
 - **Slack.** The ask modal gets an optional "Answer within" choice: 1 hour, 1 day, 3 days, 7 days, 14 days or 30
-  days.
+  days. Its placeholder names the tenant's default.
+  - `/orgask` now always opens the modal, also for someone who holds one node, which costs them one click. The
+    node is named rather than picked, and its id travels in the modal's private metadata. On submit it's checked
+    again, as a picked node is.
+  - A submitted value that isn't one of the choices is refused.
+  - Errors about asking are shown on the question field, because a one-node modal has no node field.
 - **The 30-day maximum stays.** Temporal timers can wait longer. But a case running for weeks outlives several
   deploys, and its history grows with reminders. Raising the cap is one constant once someone needs it.
 

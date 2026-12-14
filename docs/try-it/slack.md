@@ -78,8 +78,8 @@ export ORGASK_SLACK_TENANT_ID=01900000-0000-7000-8000-000000000001     # Acme
 /orgask Is the checkout ready for Friday's launch, and who is on call?
 ```
 
-- Only you see the reply in `#general`: *"Asked at **CEO**. I'll DM you the answer."* No one else in the channel
-  sees the question.
+- A modal opens: *"Asking at **CEO**"*, your question, and **Answer within** (leave it on the default, or pick
+  a time). Press **Ask**. Nothing is posted in `#general`, so no one else in the channel sees the question.
 - A DM from OrgAsk says *"You asked at **CEO**: …"*. Its thread is where the answer will arrive.
 
 **As Carol** (the other window), check your DM from OrgAsk:
@@ -128,7 +128,7 @@ Predict the outcome of each one before you run it.
    commit;
    ```
 
-   `/orgask` now opens a modal: choose the node, with your question already filled in.
+   The `/orgask` modal now has a node picker instead of naming one node.
 5. **The link, not the email, decides:** change Maya's email in OrgAsk to something else, then run `/orgask`.
    *Prediction:* it still works. She was linked on first contact, and the email only matters for the first link.
    Now deactivate her: `update users set status = 'deactivated', deactivated_at = now() where id = '…a1'`.

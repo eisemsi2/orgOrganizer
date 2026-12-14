@@ -16,6 +16,7 @@ import com.slack.api.model.view.View;
 import com.slack.api.model.view.ViewClose;
 import com.slack.api.model.view.ViewSubmit;
 import com.slack.api.model.view.ViewTitle;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -29,26 +30,65 @@ public final class SlackViews {
     public static final String QUESTION = "question";
     public static final String ANSWER = "answer";
     public static final String REASON = "reason";
+    public static final String WITHIN = "within";
     /** Slack shows at most 100 options in a static select. */
     static final int MAX_OPTIONS = 100;
 
     private SlackViews() {}
 
-    /** Choose where to ask, with the question pre-filled. */
-    public static View pickNode(List<GraphNode> nodes, String question) {
-        List<OptionObject> options = nodes.stream().limit(MAX_OPTIONS)
-                .map(node -> OptionObject.builder().text(plain(truncate(node.title(), 75))).value(node.id().toString()).build())
-                .toList();
-        List<LayoutBlock> blocks = List.of(
-                InputBlock.builder().blockId(NODE).label(plain("Ask at"))
-                        .element(StaticSelectElement.builder().actionId(NODE).placeholder(plain("Choose a node"))
-                                .options(options).build())
-                        .build(),
-                InputBlock.builder().blockId(QUESTION).label(plain("Question"))
-                        .element(PlainTextInputElement.builder().actionId(QUESTION).multiline(true).maxLength(MAX_SECTION)
-                                .initialValue(truncate(question, MAX_SECTION)).build())
-                        .build());
-        return modal(ASK_CALLBACK, "Ask OrgAsk", "Ask", "", blocks);
+    /** The case timeouts an asker can choose in "Answer within" (ADR-0022 §6). */
+    public static final List<Duration> WITHIN_CHOICES = List.of(Duration.ofHours(1), Duration.ofDays(1),
+            Duration.ofDays(3), Duration.ofDays(7), Duration.ofDays(14), Duration.ofDays(30));
+
+    /**
+     * The ask modal, with the question pre-filled and an optional "Answer within". With several nodes the asker
+     * picks one; with one, it is named and its id travels in the private metadata (and is checked again on submit).
+     */
+    public static View ask(List<GraphNode> nodes, String question, Duration defaultTimeout) {
+        List<LayoutBlock> blocks = new ArrayList<>();
+        String metadata = "";
+        if (nodes.size() == 1) {
+            blocks.add(SectionBlock.builder()
+                    .text(markdown("Asking at *" + SlackText.escape(nodes.getFirst().title()) + "*")).build());
+            metadata = nodes.getFirst().id().toString();
+        } else {
+            List<OptionObject> options = nodes.stream().limit(MAX_OPTIONS)
+                    .map(node -> OptionObject.builder().text(plain(truncate(node.title(), 75))).value(node.id().toString()).build())
+                    .toList();
+            blocks.add(InputBlock.builder().blockId(NODE).label(plain("Ask at"))
+                    .element(StaticSelectElement.builder().actionId(NODE).placeholder(plain("Choose a node"))
+                            .options(options).build())
+                    .build());
+        }
+        blocks.add(InputBlock.builder().blockId(QUESTION).label(plain("Question"))
+                .element(PlainTextInputElement.builder().actionId(QUESTION).multiline(true).maxLength(MAX_SECTION)
+                        .initialValue(truncate(question, MAX_SECTION)).build())
+                .build());
+        blocks.add(InputBlock.builder().blockId(WITHIN).label(plain("Answer within")).optional(true)
+                .element(StaticSelectElement.builder().actionId(WITHIN)
+                        .placeholder(plain("Default: " + duration(defaultTimeout)))
+                        .options(WITHIN_CHOICES.stream()
+                                .map(d -> OptionObject.builder().text(plain(duration(d))).value(d.toString()).build())
+                                .toList())
+                        .build())
+                .build());
+        return modal(ASK_CALLBACK, "Ask OrgAsk", "Ask", metadata, blocks);
+    }
+
+    /** "1 hour", "3 days", "90 minutes": the largest whole unit. */
+    static String duration(Duration duration) {
+        long minutes = duration.toMinutes();
+        if (minutes % (24 * 60) == 0) {
+            return plural(minutes / (24 * 60), "day");
+        }
+        if (minutes % 60 == 0) {
+            return plural(minutes / 60, "hour");
+        }
+        return plural(minutes, "minute");
+    }
+
+    private static String plural(long count, String unit) {
+        return count + " " + unit + (count == 1 ? "" : "s");
     }
 
     /** Write an answer; {@code metadata} identifies the request and its DM. */

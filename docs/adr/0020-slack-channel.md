@@ -69,7 +69,8 @@ can't type replies that would go nowhere.
 1. Empty text gets a short help reply. A question longer than **3000 characters** is refused: that's Slack's input
    limit, and the API allows 4000.
 2. The asker's nodes are the ones they currently hold (`node_assignments.kind = 'holder'`).
-   - **One node:** ask there.
+   - **One node:** ask there. *Since [ADR-0022](0022-aggregation-holds.md) §6, a modal opens first, naming the
+     node, so the asker can choose "Answer within".*
    - **Several:** open a modal with a node picker and the question pre-filled. The modal has to open within 3 s of
      the command, because that's when its `trigger_id` expires. On submit, the server checks again that the chosen
      node is one the person holds.

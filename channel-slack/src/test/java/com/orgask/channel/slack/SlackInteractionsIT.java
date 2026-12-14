@@ -15,6 +15,7 @@ import com.slack.api.model.block.InputBlock;
 import com.slack.api.model.block.element.StaticSelectElement;
 import com.slack.api.model.view.View;
 import com.slack.api.util.json.GsonFactory;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -37,7 +38,8 @@ class SlackInteractionsIT {
     private RuntimeException askFailure;
     private RuntimeException answerFailure;
 
-    private record Asked(TenantId tenant, UserId asker, UUID node, String question, Map<String, String> channelRef) {}
+    private record Asked(TenantId tenant, UserId asker, UUID node, String question, Optional<Duration> within,
+            Map<String, String> channelRef) {}
 
     private record Answered(UserId user, UUID request, String text, boolean declined) {}
 
@@ -45,12 +47,21 @@ class SlackInteractionsIT {
             WorkspaceTenants.single(org.workspace, org.tenant),
             new SlackIdentities(SlackFixture.TRANSACTIONS, slack, org.workspace), slack, SlackFixture.TRANSACTIONS,
             new OrgGraphQueries(),
-            (tenant, asker, node, question, ref) -> {
-                if (askFailure != null) {
-                    throw askFailure;
+            new SlackInteractions.Asking() {
+                @Override
+                public UUID ask(TenantId tenant, UserId asker, UUID node, String question, Optional<Duration> within,
+                        Map<String, String> ref) {
+                    if (askFailure != null) {
+                        throw askFailure;
+                    }
+                    asks.add(new Asked(tenant, asker, node, question, within, ref));
+                    return UUID.randomUUID();
                 }
-                asks.add(new Asked(tenant, asker, node, question, ref));
-                return UUID.randomUUID();
+
+                @Override
+                public Duration defaultTimeout(TenantId tenant) {
+                    return Duration.ofDays(3);
+                }
             },
             new SlackInteractions.Answering() {
                 @Override
@@ -89,23 +100,58 @@ class SlackInteractionsIT {
     // ------------------------------------------------------------------ AC6-9: asking
 
     @Test
-    void aHolderOfOneNodeAsksThereAndTheQuestionStartsADmThread() {
+    void aHolderOfOneNodeConfirmsInAModalAndTheQuestionStartsADmThread() {
         slack.member(org.member("U1"));
         org.holdNode();
 
-        Optional<String> reply = slackUi.onAsk(command("Is the checkout ready?"));
+        // ADR-0022 §6: always a modal, so "Answer within" can be chosen; no node to pick when there's only one.
+        assertThat(slackUi.onAsk(command("Is the checkout ready?"))).isEmpty();
+        View modal = slack.modals.getFirst();
+        assertThat(modal.getCallbackId()).isEqualTo(SlackViews.ASK_CALLBACK);
+        assertThat(json(modal)).contains("Frontend lead").contains("Is the checkout ready?");
+        assertThat(blockIds(modal)).containsExactly(SlackViews.QUESTION, SlackViews.WITHIN);
+        assertThat(asks).isEmpty();
 
+        Map<String, String> errors = slackUi.onAskSubmitted(new ModalSubmission(org.workspace, "U1",
+                SlackViews.ASK_CALLBACK, modal.getPrivateMetadata(), Map.of(SlackViews.QUESTION, "Is the checkout ready?")));
+
+        assertThat(errors).isEmpty();
         FakeSlackApi.Posted dm = slack.postsTo("D-U1").getFirst();
         assertThat(dm.message().text()).contains("Frontend lead");
         assertThat(asks).singleElement().satisfies(asked -> {
             assertThat(asked.asker()).isEqualTo(new UserId(org.user));
             assertThat(asked.node()).isEqualTo(org.node);
             assertThat(asked.question()).isEqualTo("Is the checkout ready?");
+            assertThat(asked.within()).isEmpty();
             assertThat(asked.channelRef()).isEqualTo(Map.of("provider", "slack", "team", org.workspace,
                     "channel", "D-U1", "ts", dm.ref().ts()));
         });
-        assertThat(reply).hasValueSatisfying(text -> assertThat(text).contains("Frontend lead").containsIgnoringCase("DM"));
         assertThat(slack.postsTo(COMMAND_CHANNEL)).isEmpty();
+    }
+
+    @Test
+    void answerWithinOffersFixedChoicesAndSetsTheCaseTimeout() {   // ADR-0022 AC14
+        slack.member(org.member("U1"));
+        org.holdNode();
+        slackUi.onAsk(command("Is the checkout ready?"));
+        View modal = slack.modals.getFirst();
+
+        StaticSelectElement within = (StaticSelectElement) modal.getBlocks().stream()
+                .filter(block -> block instanceof InputBlock input && SlackViews.WITHIN.equals(input.getBlockId()))
+                .map(block -> ((InputBlock) block).getElement()).findFirst().orElseThrow();
+        assertThat(within.getOptions()).extracting(option -> option.getText().getText())
+                .containsExactly("1 hour", "1 day", "3 days", "7 days", "14 days", "30 days");
+        assertThat(within.getPlaceholder().getText()).isEqualTo("Default: 3 days");
+
+        assertThat(slackUi.onAskSubmitted(new ModalSubmission(org.workspace, "U1", SlackViews.ASK_CALLBACK,
+                modal.getPrivateMetadata(), Map.of(SlackViews.QUESTION, "Ready?", SlackViews.WITHIN, "PT5H"))))
+                .containsKey(SlackViews.WITHIN);   // not one of the choices
+        assertThat(asks).isEmpty();
+
+        assertThat(slackUi.onAskSubmitted(new ModalSubmission(org.workspace, "U1", SlackViews.ASK_CALLBACK,
+                modal.getPrivateMetadata(), Map.of(SlackViews.QUESTION, "Ready?", SlackViews.WITHIN,
+                        Duration.ofDays(7).toString())))).isEmpty();
+        assertThat(asks).singleElement().satisfies(asked -> assertThat(asked.within()).hasValue(Duration.ofDays(7)));
     }
 
     @Test
@@ -117,6 +163,7 @@ class SlackInteractionsIT {
 
         View picker = slack.modals.getFirst();
         assertThat(picker.getCallbackId()).isEqualTo(SlackViews.ASK_CALLBACK);
+        assertThat(blockIds(picker)).containsExactly(SlackViews.NODE, SlackViews.QUESTION, SlackViews.WITHIN);
         StaticSelectElement select = (StaticSelectElement) ((InputBlock) picker.getBlocks().getFirst()).getElement();
         assertThat(select.getOptions()).extracting(option -> option.getValue())
                 .containsExactly(other.toString(), org.node.toString());
@@ -167,12 +214,15 @@ class SlackInteractionsIT {
         slack.member(org.member("U1"));
         org.holdNode();
         askFailure = new NotFoundException("no node you can ask at");
+        slackUi.onAsk(command("Ready?"));
 
-        Optional<String> reply = slackUi.onAsk(command("Ready?"));
+        Map<String, String> errors = slackUi.onAskSubmitted(new ModalSubmission(org.workspace, "U1",
+                SlackViews.ASK_CALLBACK, slack.modals.getFirst().getPrivateMetadata(), Map.of(SlackViews.QUESTION, "Ready?")));
 
         FakeSlackApi.Posted dm = slack.postsTo("D-U1").getFirst();
         assertThat(slack.updates.get(dm.ref()).text()).containsIgnoringCase("could not ask");
-        assertThat(reply).hasValueSatisfying(text -> assertThat(text).containsIgnoringCase("could not ask"));
+        // On the question: a one-node modal has no node field, and Slack refuses errors for blocks it doesn't have.
+        assertThat(errors.get(SlackViews.QUESTION)).containsIgnoringCase("could not ask");
     }
 
     // ------------------------------------------------------------------ AC12-13: answering
@@ -263,6 +313,11 @@ class SlackInteractionsIT {
     private ModalSubmission answerSubmission(String team, String slackUser, String text) {
         return new ModalSubmission(team, slackUser, SlackViews.ANSWER_CALLBACK,
                 org.request + "|D-U1|1700000000.000100", Map.of(SlackViews.ANSWER, text));
+    }
+
+    private static List<String> blockIds(View view) {
+        return view.getBlocks().stream().filter(InputBlock.class::isInstance)
+                .map(block -> ((InputBlock) block).getBlockId()).toList();
     }
 
     private static String json(View view) {

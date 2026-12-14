@@ -20,6 +20,9 @@ import com.orgask.orchestration.notify.CaseResultNotifier;
 import com.orgask.orchestration.notify.HumanTaskNotifier;
 import com.orgask.orchestration.notify.LoggingHumanTaskNotifier;
 import com.orgask.persistence.TenantTransactions;
+import java.time.Duration;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.context.SmartLifecycle;
@@ -85,8 +88,20 @@ class SlackConfiguration {
         return new SlackInteractions(
                 WorkspaceTenants.single(properties.workspaceId(), new TenantId(properties.tenantId())),
                 identities, slack, transactions, new OrgGraphQueries(),
-                (tenant, asker, node, question, channelRef) ->
-                        cases.ask(tenant, asker, node, question, cases.defaultLimits(tenant), channelRef),
+                new SlackInteractions.Asking() {
+                    @Override
+                    public UUID ask(TenantId tenant, UserId asker, UUID node, String question,
+                            Optional<Duration> within, Map<String, String> channelRef) {
+                        return cases.ask(tenant, asker, node, question, within
+                                .map(timeout -> cases.defaultLimits(tenant, timeout))
+                                .orElseGet(() -> cases.defaultLimits(tenant)), channelRef);
+                    }
+
+                    @Override
+                    public Duration defaultTimeout(TenantId tenant) {
+                        return Duration.ofMillis(cases.defaultLimits(tenant).timeoutMillis());
+                    }
+                },
                 new SlackInteractions.Answering() {
                     @Override
                     public boolean isOpen(TenantId tenant, UserId user, UUID requestId) {

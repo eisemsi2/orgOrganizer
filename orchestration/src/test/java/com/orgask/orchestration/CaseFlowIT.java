@@ -1105,6 +1105,10 @@ class CaseFlowIT {
         settings.setDefaultCaseTimeout(org.tenant(), org.user("zoe"), HOUR);
 
         assertThat(cases.defaultLimits(org.tenant()).humanSlaMillis()).isEqualTo(HOUR.toMillis());
+        // Slack's "Answer within" picks the timeout, whatever the default; the SLA follows the same rule.
+        assertThat(cases.defaultLimits(org.tenant(), Duration.ofDays(7)))
+                .isEqualTo(new CaseLimits(4, 8, Duration.ofDays(7).toMillis(), 4 * HOUR.toMillis()));
+        assertThat(cases.defaultLimits(org.tenant(), HOUR).humanSlaMillis()).isEqualTo(HOUR.toMillis());
 
         assertThat(settings.clearDefaultCaseTimeout(org.tenant(), org.user("zoe")).source()).isEqualTo("built_in");
         assertThat(cases.defaultLimits(org.tenant())).isEqualTo(CaseLimits.defaults());
