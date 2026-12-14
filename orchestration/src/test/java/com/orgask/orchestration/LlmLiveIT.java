@@ -11,9 +11,11 @@ import com.orgask.llm.ApiKey;
 import com.orgask.llm.LlmEndpoint;
 import com.orgask.llm.OpenAiCompatibleLlmClient;
 import com.orgask.orchestration.agents.AgentAnswer;
+import com.orgask.orchestration.aggregation.AggregatedAnswer;
 import com.orgask.orchestration.aggregation.Aggregation;
 import com.orgask.orchestration.aggregation.Aggregator;
 import com.orgask.orchestration.aggregation.ChildResult;
+import com.orgask.orchestration.aggregation.Conflict;
 import com.orgask.orchestration.aggregation.LlmAggregator;
 import com.orgask.orchestration.agents.AgentRequest;
 import com.orgask.orchestration.agents.LlmAgentAnswerer;
@@ -28,7 +30,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -135,15 +140,26 @@ class LlmLiveIT {
         List<String> outcomes = new ArrayList<>();
         for (int run = 1; run <= 3; run++) {
             Aggregation aggregation = aggregator.aggregate("Is the launch on track for Friday?", children);
-            System.out.printf("aggregation run %d: %s %s model=%s usage=%s%n%s%n  claims=%s%n%n", run,
+            AggregatedAnswer answer = aggregation.answer();
+            System.out.printf("aggregation run %d: %s %s model=%s usage=%s%n%s%n  claims=%s%n  conflicts=%s%n%n", run,
                     aggregation.aggregator(), aggregation.fallback().orElse(""), aggregation.model().orElse("-"),
-                    aggregation.usage().map(Object::toString).orElse("-"), aggregation.answer().text(),
-                    aggregation.answer().claims().stream()
+                    aggregation.usage().map(Object::toString).orElse("-"), answer.text(),
+                    answer.claims().stream()
                             .map(c -> c.label().dbValue() + c.categories() + " cites " + c.derivedFrom().size())
-                            .toList());
-            outcomes.add(aggregation.aggregator() + aggregation.fallback().map(why -> " (" + why + ")").orElse(""));
+                            .toList(),
+                    answer.conflicts());
+            // ADR-0022: the two sides of the load-test disagreement stay separate claims, and the conflict is rated.
+            Set<Integer> conflictIndexes = answer.conflicts().stream().map(Conflict::claimIndex)
+                    .collect(Collectors.toSet());
+            boolean bothSidesMerged = IntStream.range(0, answer.claims().size())
+                    .filter(i -> !conflictIndexes.contains(i))
+                    .anyMatch(i -> answer.claims().get(i).derivedFrom().containsAll(List.of(api.id(), loadFail.id())));
+            outcomes.add(aggregation.aggregator() + aggregation.fallback().map(why -> " (" + why + ")").orElse("")
+                    + (answer.conflicts().isEmpty() ? " no conflict" : "")
+                    + (bothSidesMerged ? " both sides merged into one claim" : ""));
         }
-        assertThat(outcomes).as("every run used the model's merged claims").containsOnly("llm");
+        assertThat(outcomes).as("every run used the model's claims, found the conflict and kept its sides apart")
+                .containsOnly("llm");
     }
 
     private static StoredClaim claim(String text, SensitivityLabel label, List<String> categories) {

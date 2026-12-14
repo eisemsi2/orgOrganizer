@@ -27,7 +27,7 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 | FR-B3 | Sub-questions are tailored to each recipient's charter, not broadcast verbatim. | P0 |
 | FR-B4 | Aggregation merges child responses, detects contradictions and reports gaps (non-responders). Every statement in a merged answer cites the child answers it comes from, and no child answer is silently dropped ([ADR-0021](../adr/0021-llm-aggregation.md)). | P0 |
 | FR-B5 | **Provenance:** every claim in a final answer traces to node → source → approver; drill-down available from chat. | P0 |
-| FR-B6 | Per-case limits: max depth, fan-out, wall-clock time, cost. | P0 |
+| FR-B6 | Per-case limits: max depth, fan-out, wall-clock time, cost. The wall-clock time can be chosen per case (API, Slack) and defaults to a tenant setting, else 3 days ([ADR-0022](../adr/0022-aggregation-holds.md)). | P0 |
 | FR-B7 | Cycle detection across `CONSULTS` edges. | P0 |
 | FR-B8 | Partial answers by deadline; the answer updates as late responses arrive. | P1 |
 | FR-B9 | **Institutional memory:** reuse previous answers subject to freshness rules and the asker's permissions. | P1 |
@@ -35,6 +35,7 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 | FR-B11 | **Route preview / dry-run:** show which nodes a question would reach before sending. | P1 |
 | FR-B12 | **Graceful degradation:** if the routing model is unavailable, misconfigured or returns an invalid choice, routing falls back to deterministic rules and records why; a model never widens what authorization allows. | P0 |
 | FR-B13 | **Answer delivery:** the asker receives the outcome and final answer where they asked; from Slack, as a reply in their DM thread with the bot. Case content is never posted to shared channels. | P0 |
+| FR-B14 | **Aggregation holds:** a node's aggregated answer can be held for review by its owner before it goes up, by a per-node hold policy (tenant default). Conflicts always hold at human-owned nodes other than the origin; the owner approves or writes the answer that goes up; without a decision, a timeout action releases or withholds it ([ADR-0022](../adr/0022-aggregation-holds.md)). | P0 |
 
 ## FR-C: Human-in-the-loop
 
@@ -46,7 +47,7 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 | FR-C4 | Out-of-office delegation to a backup user or to the agent. | P1 |
 | FR-C5 | Human edits to drafts are captured as feedback. | P0 |
 | FR-C6 | **Shadow mode:** agent drafts silently; agreement metrics are shown to the owner and used to suggest raising autonomy. | P1 |
-| FR-C7 | Outbound approval gates triggered by sensitivity labels (e.g. compensation data needs confirmation before going up). | P1 |
+| FR-C7 | Outbound approval gates triggered by sensitivity labels (e.g. compensation data needs confirmation before going up). Planned as the `sensitive` hold condition (FR-B14, [ADR-0022](../adr/0022-aggregation-holds.md)). | P1 |
 | FR-C8 | Pre-filled estimate drafts for judgment questions (e.g. "Based on 14 open tickets and recent velocity: ~3 weeks. Confirm/adjust?"). | P0 |
 
 ## FR-D: Privacy and private graphs

@@ -9,6 +9,7 @@
 - [x] LLM routing (tailored sub-questions) and agent answers over OpenAI-compatible Chat Completions, Meta Muse models ([ADR-0019](adr/0019-llm-routing-and-agents.md)); try it: [guide](try-it/llm-routing-and-agents.md)
 - [x] Slack channel v0 ([ADR-0020](adr/0020-slack-channel.md)): `/orgask`, answer DMs with buttons, answers back to the asker
 - [x] LLM aggregation ([ADR-0021](adr/0021-llm-aggregation.md)): merged answers as cited claims, conflicts and gaps; rules as fallback
+- [x] Aggregation holds ([ADR-0022](adr/0022-aggregation-holds.md)): a conflict waits for the holder of the node where it appears; approve or rewrite over REST and Slack, reserved review time, timeout actions, per-node policies; try it: [guide](try-it/aggregation-holds.md)
 - [ ] Spikes: Slack Bolt interactive approval (L1/L2 draft-and-approve); MCP Java client against a Jira/GitHub MCP server
 
 ## Phase 1: MVP (P0 requirements)

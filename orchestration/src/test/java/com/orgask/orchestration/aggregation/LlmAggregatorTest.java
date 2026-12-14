@@ -74,6 +74,19 @@ class LlmAggregatorTest {
         assertThat(request.instructions()).containsIgnoringCase("cite every claim");
     }
 
+    @Test
+    void theModelIsToldToKeepContradictingClaimsApartAndToRateEachConflict() {
+        FakeLlmClient model = FakeLlmClient.answering(coveringAll());
+
+        aggregator(model).aggregate(QUESTION, List.of(frontend, backend));
+
+        // The live test (ADR-0022) showed both sides merged into one line; a held conflict needs them apart.
+        assertThat(model.lastRequest().instructions())
+                .containsIgnoringCase("never merge claims that contradict each other")
+                .containsIgnoringCase("confidence");
+        assertThat(model.lastRequest().output().schema().toString()).contains("confidence");
+    }
+
     // ------------------------------------------------------------------ AC3: labels and categories never weaken
 
     @Test
@@ -102,7 +115,8 @@ class LlmAggregatorTest {
         ChildResult qa = answered("QA lead", "Two blockers open.", blockers);
         FakeLlmClient model = FakeLlmClient.answering(merged(
                 List.of(cited("The checkout UI is ready.", "c1"), cited("Two launch blockers are open.", "c2")),
-                List.of(cited("Frontend lead says it is ready; QA lead says two blockers are open.", "c1", "c2"))));
+                List.of(conflict("Frontend lead says it is ready; QA lead says two blockers are open.", 0.8,
+                        "c1", "c2"))));
 
         Aggregation aggregation = aggregator(model).aggregate(QUESTION, List.of(frontend, qa));
 
@@ -114,6 +128,33 @@ class LlmAggregatorTest {
                 - Frontend lead says it is ready; QA lead says two blockers are open. (Frontend lead; QA lead)""");
         assertThat(aggregation.answer().claims()).last()
                 .satisfies(claim -> assertThat(claim.derivedFrom()).containsExactly(uiReady.id(), blockers.id()));
+    }
+
+    @Test
+    void eachConflictPointsAtItsClaimAndCarriesTheModelsConfidence() {
+        StoredClaim blockers = claim("Two launch blockers are open", SensitivityLabel.INTERNAL, List.of());
+        StoredClaim slipped = claim("The date slipped a week", SensitivityLabel.INTERNAL, List.of());
+        ChildResult qa = answered("QA lead", "Two blockers open; date slipped.", blockers, slipped);
+        FakeLlmClient model = FakeLlmClient.answering(merged(
+                List.of(cited("The checkout UI is ready.", "c1"), cited("Two launch blockers are open.", "c2"),
+                        cited("The date slipped a week.", "c3")),
+                List.of(conflict("Ready versus blockers.", 0.9, "c1", "c2"),
+                        conflict("Ready versus slipped date.", 0.35, "c1", "c3"))));
+
+        AggregatedAnswer answer = aggregator(model).aggregate(QUESTION, List.of(frontend, qa)).answer();
+
+        // Conflict claims come after the three merged claims: indexes 3 and 4.
+        assertThat(answer.conflicts()).containsExactly(new Conflict(3, 0.9), new Conflict(4, 0.35));
+        assertThat(answer.claims().get(3).text()).isEqualTo("Ready versus blockers.");
+    }
+
+    @Test
+    void answersWithoutConflictsAndRuleBasedAnswersHaveNone() {
+        AggregatedAnswer merged = aggregator(FakeLlmClient.answering(coveringAll()))
+                .aggregate(QUESTION, List.of(frontend, backend)).answer();
+
+        assertThat(merged.conflicts()).isEmpty();
+        assertThat(new Aggregator().aggregate(List.of(frontend, backend)).conflicts()).isEmpty();
     }
 
     // ------------------------------------------------------------------ AC5, AC6: rejected answers fall back
@@ -139,8 +180,12 @@ class LlmAggregatorTest {
         Map<Map<String, Object>, String> invalid = Map.of(
                 merged(List.of(cited("Ready.", "c1", "c2", "c3", "c9")), List.of()), "unknown claim c9",
                 merged(List.of(cited("Ready.", "c1", "c2", "c3"), cited("Unsourced.")), List.of()), "cites no claim",
-                merged(List.of(cited("Ready.", "c1", "c2", "c3")), List.of(cited("One-sided.", "c1"))),
+                merged(List.of(cited("Ready.", "c1", "c2", "c3")), List.of(conflict("One-sided.", 0.5, "c1"))),
                 "conflict cites fewer than two claims",
+                merged(List.of(cited("Ready.", "c1", "c2", "c3")), List.of(conflict("Sure?", 1.5, "c1", "c2"))),
+                "confidence is not between 0 and 1",
+                merged(List.of(cited("Ready.", "c1", "c2", "c3")), List.of(cited("Unrated.", "c1", "c2"))),
+                "does not match the schema",
                 merged(List.of(cited("  ", "c1", "c2", "c3")), List.of()), "blank",
                 merged(List.of(cited("x".repeat(3001), "c1", "c2", "c3")), List.of()), "longer than 3000",
                 merged(overLimit, List.of()), "more than 45",
@@ -266,6 +311,10 @@ class LlmAggregatorTest {
 
     private static Map<String, Object> cited(String text, String... sources) {
         return Map.of("text", text, "sources", List.of(sources));
+    }
+
+    private static Map<String, Object> conflict(String text, double confidence, String... sources) {
+        return Map.of("text", text, "sources", List.of(sources), "confidence", confidence);
     }
 
     private static Map<String, String> node(String title) {

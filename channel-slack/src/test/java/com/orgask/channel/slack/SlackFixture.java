@@ -73,6 +73,33 @@ final class SlackFixture {
                 .params(Uuid7.generate(), tenant.value(), node, user).update());
     }
 
+    /**
+     * Turns the request into a review (ADR-0022): the task's answer is held as a draft, with 3 held claims and one
+     * conflict, and the request asks the fixture user to decide it.
+     */
+    void holdForReview() {
+        UUID draft = Uuid7.generate();
+        TRANSACTIONS.runInTenant(tenant, tx -> {
+            tx.sql("""
+                            insert into responses (id, tenant_id, graph_id, task_id, author_node_id, version, status, kind,
+                                                   answer, produced_by)
+                            values (?, ?, ?, ?, ?, 1, 'draft', 'answer', 'Held answer.', 'system')""")
+                    .params(draft, tenant.value(), graph, task, node).update();
+            tx.sql("""
+                            insert into holds (id, tenant_id, task_id, draft_response_id, triggered, held_claim_ids,
+                                               conflicts, on_timeout, window_ends_at)
+                            values (?, ?, ?, ?, '{conflict}', array[?, ?, ?]::uuid[],
+                                    jsonb_build_array(jsonb_build_object('claim_id', ?::text, 'confidence', 0.8)),
+                                    'release_marked', now() + interval '8 hours')""")
+                    .params(Uuid7.generate(), tenant.value(), task, draft, Uuid7.generate(), Uuid7.generate(),
+                            Uuid7.generate(), Uuid7.generate())
+                    .update();
+            tx.sql("update hitl_requests set kind = 'review', draft_response_id = ? where id = ?")
+                    .params(draft, request).update();
+            tx.sql("update tasks set state = 'awaiting_approval' where id = ?").param(task).update();
+        });
+    }
+
     /** Another active user in the tenant. */
     UUID otherUser(String email) {
         UUID id = Uuid7.generate();

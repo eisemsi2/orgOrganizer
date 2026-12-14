@@ -2,6 +2,7 @@ package com.orgask.orchestration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
 
 import com.orgask.authz.AuthzSchema;
@@ -35,6 +36,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -71,14 +73,18 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 class CaseFlowIT {
 
     private static final Duration HOUR = Duration.ofHours(1);
+    private static final long MINUTE_MS = 60_000;
 
     private static SpiceDbClient spiceDb;
     private static DataSource dataSource;
 
     private TestWorkflowEnvironment temporal;
     private Org org;
+    private AuthzOutboxRelay relay;
     private CaseService cases;
     private HumanTaskService humans;
+    private HoldPolicyService policies;
+    private TenantSettingsService settings;
     private final Queue<HumanTaskNotice> notices = new ConcurrentLinkedQueue<>();
     /** When set, every notification fails (ADR-0020 AC15). */
     private volatile boolean failNotices;
@@ -121,10 +127,8 @@ class CaseFlowIT {
     void start() {
         TenantTransactions transactions = new TenantTransactions(dataSource);
         org = Org.seed(dataSource, transactions);
-        AuthzOutboxRelay relay = new AuthzOutboxRelay(transactions, spiceDb);
-        while (relay.processPending(org.tenant(), 1000).outboxRows() > 0) {
-            // drain
-        }
+        relay = new AuthzOutboxRelay(transactions, spiceDb);
+        syncAuthz();
 
         temporal = TestWorkflowEnvironment.newInstance();
         ModelClients modelClients = new ModelClients(new EnvSecretResolver(Map.of("TEST_LLM_KEY", "sk-test")::get),
@@ -162,7 +166,9 @@ class CaseFlowIT {
             }
         };
         cases = new CaseService(transactions, spiceDb, temporal.getWorkflowClient(), serverClock);
-        humans = new HumanTaskService(transactions, temporal.getWorkflowClient());
+        humans = new HumanTaskService(transactions, spiceDb, temporal.getWorkflowClient());
+        policies = new HoldPolicyService(transactions, spiceDb);
+        settings = new TenantSettingsService(transactions, spiceDb);
     }
 
     @AfterEach
@@ -653,10 +659,563 @@ class CaseFlowIT {
                 .forEach(scheduled -> timeouts.put(scheduled.getActivityType().getName(),
                         scheduled.getStartToCloseTimeout().getSeconds()));
 
-        assertThat(timeouts).containsEntry("Route", 300L).containsEntry("Aggregate", 300L);
+        // New cases aggregate through AggregateForReview (ADR-0022); Aggregate is only replayed by older ones.
+        assertThat(timeouts).containsEntry("Route", 300L).containsEntry("AggregateForReview", 300L);
     }
 
     /** The audit details and response of the case's root aggregation. */
+    // ------------------------------------------------------------------ holds (ADR-0022)
+
+    @Test
+    void aConflictAtAHumanNodeWaitsForItsHolderAndGoesUpOnceApproved() {
+        UUID caseId = conflictAtVpEng(CaseLimits.defaults());
+        UUID review = awaitReview(caseId, "priya");
+
+        // AC1: held. A draft nobody above can read, the task waits, priya is asked, and the case is still open.
+        assertThat(vpEng(caseId, "select state from tasks t where t.case_id = ? and t.assignee_node_id = ?"))
+                .containsEntry("state", "awaiting_approval");
+        assertThat(vpEng(caseId, """
+                select h.state, h.triggered::text as triggered, cardinality(h.held_claim_ids) as held,
+                       (h.conflicts -> 0 ->> 'confidence')::numeric::text as confidence, r.status as draft
+                from holds h join responses r on r.id = h.draft_response_id
+                join tasks t on t.id = h.task_id where t.case_id = ? and t.assignee_node_id = ?"""))
+                .containsEntry("state", "awaiting_review").containsEntry("triggered", "{conflict}")
+                .containsEntry("held", 3).containsEntry("confidence", "0.8").containsEntry("draft", "draft");
+        await(() -> notices.stream().anyMatch(n -> n.requestId().equals(review) && n.review() && !n.reminder()),
+                "priya asked to review");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).status()).isEqualTo("open");
+
+        // AC2: approved as is. The draft goes up unchanged, with priya as approver, and the case completes.
+        humans.approve(org.tenant(), org.user("priya"), review);
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).finalAnswer())
+                .contains("Frontend says on track; backend reports two blockers.");
+        assertThat(vpEng(caseId, """
+                select r.status, r.version, r.approved_by_user_id, h.state, h.decision, h.decided_by,
+                       h.final_response_id = h.draft_response_id as draft_went_up
+                from holds h join responses r on r.id = h.final_response_id
+                join tasks t on t.id = h.task_id where t.case_id = ? and t.assignee_node_id = ?"""))
+                .containsEntry("status", "submitted").containsEntry("version", 1)
+                .containsEntry("approved_by_user_id", org.id("priya")).containsEntry("state", "resolved")
+                .containsEntry("decision", "approve").containsEntry("decided_by", org.id("priya"))
+                .containsEntry("draft_went_up", true);
+    }
+
+    @Test
+    void aReviewerWhoWritesTheAnswerReplacesTheHeldClaims() {
+        UUID caseId = conflictAtVpEng(CaseLimits.defaults());
+        UUID review = awaitReview(caseId, "priya");
+
+        humans.rewrite(org.tenant(), org.user("priya"), review, "Backend has two blockers; launch slips a week.");
+
+        // AC3: a second version goes up, the draft is superseded, and the held claims don't reach the asker.
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).finalAnswer())
+                .contains("Backend has two blockers; launch slips a week. (reviewed at vp_eng)")
+                .doesNotContain("The web app is on track.");
+        assertThat(org.query("""
+                select r.version, r.status, r.approved_by_user_id from responses r join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ? order by r.version""", caseId, org.id("vp_eng")))
+                .extracting(row -> row.get("version"), row -> row.get("status"), row -> row.get("approved_by_user_id"))
+                .containsExactly(tuple(1, "superseded", null), tuple(2, "submitted", org.id("priya")));
+        assertThat(vpEng(caseId, """
+                select cl.label, cardinality(cl.derived_from_claim_ids) as sources
+                from responses r join claims cl on cl.response_id = r.id join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ? and r.status = 'submitted'"""))
+                .containsEntry("label", "confidential").containsEntry("sources", 2);
+    }
+
+    @Test
+    void aHoldNobodyDecidesIsRemindedEscalatedAndReleasedMarkedWhenTheWindowEnds() {
+        UUID caseId = conflictAtVpEng(new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        UUID review = awaitReview(caseId, "priya");
+
+        // AC11: the SLA passes: priya is reminded, then the manager above (maya) is asked.
+        temporal.sleep(HOUR.plusMinutes(1));
+        await(() -> notices.stream().anyMatch(n -> n.requestId().equals(review) && n.reminder()), "reminder sent");
+        temporal.sleep(HOUR.plusMinutes(1));
+        UUID escalated = awaitReview(caseId, "maya");
+        assertThat(vpEng(caseId, "select h.state from holds h join tasks t on t.id = h.task_id "
+                + "where t.case_id = ? and t.assignee_node_id = ?")).containsEntry("state", "escalated");
+
+        // AC4: nobody decides. When the window ends the answer goes up unchanged, marked as not reviewed.
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).finalAnswer())
+                .contains("Frontend says on track; backend reports two blockers.")
+                .contains("Not reviewed: vp_eng held this answer for review, but nobody decided before the deadline.");
+        assertThat(vpEng(caseId, "select h.state, h.decision from holds h join tasks t on t.id = h.task_id "
+                + "where t.case_id = ? and t.assignee_node_id = ?"))
+                .containsEntry("state", "released").containsEntry("decision", null);
+
+        // AC9: a decision after the release is refused, and what went up doesn't change.
+        assertThatThrownBy(() -> humans.approve(org.tenant(), org.user("maya"), escalated))
+                .isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> humans.rewrite(org.tenant(), org.user("priya"), review, "Too late."))
+                .isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void theManagerAHoldEscalatedToCanDecide() {
+        UUID caseId = conflictAtVpEng(new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        awaitReview(caseId, "priya");
+        temporal.sleep(HOUR.plusMinutes(1));
+        temporal.sleep(HOUR.plusMinutes(1));
+
+        humans.approve(org.tenant(), org.user("maya"), awaitReview(caseId, "maya"));
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(vpEng(caseId, "select h.state, h.decided_by from holds h join tasks t on t.id = h.task_id "
+                + "where t.case_id = ? and t.assignee_node_id = ?"))
+                .containsEntry("state", "resolved").containsEntry("decided_by", org.id("maya"));
+    }
+
+    @Test
+    void theReviewerSeesTheHeldClaimsAndHowSureTheModelIsThatTheyConflict() {
+        UUID caseId = conflictAtVpEng(CaseLimits.defaults());
+        UUID review = awaitReview(caseId, "priya");
+
+        assertThat(humans.inbox(org.tenant(), org.user("priya"))).singleElement().satisfies(entry -> {
+            assertThat(entry.requestId()).isEqualTo(review);
+            assertThat(entry.kind()).isEqualTo("review");
+            assertThat(entry.nodeTitle()).isEqualTo("vp_eng");
+        });
+
+        // AC1: the question, every held claim with where it comes from, and the confidence on the conflict.
+        ReviewView view = humans.review(org.tenant(), org.user("priya"), review);
+        assertThat(view.caseId()).isEqualTo(caseId);
+        assertThat(view.question()).isEqualTo("Is engineering ready?");
+        assertThat(view.windowEndsAt()).isNotNull();
+        assertThat(view.unseenClaims()).isZero();
+        assertThat(view.claims())
+                .extracting(ReviewView.Claim::text, ReviewView.Claim::held, ReviewView.Claim::confidence)
+                .containsExactly(
+                        tuple("The web app is on track.", true, null),
+                        tuple("Backend has two blockers.", true, null),
+                        tuple("Frontend says on track; backend reports two blockers.", true, 0.8));
+        assertThat(view.claims().get(1).label()).isEqualTo("confidential");
+        assertThat(view.claims().get(1).sources()).containsExactly("backend_bot");
+
+        // Nobody else sees it, not even someone who could guess the id.
+        assertThatThrownBy(() -> humans.review(org.tenant(), org.user("sam"), review))
+                .isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> humans.review(org.tenant(), org.user("maya"), review))
+                .isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void aReviewerSeesOnlyTheClaimsWhoseAnswersTheyMayViewAndTheRestGoUpUnreviewed() {
+        UUID caseId = conflictAtVpEng(CaseLimits.defaults());
+        UUID review = awaitReview(caseId, "priya");
+        // A reorg while the answer is held: frontend_lead now reports to vp_sales, so priya can't view carol's answer.
+        move("frontend_lead", "vp_sales");
+
+        // AC10: carol's claim and the conflict that cites it are not shown, only counted.
+        ReviewView view = humans.review(org.tenant(), org.user("priya"), review);
+        assertThat(view.claims()).extracting(ReviewView.Claim::text).containsExactly("Backend has two blockers.");
+        assertThat(view.unseenClaims()).isEqualTo(2);
+
+        humans.rewrite(org.tenant(), org.user("priya"), review, "Backend needs another week.");
+
+        // priya's statement replaces only what she saw; the rest goes up as it was, with a note saying so.
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).finalAnswer())
+                .contains("Backend needs another week. (reviewed at vp_eng)")
+                .contains("The web app is on track.")
+                .contains("2 statements went up unreviewed: the reviewer at vp_eng can't see where they come from.");
+        assertThat(vpEng(caseId, """
+                select cardinality(cl.derived_from_claim_ids) as sources, cl.label
+                from responses r join claims cl on cl.response_id = r.id join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ? and r.status = 'submitted'
+                  and cl.text = 'Backend needs another week.'"""))
+                .containsEntry("sources", 1).containsEntry("label", "confidential");
+    }
+
+    @Test
+    void approvingWhatTheReviewerSawSendsTheRestUpMarkedAsUnreviewed() {
+        UUID caseId = conflictAtVpEng(CaseLimits.defaults());
+        UUID review = awaitReview(caseId, "priya");
+        move("frontend_lead", "vp_sales");
+
+        humans.approve(org.tenant(), org.user("priya"), review);
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).finalAnswer())
+                .contains("Frontend says on track; backend reports two blockers.")
+                .contains("2 statements went up unreviewed: the reviewer at vp_eng can't see where they come from.");
+        // Not the draft as it was: a second version with the note, which priya approved.
+        assertThat(vpEng(caseId, """
+                select r.version, r.approved_by_user_id, h.decision
+                from holds h join responses r on r.id = h.final_response_id
+                join tasks t on t.id = h.task_id where t.case_id = ? and t.assignee_node_id = ?"""))
+                .containsEntry("version", 2).containsEntry("approved_by_user_id", org.id("priya"))
+                .containsEntry("decision", "approve");
+    }
+
+    @Test
+    void aReviewerWhoCanSeeNoneOfTheHeldClaimsCanOnlyApprove() {
+        UUID caseId = conflictAtVpEng(CaseLimits.defaults());
+        UUID review = awaitReview(caseId, "priya");
+        move("frontend_lead", "vp_sales");
+        move("backend_bot", "vp_sales");
+
+        assertThat(humans.review(org.tenant(), org.user("priya"), review).claims()).isEmpty();
+        assertThatThrownBy(() -> humans.rewrite(org.tenant(), org.user("priya"), review, "Guessing."))
+                .isInstanceOf(ConflictException.class);
+
+        humans.approve(org.tenant(), org.user("priya"), review);
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).finalAnswer())
+                .contains("3 statements went up unreviewed");
+    }
+
+    @Test
+    void onlyTheReviewerCanDecideAndOnlyOnce() {
+        UUID caseId = conflictAtVpEng(CaseLimits.defaults());
+        UUID review = awaitReview(caseId, "priya");
+
+        assertThatThrownBy(() -> humans.approve(org.tenant(), org.user("sam"), review))
+                .isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> humans.rewrite(org.tenant(), org.user("priya"), review, " "))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> humans.answer(org.tenant(), org.user("priya"), review, "An answer.", false))
+                .as("a review is not a question").isInstanceOf(ConflictException.class);
+
+        humans.approve(org.tenant(), org.user("priya"), review);
+        result(caseId);
+        assertThatThrownBy(() -> humans.approve(org.tenant(), org.user("priya"), review))
+                .isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void aConflictAtTheOriginIsNotHeldTheAskerSeesIt() {
+        scriptConflict();
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is engineering ready?",
+                CaseLimits.defaults());
+        answer("carol", "The web app is on track.");
+
+        // AC6: the origin never holds; the conflict is marked in the answer as before.
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
+                .contains("Conflicting answers:").contains("Frontend says on track; backend reports two blockers.");
+        assertThat(org.query("select h.id from holds h join tasks t on t.id = h.task_id where t.case_id = ?", caseId))
+                .isEmpty();
+    }
+
+    @Test
+    void anAnswerWithoutConflictsGoesUpAtOnce() {
+        scriptConflict();
+        aggregation = request -> request.input().contains("<question>Is engineering ready?</question>")
+                ? Map.of("claims", List.of(
+                        Map.of("text", "The web app is on track.",
+                                "sources", List.of(alias(request, "The web app is on track."))),
+                        Map.of("text", "Backend has two blockers.",
+                                "sources", List.of(alias(request, "Backend has two blockers.")))),
+                        "conflicts", List.of())
+                : Map.of("claims", List.of(), "conflicts", List.of());
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                CaseLimits.defaults());
+        answer("carol", "The web app is on track.");
+
+        // AC5 (and AC7: rule-based aggregation reports no conflicts, so the other tests here never hold either).
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(org.query("select h.id from holds h join tasks t on t.id = h.task_id where t.case_id = ?", caseId))
+                .isEmpty();
+    }
+
+    /**
+     * maya asks at ceo; ceo asks vp_eng, which asks frontend_lead (carol answers) and backend_bot (the agent). Their
+     * answers contradict each other, and the model reports the conflict at vp_eng with confidence 0.8.
+     */
+    private UUID conflictAtVpEng(CaseLimits limits) {
+        scriptConflict();
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?", limits);
+        answer("carol", "The web app is on track.");
+        return caseId;
+    }
+
+    private void scriptConflict() {
+        useRouterModel("muse-ember-1.1");
+        routing = request -> offers(request, "vp_eng")
+                ? delegate(Map.of("vp_eng", "Is engineering ready?"), "Launch readiness is engineering.")
+                : delegate(Map.of("frontend_lead", "Is the web app ready?", "backend_bot", "Is the backend ready?"),
+                        "Both teams ship.");
+        agent = request -> Map.of("answered", true, "answer", "Backend has two blockers.", "confidence", 0.8,
+                "declineReason", "", "claims", List.of(Map.of("text", "Backend has two blockers.", "label",
+                        "confidential", "categories", List.of())));
+        // vp_eng's aggregation reports the conflict; ceo's gets nothing usable and falls back to rules.
+        aggregation = request -> request.input().contains("<question>Is engineering ready?</question>")
+                ? Map.of("claims", List.of(
+                        Map.of("text", "The web app is on track.",
+                                "sources", List.of(alias(request, "The web app is on track."))),
+                        Map.of("text", "Backend has two blockers.",
+                                "sources", List.of(alias(request, "Backend has two blockers.")))),
+                        "conflicts", List.of(Map.of("text", "Frontend says on track; backend reports two blockers.",
+                                "sources", List.of(alias(request, "The web app is on track."),
+                                        alias(request, "Backend has two blockers.")),
+                                "confidence", 0.8)))
+                : Map.of("claims", List.of(), "conflicts", List.of());
+    }
+
+    /**
+     * The open review request {@code person} has for the case, once there is one. By then the relay has told SpiceDB
+     * about the children's responses, as the app's relay scheduler does long before a person opens a review.
+     */
+    private UUID awaitReview(UUID caseId, String person) {
+        String sql = """
+                select h.id from hitl_requests h join tasks t on t.id = h.task_id
+                where t.case_id = ? and h.recipient_user_id = ? and h.kind = 'review' and h.status = 'pending'""";
+        await(() -> !org.query(sql, caseId, org.id(person)).isEmpty(), person + "'s review request");
+        syncAuthz();
+        return (UUID) org.query(sql, caseId, org.id(person)).getFirst().get("id");
+    }
+
+    /** Applies every pending Postgres change to SpiceDB (the app runs the relay on a schedule). */
+    private void syncAuthz() {
+        while (relay.processPending(org.tenant(), 1000).outboxRows() > 0) {
+            // drain
+        }
+    }
+
+    /** A reorg: {@code node} now reports to {@code parent}, and SpiceDB knows it. */
+    private void move(String node, String parent) {
+        org.run(jdbc -> jdbc.sql("update nodes set parent_id = ? where id = ?").params(org.id(parent), org.id(node))
+                .update());
+        syncAuthz();
+    }
+
+    /** One row about vp_eng's task: the query takes the case id and the node id. */
+    private Map<String, Object> vpEng(UUID caseId, String sql) {
+        return org.query(sql, caseId, org.id("vp_eng")).getFirst();
+    }
+
+    // ------------------------------------------------------------------ setting hold policies (AC12)
+
+    private static final HoldPolicySettings ONE_HOUR_WITHHELD =
+            new HoldPolicySettings(List.of("conflict"), "withhold_held", HOUR);
+
+    @Test
+    void aNodesHolderAndTheManagersAboveItSetItsHoldPolicy() {
+        assertThat(policies.nodePolicy(org.tenant(), org.user("priya"), org.id("vp_eng")))
+                .extracting(HoldPolicyView::source, HoldPolicyView::holdWhen, HoldPolicyView::onTimeout,
+                        HoldPolicyView::reserve)
+                .containsExactly("built_in", List.of("conflict"), null, "PT4H");
+
+        HoldPolicyView set = policies.setNodePolicy(org.tenant(), org.user("priya"), org.id("vp_eng"), ONE_HOUR_WITHHELD);
+
+        assertThat(set).extracting(HoldPolicyView::source, HoldPolicyView::onTimeout, HoldPolicyView::reserve,
+                HoldPolicyView::updatedBy).containsExactly("node", "withhold_held", "PT1H", org.id("priya"));
+        assertThat(org.query("""
+                select actor_user_id, action, object_type from audit_events where object_id = ?""", org.id("vp_eng")))
+                .extracting(row -> row.get("actor_user_id"), row -> row.get("action"), row -> row.get("object_type"))
+                .containsExactly(tuple(org.id("priya"), "hold_policy.updated", "node"));
+        // The manager above may change it too.
+        assertThat(policies.setNodePolicy(org.tenant(), org.user("maya"), org.id("vp_eng"),
+                new HoldPolicySettings(List.of("conflict"), null, HOUR)).updatedBy()).isEqualTo(org.id("maya"));
+
+        // The next case keeps back the hour it now says.
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                CaseLimits.defaults());
+        assertThat(deadline(caseId, "frontend_lead")).isEqualTo(deadline(caseId, "ceo") - 2 * MINUTE_MS - HOUR.toMillis());
+    }
+
+    @Test
+    void nobodyElseSeesOrSetsANodesHoldPolicy() {
+        for (String person : List.of("carol", "sam", "zoe")) {   // a report, a peer, someone with no node
+            assertThatThrownBy(() -> policies.nodePolicy(org.tenant(), org.user(person), org.id("vp_eng")))
+                    .as(person).isInstanceOf(NotFoundException.class);
+            assertThatThrownBy(() -> policies.setNodePolicy(org.tenant(), org.user(person), org.id("vp_eng"),
+                    ONE_HOUR_WITHHELD)).as(person).isInstanceOf(NotFoundException.class);
+            assertThatThrownBy(() -> policies.clearNodePolicy(org.tenant(), org.user(person), org.id("vp_eng")))
+                    .as(person).isInstanceOf(NotFoundException.class);
+        }
+        assertThat(org.query("select id from hold_policies")).isEmpty();
+    }
+
+    @Test
+    void onlyATenantAdminSetsTheTenantDefaultAndANodeFollowsItUntilItHasItsOwn() {
+        assertThatThrownBy(() -> policies.setTenantDefault(org.tenant(), org.user("maya"), ONE_HOUR_WITHHELD))
+                .isInstanceOf(NotFoundException.class);
+        org.run(jdbc -> jdbc.sql("update users set is_admin = true where id = ?").param(org.id("zoe")).update());
+        syncAuthz();
+
+        assertThat(policies.tenantDefault(org.tenant(), org.user("zoe")).source()).isEqualTo("built_in");
+        assertThat(policies.setTenantDefault(org.tenant(), org.user("zoe"), ONE_HOUR_WITHHELD).source())
+                .isEqualTo("tenant");
+        assertThat(policies.nodePolicy(org.tenant(), org.user("priya"), org.id("vp_eng")))
+                .extracting(HoldPolicyView::source, HoldPolicyView::reserve).containsExactly("tenant", "PT1H");
+        // An admin decides the default, not a node's own policy: that's authority over people's answers.
+        assertThatThrownBy(() -> policies.setNodePolicy(org.tenant(), org.user("zoe"), org.id("vp_eng"),
+                ONE_HOUR_WITHHELD)).isInstanceOf(NotFoundException.class);
+
+        policies.setNodePolicy(org.tenant(), org.user("priya"), org.id("vp_eng"),
+                new HoldPolicySettings(List.of(), null, null));
+        assertThat(policies.nodePolicy(org.tenant(), org.user("priya"), org.id("vp_eng")))
+                .extracting(HoldPolicyView::source, HoldPolicyView::holdWhen, HoldPolicyView::reserve)
+                .containsExactly("node", List.of(), "PT4H");
+        assertThat(policies.clearNodePolicy(org.tenant(), org.user("priya"), org.id("vp_eng")).source())
+                .isEqualTo("tenant");
+        assertThat(policies.clearTenantDefault(org.tenant(), org.user("zoe")).source()).isEqualTo("built_in");
+    }
+
+    @Test
+    void aHoldPolicyIsCheckedBeforeItIsStored() {
+        for (HoldPolicySettings invalid : List.of(
+                new HoldPolicySettings(null, null, HOUR),                                  // say when, even never
+                new HoldPolicySettings(List.of("always"), null, HOUR),                     // not built yet
+                new HoldPolicySettings(List.of("conflict"), "release", HOUR),              // no such action
+                new HoldPolicySettings(List.of("conflict"), null, Duration.ofSeconds(30)), // too short
+                new HoldPolicySettings(List.of("conflict"), null, Duration.ofDays(31)))) { // too long
+            assertThatThrownBy(() -> policies.setNodePolicy(org.tenant(), org.user("priya"), org.id("vp_eng"), invalid))
+                    .as(invalid.toString()).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(org.query("select id from hold_policies")).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ tenant default case timeout (AC14)
+
+    @Test
+    void aCaseAskedWithoutATimeoutRunsForTheTenantsDefault() {
+        assertThat(cases.defaultLimits(org.tenant())).isEqualTo(CaseLimits.defaults());
+        assertThatThrownBy(() -> settings.setDefaultCaseTimeout(org.tenant(), org.user("maya"), Duration.ofDays(7)))
+                .isInstanceOf(NotFoundException.class);   // only a tenant admin
+        org.run(jdbc -> jdbc.sql("update users set is_admin = true where id = ?").param(org.id("zoe")).update());
+        syncAuthz();
+        assertThat(settings.defaultCaseTimeout(org.tenant(), org.user("zoe")))
+                .isEqualTo(new CaseTimeoutView("PT72H", "built_in"));
+
+        assertThat(settings.setDefaultCaseTimeout(org.tenant(), org.user("zoe"), Duration.ofDays(7)))
+                .isEqualTo(new CaseTimeoutView("PT168H", "tenant"));
+
+        CaseLimits limits = cases.defaultLimits(org.tenant());
+        assertThat(limits.timeoutMillis()).isEqualTo(Duration.ofDays(7).toMillis());
+        assertThat(limits.humanSlaMillis()).isEqualTo(CaseLimits.defaults().humanSlaMillis());
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?", limits);
+        assertThat(org.query("select (limits ->> 'timeout_ms')::bigint as timeout from cases where id = ?", caseId))
+                .singleElement().isEqualTo(Map.of("timeout", Duration.ofDays(7).toMillis()));
+        assertThat(org.query("select action, actor_user_id from audit_events where object_id = ?", org.tenant().value()))
+                .extracting(row -> row.get("action"), row -> row.get("actor_user_id"))
+                .containsExactly(tuple("tenant_settings.updated", org.id("zoe")));
+    }
+
+    @Test
+    void aShortDefaultTimeoutShortensTheHumanSlaToo() {
+        org.run(jdbc -> jdbc.sql("update users set is_admin = true where id = ?").param(org.id("zoe")).update());
+        syncAuthz();
+        settings.setDefaultCaseTimeout(org.tenant(), org.user("zoe"), HOUR);
+
+        assertThat(cases.defaultLimits(org.tenant()).humanSlaMillis()).isEqualTo(HOUR.toMillis());
+        // Slack's "Answer within" picks the timeout, whatever the default; the SLA follows the same rule.
+        assertThat(cases.defaultLimits(org.tenant(), Duration.ofDays(7)))
+                .isEqualTo(new CaseLimits(4, 8, Duration.ofDays(7).toMillis(), 4 * HOUR.toMillis()));
+        assertThat(cases.defaultLimits(org.tenant(), HOUR).humanSlaMillis()).isEqualTo(HOUR.toMillis());
+
+        assertThat(settings.clearDefaultCaseTimeout(org.tenant(), org.user("zoe")).source()).isEqualTo("built_in");
+        assertThat(cases.defaultLimits(org.tenant())).isEqualTo(CaseLimits.defaults());
+    }
+
+    @Test
+    void aDefaultTimeoutIsBetweenAMinuteAndThirtyDays() {
+        org.run(jdbc -> jdbc.sql("update users set is_admin = true where id = ?").param(org.id("zoe")).update());
+        syncAuthz();
+        for (Duration invalid : java.util.Arrays.asList(null, Duration.ofSeconds(30), Duration.ofDays(31))) {
+            assertThatThrownBy(() -> settings.setDefaultCaseTimeout(org.tenant(), org.user("zoe"), invalid))
+                    .as(String.valueOf(invalid)).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    // ------------------------------------------------------------------ hold policies (ADR-0022 §4)
+
+    @Test
+    void aHumanNodeThatMayHoldGivesItsChildrenLessTimeAndKeepsThePolicyItUsed() {
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                CaseLimits.defaults());
+        long ceo = deadline(caseId, "ceo");
+
+        // The origin never holds: its children lose only the aggregation margin, and it keeps no policy.
+        assertThat(deadline(caseId, "vp_eng")).isEqualTo(ceo - MINUTE_MS);
+        assertThat(deadline(caseId, "vp_sales")).isEqualTo(ceo - MINUTE_MS);
+        assertThat(holdPolicy(caseId, "ceo")).isNull();
+
+        // vp_eng is held by priya and below the origin: the default policy keeps 4 hours back from its children.
+        assertThat(deadline(caseId, "frontend_lead")).isEqualTo(ceo - 2 * MINUTE_MS - 4 * HOUR.toMillis());
+        assertThat(deadline(caseId, "backend_bot")).isEqualTo(ceo - 2 * MINUTE_MS - 4 * HOUR.toMillis());
+        assertThat(holdPolicy(caseId, "vp_eng")).containsExactly(
+                entry("hold_when", "[\"conflict\"]"), entry("on_timeout", null),
+                entry("reserve_ms", 4 * HOUR.toMillis()), entry("reserved_ms", 4 * HOUR.toMillis()));
+
+        answer("carol", "Frontend is on track for Friday.");
+        answer("sam", "Two launch customers are waiting.");
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+    }
+
+    @Test
+    void inAShortCaseANodeKeepsAtMostAQuarterOfItsRemainingTime() {
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                new CaseLimits(4, 8, HOUR.toMillis(), HOUR.toMillis() / 2));
+        long vpEng = deadline(caseId, "vp_eng");
+        long frontend = deadline(caseId, "frontend_lead");
+
+        long reserved = (Long) holdPolicy(caseId, "vp_eng").get("reserved_ms");
+        long quarterOfVpEngTime = (HOUR.toMillis() - MINUTE_MS) / 4;   // the ceo kept its 1-minute margin
+        assertThat(reserved).isBetween(quarterOfVpEngTime - 10_000, quarterOfVpEngTime);
+        assertThat(frontend).isEqualTo(vpEng - MINUTE_MS - reserved);
+    }
+
+    @Test
+    void aNodesOwnPolicyWinsOverTheTenantDefault() {
+        org.run(jdbc -> jdbc.sql("""
+                        insert into hold_policies (id, tenant_id, node_id, reserve, updated_by)
+                        values (?, ?, null, interval '2 hours', ?)""")
+                .params(Uuid7.generate(), org.tenant().value(), org.id("maya")).update());
+        UUID first = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                CaseLimits.defaults());
+        assertThat(deadline(first, "frontend_lead"))
+                .isEqualTo(deadline(first, "ceo") - 2 * MINUTE_MS - 2 * HOUR.toMillis());
+
+        // vp_eng never holds, so its children get all its time, and its own timeout choice is what it kept.
+        org.run(jdbc -> jdbc.sql("""
+                        insert into hold_policies (id, tenant_id, node_id, hold_when, on_timeout, updated_by)
+                        values (?, ?, ?, '{}', 'withhold_all', ?)""")
+                .params(Uuid7.generate(), org.tenant().value(), org.id("vp_eng"), org.id("maya")).update());
+        UUID second = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Who is on call?",
+                CaseLimits.defaults());
+        assertThat(deadline(second, "frontend_lead")).isEqualTo(deadline(second, "ceo") - 2 * MINUTE_MS);
+        assertThat(holdPolicy(second, "vp_eng")).containsExactly(
+                entry("hold_when", "[]"), entry("on_timeout", "withhold_all"),
+                entry("reserve_ms", 4 * HOUR.toMillis()), entry("reserved_ms", 0L));
+    }
+
+    /** The task's deadline in epoch millis, once routing has created it. */
+    private long deadline(UUID caseId, String node) {
+        await(() -> !taskRows(caseId, node).isEmpty(), node + "'s task");
+        return (Long) taskRows(caseId, node).getFirst().get("deadline_ms");
+    }
+
+    /** The policy snapshot the node kept when it routed, or null when it can't hold. */
+    private Map<String, Object> holdPolicy(UUID caseId, String node) {
+        await(() -> taskRows(caseId, node).stream().anyMatch(row -> row.get("routed") != null), node + " routed");
+        Map<String, Object> row = taskRows(caseId, node).getFirst();
+        if (row.get("hold_when") == null) {
+            return null;
+        }
+        Map<String, Object> policy = new LinkedHashMap<>();
+        for (String key : new String[] {"hold_when", "on_timeout", "reserve_ms", "reserved_ms"}) {
+            policy.put(key, row.get(key));
+        }
+        return policy;
+    }
+
+    private List<Map<String, Object>> taskRows(UUID caseId, String node) {
+        return org.query("""
+                select (extract(epoch from deadline) * 1000)::bigint as deadline_ms,
+                       routing_decision ->> 'action' as routed,
+                       (hold_policy -> 'hold_when')::text as hold_when, hold_policy ->> 'on_timeout' as on_timeout,
+                       (hold_policy ->> 'reserve_ms')::bigint as reserve_ms,
+                       (hold_policy ->> 'reserved_ms')::bigint as reserved_ms
+                from tasks where case_id = ? and assignee_node_id = ?""", caseId, org.id(node));
+    }
+
     private Map<String, Object> rootAggregation(UUID caseId) {
         return org.query("""
                 select a.details ->> 'aggregator' as aggregator, a.details ->> 'fallback' as fallback, r.model,

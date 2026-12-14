@@ -160,6 +160,113 @@ class ApplicationIT {
     }
 
     @Test
+    void reviewEndpointsAcceptOnlyAReviewSentToTheCaller() throws Exception {   // ADR-0022
+        Org org = Org.seed(jdbc, transactions);
+        awaitTrue(() -> authorizer.check(ObjectRef.of("node", org.salesNode), "ask", SubjectRef.user(org.maya),
+                Consistency.fullyConsistent()), "hierarchy synced");
+        HttpResponse<String> asked = send(as(org, org.maya, HttpRequest.newBuilder(url("/api/v0/cases")))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"originNodeId": "%s", "question": "How is the Q3 pipeline?"}
+                        """.formatted(org.salesNode))));
+        assertThat(asked.statusCode()).as(asked.body()).isEqualTo(202);
+        JsonNode inbox = awaitJson(() -> getJson(org, org.sam, "/api/v0/inbox"), node -> !node.isEmpty(), "sam's inbox");
+        assertThat(inbox.get(0).get("kind").asString()).isEqualTo("answer");
+        String question = inbox.get(0).get("requestId").asString();
+
+        // A question is not a review: sam can't review or decide it.
+        assertThat(send(as(org, org.sam, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/review"))))
+                .statusCode()).isEqualTo(409);
+        assertThat(send(as(org, org.sam, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/approve")))
+                .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(409);
+        HttpResponse<String> empty = send(as(org, org.sam,
+                HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/rewrite")))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"answer\": \" \"}")));
+        assertThat(empty.statusCode()).isEqualTo(400);
+        assertThat(empty.body()).contains("the answer is empty");
+
+        // Someone it wasn't sent to doesn't learn that it exists.
+        assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/review"))))
+                .statusCode()).isEqualTo(404);
+        assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/approve")))
+                .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void aNodesHoldPolicyIsSetByItsHolderOverHttp() throws Exception {   // ADR-0022 AC12
+        Org org = Org.seed(jdbc, transactions);
+        awaitTrue(() -> authorizer.check(ObjectRef.of("node", org.salesNode), "configure", SubjectRef.user(org.sam),
+                Consistency.fullyConsistent()), "hierarchy synced");
+        String path = "/api/v0/nodes/" + org.salesNode + "/hold-policy";
+
+        assertThat(getJson(org, org.sam, path).get("source").asString()).isEqualTo("built_in");
+        HttpResponse<String> set = send(as(org, org.sam, HttpRequest.newBuilder(url(path)))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("""
+                        {"holdWhen": ["conflict"], "onTimeout": "withhold_held", "reserve": "PT2H"}""")));
+        assertThat(set.statusCode()).as(set.body()).isEqualTo(200);
+        assertThat(json.readTree(set.body()).get("reserve").asString()).isEqualTo("PT2H");
+        assertThat(getJson(org, org.maya, path).get("source").asString()).isEqualTo("node");   // the manager above
+
+        HttpResponse<String> invalid = send(as(org, org.sam, HttpRequest.newBuilder(url(path)))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"holdWhen\": [\"conflict\"], \"reserve\": \"PT30S\"}")));
+        assertThat(invalid.statusCode()).isEqualTo(400);
+        assertThat(invalid.body()).contains("reserve must be between 1 minute and 30 days");
+
+        // zoe holds no node and isn't an admin: neither the node's policy nor the tenant default exists for her.
+        assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url(path)))).statusCode()).isEqualTo(404);
+        assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url(path))).DELETE()).statusCode()).isEqualTo(404);
+        assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/tenant/hold-policy")))).statusCode())
+                .isEqualTo(404);
+
+        HttpResponse<String> cleared = send(as(org, org.sam, HttpRequest.newBuilder(url(path))).DELETE());
+        assertThat(cleared.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(cleared.body()).get("source").asString()).isEqualTo("built_in");
+    }
+
+    @Test
+    void anAdminSetsHowLongCasesRunAndAnAskWithoutATimeoutUsesIt() throws Exception {   // ADR-0022 AC14
+        Org org = Org.seed(jdbc, transactions);
+        transactions.runInTenant(org.tenant, tx -> tx.sql("update users set is_admin = true where id = ?")
+                .param(org.zoe).update());
+        awaitTrue(() -> authorizer.check(ObjectRef.of("tenant", org.tenant.value()), "is_admin",
+                SubjectRef.user(org.zoe), Consistency.fullyConsistent()), "zoe is an admin in SpiceDB");
+        awaitTrue(() -> authorizer.check(ObjectRef.of("node", org.salesNode), "ask", SubjectRef.user(org.maya),
+                Consistency.fullyConsistent()), "hierarchy synced");
+
+        HttpResponse<String> set = send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/tenant/case-timeout")))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"timeout\": \"P7D\"}")));
+        assertThat(set.statusCode()).as(set.body()).isEqualTo(200);
+        assertThat(json.readTree(set.body()).get("source").asString()).isEqualTo("tenant");
+        assertThat(send(as(org, org.sam, HttpRequest.newBuilder(url("/api/v0/tenant/case-timeout")))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"timeout\": \"PT1H\"}"))).statusCode()).isEqualTo(404);
+
+        assertThat(timeoutMillis(org, ask(org, ""))).isEqualTo(Duration.ofDays(7).toMillis());
+        // A timeout of its own still wins, and the default SLA shrinks to fit it.
+        String shortCase = ask(org, ", \"timeout\": \"PT2H\"");
+        assertThat(timeoutMillis(org, shortCase)).isEqualTo(Duration.ofHours(2).toMillis());
+    }
+
+    /** Asks maya's question at sam's node, with {@code extraFields} (e.g. {@code , "timeout": "PT2H"}); returns the case id. */
+    private String ask(Org org, String extraFields) throws Exception {
+        String body = """
+                {"originNodeId": "%s", "question": "How is the Q3 pipeline?"%s}""".formatted(org.salesNode, extraFields);
+        HttpResponse<String> asked = send(as(org, org.maya, HttpRequest.newBuilder(url("/api/v0/cases")))
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)));
+        assertThat(asked.statusCode()).as(asked.body()).isEqualTo(202);
+        return json.readTree(asked.body()).get("caseId").asString();
+    }
+
+    private long timeoutMillis(Org org, String caseId) {
+        return transactions.inTenant(org.tenant, tx -> tx.sql("select (limits ->> 'timeout_ms')::bigint from cases where id = ?")
+                .param(UUID.fromString(caseId)).query(Long.class).single());
+    }
+
+    @Test
     void requestsWithoutIdentityAreRejected() throws Exception {
         assertThat(send(HttpRequest.newBuilder(url("/api/v0/inbox"))).statusCode()).isEqualTo(401);
     }

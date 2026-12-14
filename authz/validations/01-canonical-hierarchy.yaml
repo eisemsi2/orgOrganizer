@@ -53,6 +53,10 @@ assertions:
     # Tasks can be handed down, including skip-level
     - "node:eng_mgr_1#accept_task_from@node:vp_eng"
     - "node:backend_lead#accept_task_from@node:ceo"
+    # A node's hold policy (ADR-0022): its holder and every manager above it
+    - "node:eng_mgr_1#configure@user:alice"
+    - "node:eng_mgr_1#configure@user:priya"
+    - "node:eng_mgr_1#configure@user:maya"
   assertFalse:
     # Authority never flows up or sideways
     - "node:eng_mgr_1#manage@user:carol"
@@ -66,6 +70,11 @@ assertions:
     - "node:eng_mgr_1#view_content@user:ada"
     # Peers can't ask each other without a consult link
     - "node:eng_mgr_2#ask@user:alice"
+    # Hold policies: never a report, a peer, or an admin without authority
+    - "node:eng_mgr_1#configure@user:carol"
+    - "node:eng_mgr_1#configure@user:dan"
+    - "node:eng_mgr_1#configure@user:sam"
+    - "node:eng_mgr_1#configure@user:ada"
     # Tasks never flow up or sideways
     - "node:vp_eng#accept_task_from@node:eng_mgr_1"
     - "node:eng_mgr_2#accept_task_from@node:eng_mgr_1"

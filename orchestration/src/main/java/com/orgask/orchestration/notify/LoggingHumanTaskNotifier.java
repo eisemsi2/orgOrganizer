@@ -11,7 +11,7 @@ public final class LoggingHumanTaskNotifier implements HumanTaskNotifier {
     @Override
     public void notify(HumanTaskNotice notice) {
         log.info("{} for user {}: request {} at node '{}' in case {}, due {}",
-                notice.reminder() ? "Reminder" : "New question", notice.recipientUserId(), notice.requestId(),
+                (notice.reminder() ? "Reminder: " : "New ") + (notice.review() ? "review" : "question"), notice.recipientUserId(), notice.requestId(),
                 notice.nodeTitle(), notice.caseId(), notice.dueAt());
     }
 }

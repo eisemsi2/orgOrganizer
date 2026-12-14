@@ -44,7 +44,7 @@ public final class Aggregator {
     }
 
     /** "No answer from:" and the children that did not answer, with why; empty when all answered. */
-    static Optional<String> gaps(List<ChildResult> children) {
+    public static Optional<String> gaps(List<ChildResult> children) {
         List<ChildResult> missing = children.stream().filter(child -> !child.answered()).toList();
         if (missing.isEmpty()) {
             return Optional.empty();

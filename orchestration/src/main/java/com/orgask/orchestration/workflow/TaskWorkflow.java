@@ -14,4 +14,8 @@ public interface TaskWorkflow {
     /** A person answered (or declined) a human request of this task. */
     @SignalMethod
     void answer(HumanAnswer answer);
+
+    /** A reviewer decided on this task's held answer (ADR-0022 §3). */
+    @SignalMethod
+    void decide(ReviewDecision decision);
 }

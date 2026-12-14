@@ -20,6 +20,7 @@ import io.temporal.client.WorkflowOptions;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -45,6 +46,30 @@ public final class CaseService {
         this.authorizer = Objects.requireNonNull(authorizer);
         this.workflows = Objects.requireNonNull(workflows);
         this.clock = Objects.requireNonNull(clock);
+    }
+
+    /**
+     * The limits of a case asked without its own: the tenant's default timeout if an admin set one (ADR-0022 §6),
+     * else 3 days. The human SLA is at most the timeout, so a short default stays valid.
+     */
+    public CaseLimits defaultLimits(TenantId tenant) {
+        Long timeout = transactions.inTenant(tenant, tx -> TenantSettingsService.defaultCaseTimeoutMillis(tx, tenant));
+        return timeout == null ? CaseLimits.defaults() : withTimeout(timeout);
+    }
+
+    /**
+     * The limits of a case whose asker chose only how long it runs (Slack's "Answer within"): the defaults, with that
+     * timeout and a human SLA of at most it.
+     */
+    public CaseLimits defaultLimits(TenantId tenant, Duration timeout) {
+        Objects.requireNonNull(tenant, "tenant");
+        return withTimeout(timeout.toMillis());
+    }
+
+    private static CaseLimits withTimeout(long timeoutMillis) {
+        CaseLimits defaults = CaseLimits.defaults();
+        return new CaseLimits(defaults.maxDepth(), defaults.maxFanOut(), timeoutMillis,
+                Math.min(defaults.humanSlaMillis(), timeoutMillis));
     }
 
     /**

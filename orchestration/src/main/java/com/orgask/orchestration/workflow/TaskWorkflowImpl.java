@@ -1,5 +1,11 @@
 package com.orgask.orchestration.workflow;
 
+import com.orgask.orchestration.hold.HoldDecision;
+import com.orgask.orchestration.hold.HoldEffect;
+import com.orgask.orchestration.hold.HoldEvent;
+import com.orgask.orchestration.hold.HoldMachine;
+import com.orgask.orchestration.hold.HoldState;
+import com.orgask.orchestration.hold.TimeoutAction;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.failure.ActivityFailure;
 import io.temporal.workflow.Async;
@@ -10,6 +16,7 @@ import io.temporal.workflow.Workflow;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public class TaskWorkflowImpl implements TaskWorkflow {
@@ -31,6 +38,7 @@ public class TaskWorkflowImpl implements TaskWorkflow {
                     .build());
 
     private final List<HumanAnswer> answers = new ArrayList<>();
+    private final List<ReviewDecision> decisions = new ArrayList<>();
 
     @Override
     public TaskOutcome run(TaskInput input) {
@@ -47,6 +55,11 @@ public class TaskWorkflowImpl implements TaskWorkflow {
     @Override
     public void answer(HumanAnswer answer) {
         answers.add(answer);
+    }
+
+    @Override
+    public void decide(ReviewDecision decision) {
+        decisions.add(decision);
     }
 
     private TaskOutcome askHuman(TaskInput input, RouteResult route) {
@@ -94,7 +107,11 @@ public class TaskWorkflowImpl implements TaskWorkflow {
     }
 
     private TaskOutcome delegate(TaskInput input, RouteResult route) {
-        long childDeadline = input.childDeadlineEpochMillis();
+        // The route activity gives the children less time when this node may hold its answer for review (ADR-0022
+        // §4). A route recorded before that has no deadline: those cases keep the old one, so they replay unchanged.
+        long childDeadline = route.childDeadlineEpochMillis() != null
+                ? route.childDeadlineEpochMillis()
+                : input.childDeadlineEpochMillis();
         List<UUID> childPath = new ArrayList<>(input.path());
         childPath.add(route.assigneeNode());
 
@@ -132,7 +149,91 @@ public class TaskWorkflowImpl implements TaskWorkflow {
         if (!failed.isEmpty()) {
             activities.closeUnfinished(input.tenantId(), failed, "cancelled");
         }
-        return modelActivities.aggregate(input);
+        // Cases that aggregated before holds existed replay their recorded Aggregate; new ones may hold (ADR-0022).
+        if (Workflow.getVersion("aggregation-holds", Workflow.DEFAULT_VERSION, 1) == Workflow.DEFAULT_VERSION) {
+            return modelActivities.aggregate(input);
+        }
+        AggregateResult aggregated = modelActivities.aggregateForReview(input);
+        return aggregated.submitted() != null ? aggregated.submitted() : review(input, aggregated);
+    }
+
+    /**
+     * Waits for a review of the held answer until the node's deadline (ADR-0022 §8). {@link HoldMachine} decides
+     * every step and returns the effects; this method only runs them as activities and waits (functional core,
+     * imperative shell). A decision the activity refuses leaves the hold open: the machine's transition for it is
+     * dropped, which is safe because computing a transition changes nothing.
+     */
+    private TaskOutcome review(TaskInput input, AggregateResult held) {
+        HoldMachine machine = new HoldMachine(TimeoutAction.valueOf(held.onTimeout()));
+        Review review = new Review(held.requestId(), held.slaMillis());
+        HoldMachine.Transition started = machine.next(HoldState.HELD, new HoldEvent.Started());
+        review.state = started.state();
+        perform(input, review, started.effects(), null);
+
+        while (true) {
+            long untilWindowEnds = millisUntil(input.deadlineEpochMillis());
+            Duration wait = Duration.ofMillis(review.exhausted ? untilWindowEnds : Math.min(review.slaMillis, untilWindowEnds));
+            Workflow.await(wait, () -> !decisions.isEmpty());
+            while (!decisions.isEmpty()) {
+                ReviewDecision signal = decisions.removeFirst();
+                Optional<HoldDecision> decision = signal.toHoldDecision();
+                if (decision.isEmpty()) {
+                    continue;   // malformed; the service never sends one
+                }
+                HoldMachine.Transition decided = machine.next(review.state, new HoldEvent.Decided(decision.get()));
+                TaskOutcome outcome = perform(input, review, decided.effects(), signal);
+                if (outcome != null) {
+                    return outcome;
+                }
+            }
+            if (millisUntil(input.deadlineEpochMillis()) <= 0) {
+                HoldMachine.Transition closed = machine.next(review.state, new HoldEvent.WindowClosed());
+                return perform(input, review, closed.effects(), null);
+            }
+            HoldMachine.Transition missed = machine.next(review.state, new HoldEvent.SlaElapsed());
+            review.state = missed.state();
+            perform(input, review, missed.effects(), null);
+        }
+    }
+
+    /** Runs a transition's effects; returns the task's outcome if one of them ended the hold. */
+    private TaskOutcome perform(TaskInput input, Review review, List<HoldEffect> effects, ReviewDecision signal) {
+        for (HoldEffect effect : effects) {
+            switch (effect) {
+                case HoldEffect.NotifyReviewer _ -> notifyHuman(input, review.requestId, false);
+                case HoldEffect.Escalate _ -> {
+                    Escalation escalation = activities.escalate(input, review.attempt++);
+                    if (escalation.requestId() == null) {
+                        review.exhausted = true;   // nobody else to ask: wait for a decision until the window ends
+                    } else {
+                        notifyHuman(input, escalation.requestId(), escalation.reminder());
+                        review.requestId = escalation.requestId();
+                        review.slaMillis = escalation.slaMillis();
+                    }
+                }
+                case HoldEffect.RecordDecision _ -> {
+                    return activities.decideHold(input, signal);
+                }
+                case HoldEffect.Release _ -> {
+                    return activities.releaseHold(input);
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Where a review stands. Workflow-local state, rebuilt identically on replay. */
+    private static final class Review {
+        HoldState state = HoldState.HELD;
+        UUID requestId;
+        long slaMillis;
+        int attempt;
+        boolean exhausted;
+
+        Review(UUID requestId, long slaMillis) {
+            this.requestId = requestId;
+            this.slaMillis = slaMillis;
+        }
     }
 
     private static long millisUntil(long epochMillis) {

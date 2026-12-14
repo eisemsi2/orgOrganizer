@@ -29,19 +29,19 @@ class CaseController {
     /**
      * @param maxDepth  optional, default 4
      * @param maxFanOut optional, default 8
-     * @param timeout   optional ISO-8601 duration, default P3D
-     * @param humanSla  optional ISO-8601 duration, default PT4H
+     * @param timeout   optional ISO-8601 duration, default the tenant's (P3D unless an admin changed it)
+     * @param humanSla  optional ISO-8601 duration, default PT4H, or the timeout if that is shorter
      */
     record AskRequest(UUID originNodeId, String question, Integer maxDepth, Integer maxFanOut, Duration timeout,
             Duration humanSla) {
 
-        CaseLimits limits() {
-            CaseLimits defaults = CaseLimits.defaults();
+        CaseLimits limits(CaseLimits defaults) {
+            long timeoutMillis = timeout != null ? timeout.toMillis() : defaults.timeoutMillis();
             return new CaseLimits(
                     maxDepth != null ? maxDepth : defaults.maxDepth(),
                     maxFanOut != null ? maxFanOut : defaults.maxFanOut(),
-                    timeout != null ? timeout.toMillis() : defaults.timeoutMillis(),
-                    humanSla != null ? humanSla.toMillis() : defaults.humanSlaMillis());
+                    timeoutMillis,
+                    humanSla != null ? humanSla.toMillis() : Math.min(defaults.humanSlaMillis(), timeoutMillis));
         }
     }
 
@@ -51,7 +51,7 @@ class CaseController {
             throw new IllegalArgumentException("originNodeId is required");
         }
         UUID caseId = cases.ask(caller.tenant(), caller.user(), request.originNodeId(), request.question(),
-                request.limits());
+                request.limits(cases.defaultLimits(caller.tenant())));
         return ResponseEntity.accepted().location(URI.create("/api/v0/cases/" + caseId)).body(Map.of("caseId", caseId));
     }
 

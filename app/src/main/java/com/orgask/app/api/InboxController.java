@@ -2,6 +2,7 @@ package com.orgask.app.api;
 
 import com.orgask.orchestration.HumanTaskService;
 import com.orgask.orchestration.HumanTaskView;
+import com.orgask.orchestration.ReviewView;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
@@ -12,7 +13,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** The caller's open questions (the web fallback for chat, FR-C1). */
+/**
+ * The caller's open requests (the web fallback for chat): questions to answer (FR-C1) and held answers to review
+ * (ADR-0022).
+ */
 @RestController
 @RequestMapping("/api/v0/inbox")
 class InboxController {
@@ -26,6 +30,9 @@ class InboxController {
     /** @param decline optional; true sends {@code answer} as the reason for declining */
     record AnswerRequest(String answer, Boolean decline) {}
 
+    /** @param answer the statement that goes up instead of the held claims the reviewer can see */
+    record RewriteRequest(String answer) {}
+
     @GetMapping
     List<HumanTaskView> inbox(Caller caller) {
         return humans.inbox(caller.tenant(), caller.user());
@@ -35,6 +42,26 @@ class InboxController {
     @PostMapping("/{requestId}/answer")
     ResponseEntity<Void> answer(Caller caller, @PathVariable UUID requestId, @RequestBody AnswerRequest request) {
         humans.answer(caller.tenant(), caller.user(), requestId, request.answer(), Boolean.TRUE.equals(request.decline()));
+        return ResponseEntity.accepted().build();
+    }
+
+    /** The held answer: the claims the caller may see, with the model's confidence per conflict. */
+    @GetMapping("/{requestId}/review")
+    ReviewView review(Caller caller, @PathVariable UUID requestId) {
+        return humans.review(caller.tenant(), caller.user(), requestId);
+    }
+
+    /** Accepted for processing: the held answer goes up as is once the workflow has recorded the decision. */
+    @PostMapping("/{requestId}/approve")
+    ResponseEntity<Void> approve(Caller caller, @PathVariable UUID requestId) {
+        humans.approve(caller.tenant(), caller.user(), requestId);
+        return ResponseEntity.accepted().build();
+    }
+
+    /** Accepted for processing: the caller's statement goes up instead of the held claims they can see. */
+    @PostMapping("/{requestId}/rewrite")
+    ResponseEntity<Void> rewrite(Caller caller, @PathVariable UUID requestId, @RequestBody RewriteRequest request) {
+        humans.rewrite(caller.tenant(), caller.user(), requestId, request.answer());
         return ResponseEntity.accepted().build();
     }
 }

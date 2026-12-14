@@ -122,6 +122,12 @@ stateDiagram-v2
 
 `CANCELLED` is reachable from any non-terminal state.
 
+Built so far for `AWAITING_APPROVAL`: **aggregation holds** ([ADR-0022](adr/0022-aggregation-holds.md)). A
+delegating node's merged answer waits there when its hold policy says so (today: the children's answers
+conflict). Its holder approves it or writes what goes up. If nobody decides, the timeout action applies at the
+node's deadline. One hold's own lifecycle is the pure state machine `HoldMachine` (held → awaiting review →
+escalated → resolved or released), mirrored by a trigger on the `holds` table.
+
 ## 5. Node Protocol
 
 Every binding implements the same contract. External agents receive it as JSON over A2A or webhook. Internal bindings implement the Java interface.

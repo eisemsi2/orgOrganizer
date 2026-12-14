@@ -39,6 +39,8 @@ assertions:
     # Active delegate operates the node and inherits its authority downward
     - "node:vp_sales#operate@user:bob"
     - "node:sales_ops#manage@user:bob"
+    # ...including the hold policies below it (ADR-0022)
+    - "node:sales_ops#configure@user:bob"
     # Consult link: sales operators (incl. the delegate) may ask finance
     - "node:cfo#ask@user:sam"
     - "node:cfo#ask@user:bob"
@@ -49,6 +51,9 @@ assertions:
     # Expired delegation grants nothing
     - "node:vp_sales#operate@user:olga"
     - "node:sales_ops#manage@user:olga"
+    - "node:sales_ops#configure@user:olga"
+    # Consulting finance gives no say over how it works
+    - "node:cfo#configure@user:sam"
     # Consulting is not managing: sales can't see finance's content
     - "node:cfo#manage@user:sam"
     - "node:cfo#view_content@user:sam"

@@ -9,6 +9,8 @@
 | **Charter** | Structured, versioned description of a node: responsibilities, answerable question types, data domains, projects, KPIs, out-of-scope items. Used for routing. Stored as code (YAML/JSON). |
 | **Binding** | What fulfils a node: `HUMAN`, `AGENT`, `HYBRID` (agent drafts, human approves), `INTEGRATION` (deterministic API/SQL), or `VACANT`. |
 | **Holder** | The user currently occupying a node. One user may hold several nodes. |
+| **Hold** | A node's merged answer kept as a draft until its holder approves it or writes what goes up, or until the timeout action applies ([ADR-0022](adr/0022-aggregation-holds.md)). Only human or hybrid nodes below the origin hold. |
+| **Hold policy** | Per node, or the tenant default: when a node holds (`hold_when`, today `conflict`), what happens if nobody decides (`on_timeout`), and how much of the case it keeps back for the review (`reserve`). Set by those who may `configure` the node. |
 | **Delegate** | A user temporarily operating a node (e.g. out-of-office cover). Gets the public node, **not** its private graphs. |
 | **Edge** | `PARENT` (reporting line, allows delegation), `CONSULTS` (cross-functional link, allows questions), `DOTTED_LINE` (matrix orgs, visibility only, configurable). |
 | **Project** | A first-class entity linking the nodes and tool sources involved in a cross-cutting effort. Helps route project questions. |

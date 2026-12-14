@@ -2,7 +2,7 @@
 
 > An org-structure-native framework for adding AI agents and humans-in-the-loop to every level of an organization.
 
-**Status:** early development. Design docs, the authorization schema (`authz/`), the Postgres schema (`db/`) and the Java application exist and are tested in CI. The first end-to-end flow works over a REST API: ask a question at a node, it is routed down the org chart, people answer from their inbox (with SLA reminders and escalation), and answers roll up with provenance. With a model configured, an LLM router picks which reports to ask and writes each a tailored sub-question, and agent nodes answer from their charter ([ADR-0019](docs/adr/0019-llm-routing-and-agents.md)). The same model merges each node's answers into cited claims, flags disagreements and names who didn't answer ([ADR-0021](docs/adr/0021-llm-aggregation.md)). With Slack turned on, people ask with `/orgask`, answer from a DM with buttons, and get the answer back in their DM thread ([ADR-0020](docs/adr/0020-slack-channel.md)). Not yet: login, a graph editor, Teams.
+**Status:** early development. Design docs, the authorization schema (`authz/`), the Postgres schema (`db/`) and the Java application exist and are tested in CI. The first end-to-end flow works over a REST API: ask a question at a node, it is routed down the org chart, people answer from their inbox (with SLA reminders and escalation), and answers roll up with provenance. With a model configured, an LLM router picks which reports to ask and writes each a tailored sub-question, and agent nodes answer from their charter ([ADR-0019](docs/adr/0019-llm-routing-and-agents.md)). The same model merges each node's answers into cited claims, flags disagreements and names who didn't answer ([ADR-0021](docs/adr/0021-llm-aggregation.md)). When answers disagree, the merged answer waits for the holder of the node where they meet, who approves it or writes what goes up ([ADR-0022](docs/adr/0022-aggregation-holds.md); [try it](docs/try-it/aggregation-holds.md)). With Slack turned on, people ask with `/orgask`, answer from a DM with buttons, and get the answer back in their DM thread ([ADR-0020](docs/adr/0020-slack-channel.md)). Not yet: login, a graph editor, Teams.
 
 ## The idea
 
@@ -95,6 +95,46 @@ curl -s "${H[@]}" -H "X-OrgAsk-User: $SAM" localhost:8080/api/v0/inbox/$REQUEST/
 # the case: status, final answer, and every node's task: its (tailored) question, router, model and routing reason
 curl -s "${H[@]}" -H "X-OrgAsk-User: $MAYA" localhost:8080/api/v0/cases/$CASE
 ```
+
+**Reviews** ([ADR-0022](docs/adr/0022-aggregation-holds.md)): when a human-held node's merged answer has a conflict,
+it waits for that node's holder. It appears in their inbox with `"kind": "review"` (questions have `"kind": "answer"`).
+
+```bash
+# the held answer: the question and the claims you may see, with the model's confidence on each conflict
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" localhost:8080/api/v0/inbox/$REQUEST/review
+# send it up as is…
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" -X POST localhost:8080/api/v0/inbox/$REQUEST/approve
+# …or write what goes up instead of the held claims
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" localhost:8080/api/v0/inbox/$REQUEST/rewrite -d '{"answer": "Backend needs a week."}'
+```
+
+Both return 202. A request that isn't yours is 404; one that already ended (decided, or released at its deadline) is
+409. The review never shows the merged text, only the claims: a claim whose source answers you may not view is
+counted in `unseenClaims`, not shown. It goes up unreviewed, with a note saying so.
+
+**Hold policies** say when a node's answer waits for review. They're set by the node's holder or a manager above it.
+The tenant default is set by a tenant admin. Each call returns the policy that applies afterwards (`source`: `node`,
+`tenant` or `built_in`, which holds on conflicts and keeps back 4 hours). A change applies to cases that route after
+it.
+
+```bash
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" -X PUT localhost:8080/api/v0/nodes/$VP_ENG_NODE/hold-policy \
+     -d '{"holdWhen": ["conflict"], "onTimeout": "withhold_held", "reserve": "PT2H"}'
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" -X DELETE localhost:8080/api/v0/nodes/$VP_ENG_NODE/hold-policy  # follow the default
+curl -s "${H[@]}" -H "X-OrgAsk-User: $ADMIN" -X PUT localhost:8080/api/v0/tenant/hold-policy -d '{"holdWhen": ["conflict"]}'
+```
+
+A tenant admin can also change how long a case asked without a `timeout` runs (default 3 days, 1 minute to 30
+days). Asks from Slack use it too. When the timeout is shorter than the default human SLA (4 hours), the SLA
+shrinks to fit.
+
+```bash
+curl -s "${H[@]}" -H "X-OrgAsk-User: $ADMIN" -X PUT localhost:8080/api/v0/tenant/case-timeout -d '{"timeout": "P7D"}'
+```
+
+`holdWhen` is required (`[]` means never hold); only `conflict` exists so far. `onTimeout` is `release_marked`,
+`withhold_held` or `withhold_all` (omit it for each condition's default), and `reserve` runs from 1 minute to 30
+days (default `PT4H`).
 
 How a case runs (routing rules, escalation, deadlines, aggregation) is described in [ADR-0018](docs/adr/0018-case-flow-v0.md).
 
