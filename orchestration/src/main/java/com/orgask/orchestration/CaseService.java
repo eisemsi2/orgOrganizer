@@ -48,6 +48,20 @@ public final class CaseService {
     }
 
     /**
+     * The limits of a case asked without its own: the tenant's default timeout if an admin set one (ADR-0022 §6),
+     * else 3 days. The human SLA is at most the timeout, so a short default stays valid.
+     */
+    public CaseLimits defaultLimits(TenantId tenant) {
+        CaseLimits defaults = CaseLimits.defaults();
+        Long timeout = transactions.inTenant(tenant, tx -> TenantSettingsService.defaultCaseTimeoutMillis(tx, tenant));
+        if (timeout == null) {
+            return defaults;
+        }
+        return new CaseLimits(defaults.maxDepth(), defaults.maxFanOut(), timeout,
+                Math.min(defaults.humanSlaMillis(), timeout));
+    }
+
+    /**
      * Asks a question at a node the asker may ask at (their own node, any node they manage, or one that
      * lets them consult it), and starts the case workflow.
      *

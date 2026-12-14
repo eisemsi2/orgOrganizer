@@ -84,6 +84,7 @@ class CaseFlowIT {
     private CaseService cases;
     private HumanTaskService humans;
     private HoldPolicyService policies;
+    private TenantSettingsService settings;
     private final Queue<HumanTaskNotice> notices = new ConcurrentLinkedQueue<>();
     /** When set, every notification fails (ADR-0020 AC15). */
     private volatile boolean failNotices;
@@ -167,6 +168,7 @@ class CaseFlowIT {
         cases = new CaseService(transactions, spiceDb, temporal.getWorkflowClient(), serverClock);
         humans = new HumanTaskService(transactions, spiceDb, temporal.getWorkflowClient());
         policies = new HoldPolicyService(transactions, spiceDb);
+        settings = new TenantSettingsService(transactions, spiceDb);
     }
 
     @AfterEach
@@ -1068,6 +1070,54 @@ class CaseFlowIT {
                     .as(invalid.toString()).isInstanceOf(IllegalArgumentException.class);
         }
         assertThat(org.query("select id from hold_policies")).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ tenant default case timeout (AC14)
+
+    @Test
+    void aCaseAskedWithoutATimeoutRunsForTheTenantsDefault() {
+        assertThat(cases.defaultLimits(org.tenant())).isEqualTo(CaseLimits.defaults());
+        assertThatThrownBy(() -> settings.setDefaultCaseTimeout(org.tenant(), org.user("maya"), Duration.ofDays(7)))
+                .isInstanceOf(NotFoundException.class);   // only a tenant admin
+        org.run(jdbc -> jdbc.sql("update users set is_admin = true where id = ?").param(org.id("zoe")).update());
+        syncAuthz();
+        assertThat(settings.defaultCaseTimeout(org.tenant(), org.user("zoe")))
+                .isEqualTo(new CaseTimeoutView("PT72H", "built_in"));
+
+        assertThat(settings.setDefaultCaseTimeout(org.tenant(), org.user("zoe"), Duration.ofDays(7)))
+                .isEqualTo(new CaseTimeoutView("PT168H", "tenant"));
+
+        CaseLimits limits = cases.defaultLimits(org.tenant());
+        assertThat(limits.timeoutMillis()).isEqualTo(Duration.ofDays(7).toMillis());
+        assertThat(limits.humanSlaMillis()).isEqualTo(CaseLimits.defaults().humanSlaMillis());
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?", limits);
+        assertThat(org.query("select (limits ->> 'timeout_ms')::bigint as timeout from cases where id = ?", caseId))
+                .singleElement().isEqualTo(Map.of("timeout", Duration.ofDays(7).toMillis()));
+        assertThat(org.query("select action, actor_user_id from audit_events where object_id = ?", org.tenant().value()))
+                .extracting(row -> row.get("action"), row -> row.get("actor_user_id"))
+                .containsExactly(tuple("tenant_settings.updated", org.id("zoe")));
+    }
+
+    @Test
+    void aShortDefaultTimeoutShortensTheHumanSlaToo() {
+        org.run(jdbc -> jdbc.sql("update users set is_admin = true where id = ?").param(org.id("zoe")).update());
+        syncAuthz();
+        settings.setDefaultCaseTimeout(org.tenant(), org.user("zoe"), HOUR);
+
+        assertThat(cases.defaultLimits(org.tenant()).humanSlaMillis()).isEqualTo(HOUR.toMillis());
+
+        assertThat(settings.clearDefaultCaseTimeout(org.tenant(), org.user("zoe")).source()).isEqualTo("built_in");
+        assertThat(cases.defaultLimits(org.tenant())).isEqualTo(CaseLimits.defaults());
+    }
+
+    @Test
+    void aDefaultTimeoutIsBetweenAMinuteAndThirtyDays() {
+        org.run(jdbc -> jdbc.sql("update users set is_admin = true where id = ?").param(org.id("zoe")).update());
+        syncAuthz();
+        for (Duration invalid : java.util.Arrays.asList(null, Duration.ofSeconds(30), Duration.ofDays(31))) {
+            assertThatThrownBy(() -> settings.setDefaultCaseTimeout(org.tenant(), org.user("zoe"), invalid))
+                    .as(String.valueOf(invalid)).isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     // ------------------------------------------------------------------ hold policies (ADR-0022 §4)

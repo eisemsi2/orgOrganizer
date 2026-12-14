@@ -124,6 +124,14 @@ curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" -X DELETE localhost:8080/api/v0/nod
 curl -s "${H[@]}" -H "X-OrgAsk-User: $ADMIN" -X PUT localhost:8080/api/v0/tenant/hold-policy -d '{"holdWhen": ["conflict"]}'
 ```
 
+A tenant admin can also change how long a case asked without a `timeout` runs (default 3 days, 1 minute to 30
+days). Asks from Slack use it too. When the timeout is shorter than the default human SLA (4 hours), the SLA
+shrinks to fit.
+
+```bash
+curl -s "${H[@]}" -H "X-OrgAsk-User: $ADMIN" -X PUT localhost:8080/api/v0/tenant/case-timeout -d '{"timeout": "P7D"}'
+```
+
 `holdWhen` is required (`[]` means never hold); only `conflict` exists so far. `onTimeout` is `release_marked`,
 `withhold_held` or `withhold_all` (omit it for each condition's default), and `reserve` runs from 1 minute to 30
 days (default `PT4H`).

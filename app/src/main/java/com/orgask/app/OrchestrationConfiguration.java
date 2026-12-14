@@ -4,6 +4,7 @@ import com.orgask.authz.Authorizer;
 import com.orgask.orchestration.CaseService;
 import com.orgask.orchestration.HoldPolicyService;
 import com.orgask.orchestration.HumanTaskService;
+import com.orgask.orchestration.TenantSettingsService;
 import com.orgask.orchestration.agents.AgentAnswerer;
 import com.orgask.orchestration.agents.LlmAgentAnswerer;
 import com.orgask.orchestration.aggregation.Aggregator;
@@ -104,6 +105,11 @@ class OrchestrationConfiguration {
     @Bean
     HoldPolicyService holdPolicyService(TenantTransactions transactions, Authorizer authorizer) {
         return new HoldPolicyService(transactions, authorizer);
+    }
+
+    @Bean
+    TenantSettingsService tenantSettingsService(TenantTransactions transactions, Authorizer authorizer) {
+        return new TenantSettingsService(transactions, authorizer);
     }
 
     @Bean

@@ -14,7 +14,6 @@ import com.orgask.core.UserId;
 import com.orgask.graph.OrgGraphQueries;
 import com.orgask.llm.LlmException;
 import com.orgask.llm.SecretResolver;
-import com.orgask.orchestration.workflow.CaseLimits;
 import com.orgask.orchestration.CaseService;
 import com.orgask.orchestration.HumanTaskService;
 import com.orgask.orchestration.notify.CaseResultNotifier;
@@ -87,11 +86,13 @@ class SlackConfiguration {
                 WorkspaceTenants.single(properties.workspaceId(), new TenantId(properties.tenantId())),
                 identities, slack, transactions, new OrgGraphQueries(),
                 (tenant, asker, node, question, channelRef) ->
-                        cases.ask(tenant, asker, node, question, CaseLimits.defaults(), channelRef),
+                        cases.ask(tenant, asker, node, question, cases.defaultLimits(tenant), channelRef),
                 new SlackInteractions.Answering() {
                     @Override
                     public boolean isOpen(TenantId tenant, UserId user, UUID requestId) {
-                        return humans.inbox(tenant, user).stream().anyMatch(r -> r.requestId().equals(requestId));
+                        // A question still waiting for this user; reviews have their own flow (ADR-0022).
+                        return humans.inbox(tenant, user).stream()
+                                .anyMatch(r -> r.requestId().equals(requestId) && r.kind().equals("answer"));
                     }
 
                     @Override

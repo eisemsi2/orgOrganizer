@@ -227,6 +227,46 @@ class ApplicationIT {
     }
 
     @Test
+    void anAdminSetsHowLongCasesRunAndAnAskWithoutATimeoutUsesIt() throws Exception {   // ADR-0022 AC14
+        Org org = Org.seed(jdbc, transactions);
+        transactions.runInTenant(org.tenant, tx -> tx.sql("update users set is_admin = true where id = ?")
+                .param(org.zoe).update());
+        awaitTrue(() -> authorizer.check(ObjectRef.of("tenant", org.tenant.value()), "is_admin",
+                SubjectRef.user(org.zoe), Consistency.fullyConsistent()), "zoe is an admin in SpiceDB");
+        awaitTrue(() -> authorizer.check(ObjectRef.of("node", org.salesNode), "ask", SubjectRef.user(org.maya),
+                Consistency.fullyConsistent()), "hierarchy synced");
+
+        HttpResponse<String> set = send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/tenant/case-timeout")))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"timeout\": \"P7D\"}")));
+        assertThat(set.statusCode()).as(set.body()).isEqualTo(200);
+        assertThat(json.readTree(set.body()).get("source").asString()).isEqualTo("tenant");
+        assertThat(send(as(org, org.sam, HttpRequest.newBuilder(url("/api/v0/tenant/case-timeout")))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"timeout\": \"PT1H\"}"))).statusCode()).isEqualTo(404);
+
+        assertThat(timeoutMillis(org, ask(org, ""))).isEqualTo(Duration.ofDays(7).toMillis());
+        // A timeout of its own still wins, and the default SLA shrinks to fit it.
+        String shortCase = ask(org, ", \"timeout\": \"PT2H\"");
+        assertThat(timeoutMillis(org, shortCase)).isEqualTo(Duration.ofHours(2).toMillis());
+    }
+
+    /** Asks maya's question at sam's node, with {@code extraFields} (e.g. {@code , "timeout": "PT2H"}); returns the case id. */
+    private String ask(Org org, String extraFields) throws Exception {
+        String body = """
+                {"originNodeId": "%s", "question": "How is the Q3 pipeline?"%s}""".formatted(org.salesNode, extraFields);
+        HttpResponse<String> asked = send(as(org, org.maya, HttpRequest.newBuilder(url("/api/v0/cases")))
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)));
+        assertThat(asked.statusCode()).as(asked.body()).isEqualTo(202);
+        return json.readTree(asked.body()).get("caseId").asString();
+    }
+
+    private long timeoutMillis(Org org, String caseId) {
+        return transactions.inTenant(org.tenant, tx -> tx.sql("select (limits ->> 'timeout_ms')::bigint from cases where id = ?")
+                .param(UUID.fromString(caseId)).query(Long.class).single());
+    }
+
+    @Test
     void requestsWithoutIdentityAreRejected() throws Exception {
         assertThat(send(HttpRequest.newBuilder(url("/api/v0/inbox"))).statusCode()).isEqualTo(401);
     }

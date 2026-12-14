@@ -168,6 +168,10 @@ When the window ends without a decision, one of three actions decides what goes 
 
 - **Tenant default.** A tenant can set a default case timeout (between 1 minute and 30 days). When unset, it's 3
   days, as today.
+  - Set by tenant admins through `/api/v0/tenant/case-timeout` (`TenantSettingsService`).
+  - `CaseService.defaultLimits` applies it to REST asks without a `timeout` and to every Slack ask.
+  - The default human SLA becomes `min(4 hours, timeout)`, so a short default stays valid. Before this change, a REST
+    ask with a `timeout` under 4 hours and no `humanSla` was refused.
 - **Slack.** The ask modal gets an optional "Answer within" choice: 1 hour, 1 day, 3 days, 7 days, 14 days or 30
   days.
 - **The 30-day maximum stays.** Temporal timers can wait longer. But a case running for weeks outlives several

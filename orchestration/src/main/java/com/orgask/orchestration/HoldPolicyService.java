@@ -128,10 +128,7 @@ public final class HoldPolicyService {
     }
 
     private void requireAdmin(TenantId tenant, UserId user) {
-        if (!authorizer.check(ObjectRef.of("tenant", tenant.value()), "is_admin", SubjectRef.user(user.value()),
-                Consistency.fullyConsistent())) {
-            throw new NotFoundException("no tenant settings you can change");
-        }
+        TenantSettingsService.requireAdmin(authorizer, tenant, user);
     }
 
     // ------------------------------------------------------------------ storage
