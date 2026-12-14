@@ -98,13 +98,25 @@ public final class SlackViews {
 
     /** Write an answer; {@code metadata} identifies the request and its DM. */
     public static View answer(String metadata, String nodeTitle, String question) {
-        return reply(ANSWER_CALLBACK, "Answer", "Send", ANSWER, "Your answer", metadata, nodeTitle, question);
+        return reply(ANSWER_CALLBACK, "Answer", "Send", ANSWER, "Your answer", metadata, nodeTitle, question, null,
+                null);
+    }
+
+    /**
+     * The answer modal prefilled with a hybrid node's draft (ADR-0023): what the person sends goes up as their answer,
+     * so it is submitted like any answer. A draft longer than Slack's input allows starts empty instead.
+     */
+    public static View edit(String metadata, String nodeTitle, String question, String draft) {
+        boolean fits = draft.length() <= MAX_SECTION;
+        return reply(ANSWER_CALLBACK, "Edit the draft", "Send", ANSWER, "Your answer", metadata, nodeTitle, question,
+                fits ? draft : null,
+                fits ? null : "The draft is too long to edit here: write the answer, or edit it in the web inbox.");
     }
 
     /** Decline with a reason; {@code metadata} identifies the request and its DM. */
     public static View decline(String metadata, String nodeTitle, String question) {
         return reply(DECLINE_CALLBACK, "Decline", "Decline", REASON, "Why can't you answer?", metadata, nodeTitle,
-                question);
+                question, null, null);
     }
 
     /** A held answer as its reviewer may see it, with a field to write the answer (ADR-0022). */
@@ -186,15 +198,23 @@ public final class SlackViews {
         return ContextBlock.builder().elements(List.of(markdown(mrkdwn))).build();
     }
 
+    /**
+     * @param initial the input's starting text (plain text, not escaped: Slack shows it as typed); null for none
+     * @param note    a line under the question, or null
+     */
     private static View reply(String callback, String title, String submit, String input, String label, String metadata,
-            String nodeTitle, String question) {
+            String nodeTitle, String question, String initial, String note) {
         List<LayoutBlock> blocks = new ArrayList<>();
         blocks.add(SectionBlock.builder()
                 .text(markdown("Question at *" + SlackText.escape(nodeTitle) + "*:")).build());
         SlackText.chunks(question, MAX_SECTION).stream().limit(5)
                 .forEach(chunk -> blocks.add(SectionBlock.builder().text(markdown(chunk)).build()));
+        if (note != null) {
+            blocks.add(context("_" + SlackText.escape(note) + "_"));
+        }
         blocks.add(InputBlock.builder().blockId(input).label(plain(label))
-                .element(PlainTextInputElement.builder().actionId(input).multiline(true).maxLength(MAX_SECTION).build())
+                .element(PlainTextInputElement.builder().actionId(input).multiline(true).maxLength(MAX_SECTION)
+                        .initialValue(initial).build())
                 .build());
         blocks.add(ContextBlock.builder().elements(List.of(markdown("Your reply goes to whoever asked, with your name on it.")))
                 .build());

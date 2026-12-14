@@ -61,7 +61,10 @@ public final class SlackInteractions {
         void answer(TenantId tenant, UserId user, UUID requestId, String text, boolean declined);
     }
 
-    /** Decides held answers (the app passes {@code HumanTaskService}, ADR-0022). */
+    /**
+     * Decides held answers (ADR-0022) and approves hybrid nodes' drafts (ADR-0023); the app passes
+     * {@code HumanTaskService}, whose {@code approve} handles both.
+     */
     public interface Reviewing {
         ReviewView review(TenantId tenant, UserId user, UUID requestId);
 
@@ -207,6 +210,60 @@ public final class SlackInteractions {
         slack.openModal(press.triggerId(), decline
                 ? SlackViews.decline(metadata, question.get().nodeTitle(), question.get().text())
                 : SlackViews.answer(metadata, question.get().nodeTitle(), question.get().text()));
+    }
+
+    /**
+     * Edit was pressed on a draft DM (ADR-0023): opens the answer modal prefilled with the draft. Submitting it is an
+     * answer like any other; the service records it as the person's edit of the draft.
+     */
+    public void onEditButton(ButtonPress press) {
+        Optional<TenantId> tenant = tenants.tenantFor(press.teamId());
+        Optional<UUID> request = Optional.ofNullable(press.value()).flatMap(SlackInteractions::uuid);
+        if (tenant.isEmpty() || request.isEmpty()) {
+            return;
+        }
+        Optional<UserId> user = identities.user(tenant.get(), press.userId());
+        Optional<Question> question = question(tenant.get(), request.get());
+        Optional<String> draft = draftToApprove(tenant.get(), request.get());
+        if (user.isEmpty() || !answering.isOpen(tenant.get(), user.get(), request.get()) || question.isEmpty()
+                || draft.isEmpty()) {
+            slack.openModal(press.triggerId(), SlackViews.noLongerOpen());
+            return;
+        }
+        String metadata = request.get() + "|" + press.channelId() + "|" + press.messageTs();
+        slack.openModal(press.triggerId(),
+                SlackViews.edit(metadata, question.get().nodeTitle(), question.get().text(), draft.get()));
+    }
+
+    /** Approve was pressed, and confirmed, on a draft DM (ADR-0023): the draft goes up as it is. */
+    public void onApproveDraftButton(ButtonPress press) {
+        Optional<TenantId> tenant = tenants.tenantFor(press.teamId());
+        Optional<UUID> request = Optional.ofNullable(press.value()).flatMap(SlackInteractions::uuid);
+        if (tenant.isEmpty() || request.isEmpty()) {
+            return;
+        }
+        Optional<UserId> user = identities.user(tenant.get(), press.userId());
+        try {
+            if (user.isEmpty()) {
+                throw new NotFoundException("no request " + request.get());
+            }
+            reviewing.approve(tenant.get(), user.get(), request.get());
+        } catch (NotFoundException | ConflictException e) {
+            slack.openModal(press.triggerId(), SlackViews.noLongerOpen());
+            return;
+        }
+        closeDm(tenant.get(), request.get(), press.channelId(), press.messageTs(), "Approved: the draft goes up as it is",
+                false);
+    }
+
+    /** The draft an {@code approve_draft} request carries. The caller checks the request is open and the user's. */
+    private Optional<String> draftToApprove(TenantId tenant, UUID request) {
+        return transactions.inTenant(tenant, tx -> tx.sql("""
+                        select d.answer from hitl_requests h join responses d on d.id = h.draft_response_id
+                        where h.id = ? and h.kind = 'approve_draft'""")
+                .param(request)
+                .query(String.class)
+                .optional());
     }
 
     /** An answer or decline modal was submitted: field errors by block id, empty when it was recorded. */

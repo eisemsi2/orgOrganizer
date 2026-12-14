@@ -106,9 +106,11 @@ class SlackConfiguration {
                 new SlackInteractions.Answering() {
                     @Override
                     public boolean isOpen(TenantId tenant, UserId user, UUID requestId) {
-                        // A question still waiting for this user; reviews have their own flow (ADR-0022).
+                        // A question or a hybrid node's draft (ADR-0023) still waiting for this user; reviews have
+                        // their own flow (ADR-0022).
                         return humans.inbox(tenant, user).stream()
-                                .anyMatch(r -> r.requestId().equals(requestId) && r.kind().equals("answer"));
+                                .anyMatch(r -> r.requestId().equals(requestId)
+                                        && (r.kind().equals("answer") || r.kind().equals("approve_draft")));
                     }
 
                     @Override
