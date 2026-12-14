@@ -89,7 +89,8 @@ nothing is released at the deadline.
 ### 5. Channels
 
 - **REST:**
-  - `GET /inbox` shows `kind: approve_draft`, or `answer` with `hasNotes`.
+  - `GET /inbox` shows `kind: approve_draft`, or `answer` with `hasNotes`; `agentCouldNotDraft` gives the agent's
+    reason when it tried and declined.
   - `GET /inbox/{id}/draft` returns the draft's text and claims with their labels, to the recipient only.
   - `POST /inbox/{id}/approve` accepts `approve_draft` requests as well as reviews.
   - `POST /inbox/{id}/answer` writes or edits the answer, and declines with `declined: true`.

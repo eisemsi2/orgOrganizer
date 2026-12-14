@@ -1274,6 +1274,12 @@ class CaseFlowIT {
         HumanTaskView request = awaitInbox("carol");
 
         assertThat(request.kind()).isEqualTo("answer");
+        assertThat(request.hasNotes()).isTrue();
+        assertThat(humans.draft(org.tenant(), org.user("carol"), request.requestId()))
+                .satisfies(view -> {
+                    assertThat(view.kind()).isEqualTo("answer");
+                    assertThat(view.text()).isEqualTo("The checkout UI is done.");
+                });
         Map<String, Object> notes = draftOf(request.requestId());
         assertThat(notes).containsEntry("status", "draft").containsEntry("produced_by", "hybrid")
                 .containsEntry("answer", "The checkout UI is done.");
@@ -1293,6 +1299,10 @@ class CaseFlowIT {
         HumanTaskView request = awaitInbox("carol");
 
         assertThat(request.kind()).isEqualTo("answer");
+        assertThat(request.hasNotes()).isFalse();
+        assertThat(request.agentCouldNotDraft()).isEqualTo("My charter says nothing about checkout.");
+        assertThatThrownBy(() -> humans.draft(org.tenant(), org.user("carol"), request.requestId()))
+                .isInstanceOf(NotFoundException.class);
         assertThat(org.query("select draft_response_id from hitl_requests where id = ?", request.requestId()))
                 .singleElement().satisfies(row -> assertThat(row.get("draft_response_id")).isNull());
         // The agent's attempt is kept (cost, feedback), but never attached and never sent up.
@@ -1332,6 +1342,28 @@ class CaseFlowIT {
         cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?", CaseLimits.defaults());
 
         assertThat(awaitInbox("carol").kind()).isEqualTo("approve_draft");
+    }
+
+    @Test
+    void theHolderReadsTheDraftWithItsClaimsAndLabels() {
+        UUID caseId = checkoutDraftedAt(2, CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("carol");
+        assertThat(request.hasNotes()).isFalse();
+        assertThat(request.agentCouldNotDraft()).isNull();
+
+        DraftView view = humans.draft(org.tenant(), org.user("carol"), request.requestId());
+
+        assertThat(view.requestId()).isEqualTo(request.requestId());
+        assertThat(view.caseId()).isEqualTo(caseId);
+        assertThat(view.kind()).isEqualTo("approve_draft");
+        assertThat(view.nodeTitle()).isEqualTo("frontend_lead");
+        assertThat(view.question()).isEqualTo("Is checkout ready?");
+        assertThat(view.status()).isEqualTo("pending");
+        assertThat(view.dueAt()).isNotNull();
+        assertThat(view.text()).isEqualTo("The checkout UI is done.");
+        assertThat(view.confidence()).isEqualTo(0.9);
+        assertThat(view.claims()).extracting(DraftView.Claim::text, DraftView.Claim::label, DraftView.Claim::categories)
+                .containsExactly(tuple("The checkout UI is done", "confidential", List.of("hr")));
     }
 
     @Test
@@ -1479,6 +1511,8 @@ class CaseFlowIT {
 
         assertThatThrownBy(() -> humans.approve(org.tenant(), org.user("sam"), request.requestId()))
                 .isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> humans.draft(org.tenant(), org.user("sam"), request.requestId()))
+                .isInstanceOf(NotFoundException.class);
         assertThatThrownBy(() -> humans.answer(org.tenant(), org.user("priya"), request.requestId(), "Mine now.", false))
                 .isInstanceOf(NotFoundException.class);
 
@@ -1487,6 +1521,8 @@ class CaseFlowIT {
         assertThatThrownBy(() -> humans.approve(org.tenant(), org.user("carol"), request.requestId()))
                 .isInstanceOf(ConflictException.class);
         assertThatThrownBy(() -> humans.answer(org.tenant(), org.user("carol"), request.requestId(), "Again.", false))
+                .isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> humans.draft(org.tenant(), org.user("carol"), request.requestId()))
                 .isInstanceOf(ConflictException.class);
     }
 

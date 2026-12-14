@@ -15,6 +15,7 @@ import io.temporal.client.WorkflowNotFoundException;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -37,7 +38,15 @@ public final class HumanTaskService {
 
     public List<HumanTaskView> inbox(TenantId tenant, UserId user) {
         return transactions.inTenant(tenant, tx -> tx.sql("""
-                        select h.id, h.kind, t.case_id, h.task_id, n.title, t.question, h.status, h.due_at, h.created_at
+                        select h.id, h.kind, t.case_id, h.task_id, n.title, t.question, h.status, h.due_at, h.created_at,
+                               h.kind = 'answer' and h.draft_response_id is not null as has_notes,
+                               -- ADR-0023 §4: a hybrid node's agent that declined to draft says why
+                               case when h.kind = 'answer' and h.draft_response_id is null then
+                                   (select d.answer from responses d
+                                    where d.task_id = h.task_id and d.status = 'draft' and d.kind = 'declined'
+                                      and d.produced_by = 'hybrid'
+                                    order by d.version desc limit 1)
+                               end as agent_could_not_draft
                         from hitl_requests h
                         join tasks t on t.id = h.task_id
                         join nodes n on n.id = t.assignee_node_id
@@ -50,7 +59,8 @@ public final class HumanTaskService {
                 .query((rs, row) -> new HumanTaskView(rs.getObject("id", UUID.class), rs.getString("kind"),
                         rs.getObject("case_id", UUID.class),
                         rs.getObject("task_id", UUID.class), rs.getString("title"), rs.getString("question"),
-                        rs.getString("status"), CaseService.instant(rs, "due_at"), CaseService.instant(rs, "created_at")))
+                        rs.getString("status"), CaseService.instant(rs, "due_at"), CaseService.instant(rs, "created_at"),
+                        rs.getBoolean("has_notes"), rs.getString("agent_could_not_draft")))
                 .list());
     }
 
@@ -86,6 +96,43 @@ public final class HumanTaskService {
         } catch (WorkflowNotFoundException e) {
             throw new ConflictException("request " + answer.requestId() + " is no longer open");
         }
+    }
+
+    /** The draft or notes attached to {@code requestId}, for its recipient while it is open (ADR-0023 §5). */
+    public DraftView draft(TenantId tenant, UserId user, UUID requestId) {
+        openQuestion(tenant, user, requestId);
+        return transactions.inTenant(tenant, tx -> {
+            Optional<DraftView> view = tx.sql("""
+                            select h.kind, h.status, h.due_at, h.draft_response_id, t.id as task_id, t.case_id,
+                                   t.question, n.title, d.answer, d.confidence
+                            from hitl_requests h
+                            join tasks t on t.id = h.task_id
+                            join nodes n on n.id = t.assignee_node_id
+                            join responses d on d.id = h.draft_response_id
+                            where h.id = ?""")
+                    .param(requestId)
+                    .query((rs, row) -> new DraftView(requestId, rs.getObject("case_id", UUID.class),
+                            rs.getObject("task_id", UUID.class), rs.getString("title"), rs.getString("question"),
+                            rs.getString("kind"), rs.getString("status"), CaseService.instant(rs, "due_at"),
+                            rs.getString("answer"),
+                            rs.getBigDecimal("confidence") == null ? null : rs.getBigDecimal("confidence").doubleValue(),
+                            List.of()))
+                    .optional();
+            if (view.isEmpty()) {
+                throw new NotFoundException("request " + requestId + " has no draft");
+            }
+            List<DraftView.Claim> claims = tx.sql("""
+                            select c.text, c.label, c.categories from claims c
+                            join hitl_requests h on h.draft_response_id = c.response_id
+                            where h.id = ? order by c.ordinal""")
+                    .param(requestId)
+                    .query((rs, row) -> new DraftView.Claim(rs.getString("text"), rs.getString("label"),
+                            List.of((String[]) rs.getArray("categories").getArray())))
+                    .list();
+            DraftView v = view.get();
+            return new DraftView(v.requestId(), v.caseId(), v.taskId(), v.nodeTitle(), v.question(), v.kind(),
+                    v.status(), v.dueAt(), v.text(), v.confidence(), claims);
+        });
     }
 
     /**
