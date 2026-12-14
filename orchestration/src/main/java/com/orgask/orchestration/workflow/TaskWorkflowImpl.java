@@ -45,7 +45,8 @@ public class TaskWorkflowImpl implements TaskWorkflow {
         RouteResult route = modelActivities.route(input);
         return switch (route.action()) {
             case RouteResult.DELEGATE -> delegate(input, route);
-            case RouteResult.ASK_HUMAN -> askHuman(input, route);
+            case RouteResult.ASK_HUMAN -> askHuman(input, route.requestId(), route.slaMillis());
+            case RouteResult.DRAFT_FOR_HUMAN -> askHuman(input, modelActivities.draftWithAgent(input), route.slaMillis());
             case RouteResult.ANSWER_WITH_AGENT -> modelActivities.answerWithAgent(input);
             case RouteResult.DECLINE -> activities.decline(input, route.reason());
             default -> throw new IllegalStateException("unknown routing action " + route.action());
@@ -62,9 +63,9 @@ public class TaskWorkflowImpl implements TaskWorkflow {
         decisions.add(decision);
     }
 
-    private TaskOutcome askHuman(TaskInput input, RouteResult route) {
-        notifyHuman(input, route.requestId(), false);
-        long sla = route.slaMillis();
+    private TaskOutcome askHuman(TaskInput input, UUID requestId, long slaMillis) {
+        notifyHuman(input, requestId, false);
+        long sla = slaMillis;
         int attempt = 0;
         while (true) {
             Duration wait = Duration.ofMillis(Math.min(sla, millisUntil(input.deadlineEpochMillis())));

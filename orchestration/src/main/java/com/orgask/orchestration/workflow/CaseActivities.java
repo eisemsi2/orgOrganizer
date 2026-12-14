@@ -18,6 +18,13 @@ public interface CaseActivities {
 
     TaskOutcome answerWithAgent(TaskInput input);
 
+    /**
+     * A hybrid node's agent drafts the answer, then the holder's request is created (ADR-0023 §1): to approve the
+     * draft at L2 and above, or to answer with it as notes at L1; a plain question if the agent couldn't draft.
+     * Returns the request's id.
+     */
+    UUID draftWithAgent(TaskInput input);
+
     /** Stores a person's answer; returns null if the answer is not valid (any more) for this task. */
     TaskOutcome recordHumanAnswer(TaskInput input, HumanAnswer answer);
 

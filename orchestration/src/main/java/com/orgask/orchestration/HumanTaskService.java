@@ -42,7 +42,7 @@ public final class HumanTaskService {
                         join tasks t on t.id = h.task_id
                         join nodes n on n.id = t.assignee_node_id
                         where h.recipient_user_id = ? and h.status in ('pending', 'escalated')
-                          and ((h.kind = 'answer' and t.state in ('awaiting_human', 'escalated'))
+                          and ((h.kind in ('answer', 'approve_draft') and t.state in ('awaiting_human', 'escalated'))
                                or (h.kind = 'review' and t.state = 'awaiting_approval'))
                         order by h.created_at, h.id
                         """)

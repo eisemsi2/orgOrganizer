@@ -7,6 +7,7 @@ import com.orgask.authz.SubjectRef;
 import com.orgask.core.SensitivityLabel;
 import com.orgask.core.TenantId;
 import com.orgask.core.Uuid7;
+import com.orgask.graph.BindingKind;
 import com.orgask.graph.GraphNode;
 import com.orgask.graph.NodeBinding;
 import com.orgask.graph.OrgGraphQueries;
@@ -188,10 +189,22 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 }
             }
             case RoutingDecision.AskHuman ask -> {
-                action = RouteResult.ASK_HUMAN;
-                state = "awaiting_human";
                 sla = humanSla(tx, task.assigneeNode(), input);
-                requestId = insertHumanRequest(tx, tenant, task.id(), ask.userId(), sla, "answer", null);
+                NodeBinding binding = graph.binding(tx, task.assigneeNode());
+                if (binding.kind() == BindingKind.HYBRID && binding.autonomyLevel() >= 1) {
+                    // The agent drafts first, outside this transaction; the request comes with the draft (ADR-0023).
+                    action = RouteResult.DRAFT_FOR_HUMAN;
+                    state = "answering_local";
+                    tx.sql("""
+                                    update tasks set routing_decision = jsonb_build_object('recipient', ?::uuid,
+                                            'autonomy_level', ?::int)
+                                    where id = ?""")
+                            .params(ask.userId(), binding.autonomyLevel(), task.id()).update();
+                } else {
+                    action = RouteResult.ASK_HUMAN;
+                    state = "awaiting_human";
+                    requestId = insertHumanRequest(tx, tenant, task.id(), ask.userId(), sla, "answer", null);
+                }
             }
             case RoutingDecision.AnswerWithAgent agent -> {
                 action = RouteResult.ANSWER_WITH_AGENT;
@@ -204,7 +217,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
         }
         tx.sql("""
                         update tasks
-                        set routing_decision = jsonb_build_object('router', ?::text, 'model', ?::text, 'action', ?::text,
+                        set routing_decision = coalesce(routing_decision, '{}') || jsonb_build_object('router', ?::text,
+                                'model', ?::text, 'action', ?::text,
                                 'reason', ?::text, 'sla_ms', ?::bigint, 'usage', jsonb_build_object(
                                 'input_tokens', ?::bigint, 'output_tokens', ?::bigint, 'reasoning_tokens', ?::bigint)),
                             state = ?, updated_at = now()
@@ -408,11 +422,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
             if (existing.isPresent()) {
                 return new Prepared(existing, null);
             }
-            GraphNode node = graph.node(tx, task.assigneeNode()).orElseThrow();
-            NodeBinding binding = graph.binding(tx, node.id());
-            Optional<ProviderConfig> provider = binding.llmProviderId().flatMap(id -> providers.provider(tx, id));
-            return new Prepared(Optional.empty(), new AgentRequest(input.tenantId(), task.caseId(), task.id(), node.id(),
-                    node.title(), graph.charterSummary(tx, node.id()), binding.model(), provider, task.question()));
+            return new Prepared(Optional.empty(), agentRequest(tx, input, task));
         });
         if (prepared.done().isPresent()) {
             return prepared.done().get();
@@ -431,17 +441,87 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     answer.confidence().orElse(null), answer.model().orElse(null));
             recordCost(tx, responseId, answer.usage());
             if (!answer.declined()) {
-                List<ClaimDraft> claims = answer.claims().isEmpty()
-                        ? List.of(new ClaimDraft(answer.text(), SensitivityLabel.INTERNAL, List.of(),
-                                List.of(Map.of("type", "agent", "nodeId", task.assigneeNode().toString())), List.of()))
-                        : answer.claims();
-                insertClaims(tx, tenant, task.graphId(), responseId, claims);
+                insertClaims(tx, tenant, task.graphId(), responseId, agentClaims(task, answer));
             }
             setState(tx, task.id(), answer.declined() ? "declined" : "submitted");
             audit(tx, tenant, "agent", null, task.assigneeNode(), "response.submitted", "response", responseId,
                     Map.of("kind", kind, "producedBy", "agent"));
             return new TaskOutcome(task.id(), kind, responseId);
         });
+    }
+
+    @Override
+    public UUID draftWithAgent(TaskInput input) {
+        TenantId tenant = new TenantId(input.tenantId());
+        record Prepared(Optional<UUID> done, AgentRequest request) {}
+        Prepared prepared = transactions.inTenant(tenant, tx -> {
+            Task task = task(tx, input.taskId());
+            Optional<UUID> existing = firstRequest(tx, task.id());
+            return existing.isPresent() ? new Prepared(existing, null)
+                    : new Prepared(Optional.empty(), agentRequest(tx, input, task));
+        });
+        if (prepared.done().isPresent()) {
+            return prepared.done().get();
+        }
+
+        // The model runs with no transaction open; a retry that finds the request already made returns it.
+        AgentAnswer answer = agents.answer(prepared.request());
+
+        return transactions.inTenant(tenant, tx -> {
+            Task task = lockTask(tx, input.taskId());
+            Optional<UUID> existing = firstRequest(tx, task.id());
+            if (existing.isPresent()) {
+                return existing.get();
+            }
+            record Routed(UUID recipient, int level) {}
+            Routed routed = tx.sql("""
+                            select (routing_decision ->> 'recipient')::uuid as recipient,
+                                   (routing_decision ->> 'autonomy_level')::int as level
+                            from tasks where id = ?""")
+                    .param(task.id())
+                    .query((rs, row) -> new Routed(rs.getObject("recipient", UUID.class), rs.getInt("level")))
+                    .single();
+
+            // Kept even when the agent declined: its cost, and the feedback record (FR-C5). Never sent up as it is.
+            String kind = answer.declined() ? "declined" : "answer";
+            UUID draftId = insertResponse(tx, tenant, task, kind, answer.text(), "hybrid", null,
+                    answer.confidence().orElse(null), answer.model().orElse(null), true);
+            tx.sql("update responses set autonomy_level = ? where id = ?").params(routed.level(), draftId).update();
+            recordCost(tx, draftId, answer.usage());
+            if (!answer.declined()) {
+                insertClaims(tx, tenant, task.graphId(), draftId, agentClaims(task, answer));
+            }
+
+            String requestKind = !answer.declined() && routed.level() >= 2 ? "approve_draft" : "answer";
+            UUID attached = answer.declined() ? null : draftId;
+            UUID requestId = insertHumanRequest(tx, tenant, task.id(), routed.recipient(), task.slaMillis(),
+                    requestKind, attached);
+            setState(tx, task.id(), "awaiting_human");
+            audit(tx, tenant, "agent", null, task.assigneeNode(), "response.drafted", "response", draftId,
+                    Map.of("kind", kind, "autonomyLevel", String.valueOf(routed.level()), "request", requestKind));
+            return requestId;
+        });
+    }
+
+    private AgentRequest agentRequest(JdbcClient tx, TaskInput input, Task task) {
+        GraphNode node = graph.node(tx, task.assigneeNode()).orElseThrow();
+        NodeBinding binding = graph.binding(tx, node.id());
+        Optional<ProviderConfig> provider = binding.llmProviderId().flatMap(id -> providers.provider(tx, id));
+        return new AgentRequest(input.tenantId(), task.caseId(), task.id(), node.id(), node.title(),
+                graph.charterSummary(tx, node.id()), binding.model(), provider, task.question());
+    }
+
+    /** The agent's claims; an answer without any is one internal claim, so every answer carries a label. */
+    private static List<ClaimDraft> agentClaims(Task task, AgentAnswer answer) {
+        return answer.claims().isEmpty()
+                ? List.of(new ClaimDraft(answer.text(), SensitivityLabel.INTERNAL, List.of(),
+                        List.of(Map.of("type", "agent", "nodeId", task.assigneeNode().toString())), List.of()))
+                : answer.claims();
+    }
+
+    private static Optional<UUID> firstRequest(JdbcClient tx, UUID taskId) {
+        return tx.sql("select id from hitl_requests where task_id = ? order by created_at, id limit 1")
+                .param(taskId).query(UUID.class).optional();
     }
 
     // ------------------------------------------------------------------ endings
