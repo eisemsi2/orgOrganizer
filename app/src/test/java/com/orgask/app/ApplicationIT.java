@@ -160,6 +160,40 @@ class ApplicationIT {
     }
 
     @Test
+    void reviewEndpointsAcceptOnlyAReviewSentToTheCaller() throws Exception {   // ADR-0022
+        Org org = Org.seed(jdbc, transactions);
+        awaitTrue(() -> authorizer.check(ObjectRef.of("node", org.salesNode), "ask", SubjectRef.user(org.maya),
+                Consistency.fullyConsistent()), "hierarchy synced");
+        HttpResponse<String> asked = send(as(org, org.maya, HttpRequest.newBuilder(url("/api/v0/cases")))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"originNodeId": "%s", "question": "How is the Q3 pipeline?"}
+                        """.formatted(org.salesNode))));
+        assertThat(asked.statusCode()).as(asked.body()).isEqualTo(202);
+        JsonNode inbox = awaitJson(() -> getJson(org, org.sam, "/api/v0/inbox"), node -> !node.isEmpty(), "sam's inbox");
+        assertThat(inbox.get(0).get("kind").asString()).isEqualTo("answer");
+        String question = inbox.get(0).get("requestId").asString();
+
+        // A question is not a review: sam can't review or decide it.
+        assertThat(send(as(org, org.sam, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/review"))))
+                .statusCode()).isEqualTo(409);
+        assertThat(send(as(org, org.sam, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/approve")))
+                .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(409);
+        HttpResponse<String> empty = send(as(org, org.sam,
+                HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/rewrite")))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"answer\": \" \"}")));
+        assertThat(empty.statusCode()).isEqualTo(400);
+        assertThat(empty.body()).contains("the answer is empty");
+
+        // Someone it wasn't sent to doesn't learn that it exists.
+        assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/review"))))
+                .statusCode()).isEqualTo(404);
+        assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/approve")))
+                .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(404);
+    }
+
+    @Test
     void requestsWithoutIdentityAreRejected() throws Exception {
         assertThat(send(HttpRequest.newBuilder(url("/api/v0/inbox"))).statusCode()).isEqualTo(401);
     }

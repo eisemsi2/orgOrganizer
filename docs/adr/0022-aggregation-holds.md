@@ -98,7 +98,21 @@ can't hold, so its answer is never held.
 **What the reviewer sees.** Only the claims whose source responses they may `view` in SpiceDB.
 - Claims they can't see are not shown and can't be replaced. They go up unreviewed, with a note saying so.
 - Today a node's holder manages its children, so they can view all of them. The check is still made, so that
-  category restrictions (FR-D7) narrow it later without changing this design.
+  category restrictions (FR-D7) narrow it later without changing this design. A reorg during the hold narrows it
+  today: access follows the current hierarchy (`authz/README.md`).
+- **How it's checked** (`ReviewVisibility`). A claim is seen if the reviewer may `view` every response it derives
+  from. A claim that derives from nothing, such as a note, is always seen. SpiceDB is asked fully consistent,
+  outside any database transaction, once per source response.
+- **It's checked twice.** The review view checks it to decide what to show. The `decideHold` activity checks it
+  again when it records the decision, so the decision covers what the reviewer may see at that moment:
+  - **Approve with unseen claims:** a new version goes up: every claim, plus a note ("2 statements went up
+    unreviewed: the reviewer at vp_eng can't see where they come from"). With nothing unseen, the draft itself
+    goes up, as before.
+  - **Rewrite:** the reviewer's statement replaces only the held claims they see, and derives only from those. The
+    unseen ones stay in place, followed by the same note.
+  - **A reviewer who sees no held claim** can't rewrite (409, and the activity refuses it too). They can approve,
+    or let the hold escalate.
+- **The review shows claims, never the merged text,** because that text quotes every claim.
 
 ### 4. Time: the reserved window
 

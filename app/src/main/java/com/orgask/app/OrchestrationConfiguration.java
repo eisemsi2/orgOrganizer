@@ -101,8 +101,8 @@ class OrchestrationConfiguration {
     }
 
     @Bean
-    HumanTaskService humanTaskService(TenantTransactions transactions, WorkflowClient workflows) {
-        return new HumanTaskService(transactions, workflows);
+    HumanTaskService humanTaskService(TenantTransactions transactions, Authorizer authorizer, WorkflowClient workflows) {
+        return new HumanTaskService(transactions, authorizer, workflows);
     }
 
     @Bean

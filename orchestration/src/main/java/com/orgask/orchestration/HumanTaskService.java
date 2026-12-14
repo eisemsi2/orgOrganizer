@@ -1,17 +1,23 @@
 package com.orgask.orchestration;
 
+import com.orgask.authz.Authorizer;
 import com.orgask.core.TenantId;
 import com.orgask.core.UserId;
 import com.orgask.orchestration.hold.HoldDecision;
 import com.orgask.orchestration.workflow.HumanAnswer;
 import com.orgask.orchestration.workflow.ReviewDecision;
+import com.orgask.orchestration.workflow.ReviewVisibility;
 import com.orgask.orchestration.workflow.TaskWorkflow;
 import com.orgask.orchestration.workflow.WorkflowIds;
 import com.orgask.persistence.TenantTransactions;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowNotFoundException;
+import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /** A person's open questions (FR-C1) and their answers, and their decisions on held answers (ADR-0022). */
@@ -21,24 +27,28 @@ public final class HumanTaskService {
 
     private final TenantTransactions transactions;
     private final WorkflowClient workflows;
+    private final ReviewVisibility visibility;
 
-    public HumanTaskService(TenantTransactions transactions, WorkflowClient workflows) {
+    public HumanTaskService(TenantTransactions transactions, Authorizer authorizer, WorkflowClient workflows) {
         this.transactions = Objects.requireNonNull(transactions);
         this.workflows = Objects.requireNonNull(workflows);
+        this.visibility = new ReviewVisibility(authorizer);
     }
 
     public List<HumanTaskView> inbox(TenantId tenant, UserId user) {
         return transactions.inTenant(tenant, tx -> tx.sql("""
-                        select h.id, t.case_id, h.task_id, n.title, t.question, h.status, h.due_at, h.created_at
+                        select h.id, h.kind, t.case_id, h.task_id, n.title, t.question, h.status, h.due_at, h.created_at
                         from hitl_requests h
                         join tasks t on t.id = h.task_id
                         join nodes n on n.id = t.assignee_node_id
                         where h.recipient_user_id = ? and h.status in ('pending', 'escalated')
-                          and t.state in ('awaiting_human', 'escalated')
+                          and ((h.kind = 'answer' and t.state in ('awaiting_human', 'escalated'))
+                               or (h.kind = 'review' and t.state = 'awaiting_approval'))
                         order by h.created_at, h.id
                         """)
                 .param(user.value())
-                .query((rs, row) -> new HumanTaskView(rs.getObject("id", UUID.class), rs.getObject("case_id", UUID.class),
+                .query((rs, row) -> new HumanTaskView(rs.getObject("id", UUID.class), rs.getString("kind"),
+                        rs.getObject("case_id", UUID.class),
                         rs.getObject("task_id", UUID.class), rs.getString("title"), rs.getString("question"),
                         rs.getString("status"), CaseService.instant(rs, "due_at"), CaseService.instant(rs, "created_at")))
                 .list());
@@ -68,6 +78,73 @@ public final class HumanTaskService {
         }
     }
 
+    /**
+     * A held answer as the reviewer of {@code requestId} sees it: only the claims they may view (AC10), with the
+     * model's confidence per conflict.
+     */
+    public ReviewView review(TenantId tenant, UserId user, UUID requestId) {
+        Request request = openReview(tenant, user, requestId);
+        HeldForReview held = transactions.inTenant(tenant, tx -> {
+            HeldForReview row = tx.sql("""
+                            select h.id, h.draft_response_id, h.held_claim_ids, h.window_ends_at, t.case_id, t.question,
+                                   n.title, r.status, r.due_at
+                            from holds h
+                            join tasks t on t.id = h.task_id
+                            join nodes n on n.id = t.assignee_node_id
+                            join hitl_requests r on r.task_id = h.task_id
+                            where r.id = ?""")
+                    .param(requestId)
+                    .query((rs, n) -> new HeldForReview(rs.getObject("id", UUID.class),
+                            rs.getObject("draft_response_id", UUID.class), rs.getObject("case_id", UUID.class), rs.getString("question"), rs.getString("title"),
+                            rs.getString("status"), CaseService.instant(rs, "due_at"),
+                            CaseService.instant(rs, "window_ends_at"),
+                            Set.of((UUID[]) rs.getArray("held_claim_ids").getArray()), List.of(), Map.of()))
+                    .optional()
+                    .orElseThrow(() -> new ConflictException("request " + requestId + " is no longer open"));
+            UUID draftId = row.draftId();
+            Map<UUID, Double> confidence = new HashMap<>();
+            tx.sql("""
+                            select (e ->> 'claim_id')::uuid as claim_id, (e ->> 'confidence')::float8 as confidence
+                            from holds h cross join lateral jsonb_array_elements(h.conflicts) e
+                            where h.id = ?""")
+                    .param(row.holdId())
+                    .query((rs, n) -> confidence.put(rs.getObject("claim_id", UUID.class), rs.getDouble("confidence")))
+                    .list();
+            List<ReviewView.Claim> claims = tx.sql("""
+                            select c.id, c.text, c.label, c.categories,
+                                   array(select e ->> 'title' from jsonb_array_elements(c.sources) e
+                                         where e ->> 'type' = 'node') as titles
+                            from claims c where c.response_id = ? order by c.ordinal""")
+                    .param(draftId)
+                    .query((rs, n) -> {
+                        UUID id = rs.getObject("id", UUID.class);
+                        return new ReviewView.Claim(id, rs.getString("text"), rs.getString("label"),
+                                List.of((String[]) rs.getArray("categories").getArray()),
+                                List.of((String[]) rs.getArray("titles").getArray()), row.heldClaimIds().contains(id),
+                                confidence.get(id));
+                    })
+                    .list();
+            return row.with(claims, ReviewVisibility.sources(tx, draftId));
+        });
+
+        // SpiceDB is asked outside the transaction. The reviewer sees only claims whose sources they may view (AC10).
+        Set<UUID> unseen = visibility.unseen(held.sources(), user.value());
+        List<ReviewView.Claim> seen = held.claims().stream().filter(claim -> !unseen.contains(claim.claimId())).toList();
+        int unseenHeld = (int) unseen.stream().filter(held.heldClaimIds()::contains).count();
+        return new ReviewView(requestId, held.caseId(), request.taskId(), held.nodeTitle(), held.question(),
+                held.status(), held.dueAt(), held.windowEndsAt(), seen, unseenHeld);
+    }
+
+    private record HeldForReview(UUID holdId, UUID draftId, UUID caseId, String question, String nodeTitle, String status,
+            Instant dueAt, Instant windowEndsAt, Set<UUID> heldClaimIds, List<ReviewView.Claim> claims,
+            Map<UUID, Set<UUID>> sources) {
+
+        HeldForReview with(List<ReviewView.Claim> claims, Map<UUID, Set<UUID>> sources) {
+            return new HeldForReview(holdId, draftId, caseId, question, nodeTitle, status, dueAt, windowEndsAt, heldClaimIds,
+                    claims, sources);
+        }
+    }
+
     /** The reviewer approves the held answer as is (ADR-0022 §3). */
     public void approve(TenantId tenant, UserId user, UUID requestId) {
         decide(tenant, user, requestId, ReviewDecision.APPROVE, null);
@@ -81,6 +158,10 @@ public final class HumanTaskService {
         if (text.strip().length() > HoldDecision.Rewrite.MAX_TEXT) {
             throw new IllegalArgumentException("the answer is longer than " + HoldDecision.Rewrite.MAX_TEXT + " characters");
         }
+        if (review(tenant, user, requestId).claims().stream().noneMatch(ReviewView.Claim::held)) {
+            throw new ConflictException("you can't see any of the held statements, so there is nothing to rewrite;"
+                    + " approve to send them up marked as unreviewed");
+        }
         decide(tenant, user, requestId, ReviewDecision.REWRITE, text.strip());
     }
 
@@ -89,17 +170,23 @@ public final class HumanTaskService {
      * when the workflow processes it; a hold that ended in between refuses it there.
      */
     private void decide(TenantId tenant, UserId user, UUID requestId, String decision, String text) {
-        Request request = request(tenant, user, requestId);
-        if (!request.kind().equals("review") || !List.of("pending", "escalated").contains(request.status())
-                || !request.taskState().equals("awaiting_approval")) {
-            throw new ConflictException("request " + requestId + " is no longer open");
-        }
+        Request request = openReview(tenant, user, requestId);
         try {
             workflows.newWorkflowStub(TaskWorkflow.class, WorkflowIds.forTask(request.taskId()))
                     .decide(new ReviewDecision(requestId, user.value(), decision, text));
         } catch (WorkflowNotFoundException e) {
             throw new ConflictException("request " + requestId + " is no longer open");
         }
+    }
+
+    /** A review request sent to this user that is still open; otherwise not found (not theirs) or a conflict. */
+    private Request openReview(TenantId tenant, UserId user, UUID requestId) {
+        Request request = request(tenant, user, requestId);
+        if (!request.kind().equals("review") || !List.of("pending", "escalated").contains(request.status())
+                || !request.taskState().equals("awaiting_approval")) {
+            throw new ConflictException("request " + requestId + " is no longer open");
+        }
+        return request;
     }
 
     private record Request(UUID taskId, UUID recipient, String kind, String status, String taskState) {}

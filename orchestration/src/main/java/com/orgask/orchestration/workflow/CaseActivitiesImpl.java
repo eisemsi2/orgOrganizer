@@ -63,6 +63,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** Database, SpiceDB and notification work of the case workflows. See {@link CaseActivities}. */
@@ -72,6 +73,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
 
     private final TenantTransactions transactions;
     private final Authorizer authorizer;
+    private final ReviewVisibility visibility;
     private final Routers routers;
     private final Aggregators aggregators;
     private final CaseResultNotifier results;
@@ -85,6 +87,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
             Aggregators aggregators, AgentAnswerer agents, HumanTaskNotifier notifier, CaseResultNotifier results) {
         this.transactions = Objects.requireNonNull(transactions);
         this.authorizer = Objects.requireNonNull(authorizer);
+        this.visibility = new ReviewVisibility(authorizer);
         this.routers = Objects.requireNonNull(routers);
         this.aggregators = Objects.requireNonNull(aggregators);
         this.agents = Objects.requireNonNull(agents);
@@ -616,6 +619,21 @@ public final class CaseActivitiesImpl implements CaseActivities {
         if (parsed.isEmpty()) {
             return null;
         }
+        // What the decider may see (AC10). SpiceDB is asked outside the transaction; what a hold holds never changes,
+        // so the answer still fits the hold read again under the lock below.
+        Map<UUID, Set<UUID>> heldSources = transactions.inTenant(tenant, tx -> tx.sql("""
+                                select draft_response_id, held_claim_ids from holds where task_id = ?""")
+                        .param(input.taskId())
+                        .query((rs, row) -> {
+                            Set<UUID> heldIds = Set.of((UUID[]) rs.getArray("held_claim_ids").getArray());
+                            Map<UUID, Set<UUID>> sources = new LinkedHashMap<>(
+                                    ReviewVisibility.sources(tx, rs.getObject("draft_response_id", UUID.class)));
+                            sources.keySet().retainAll(heldIds);
+                            return sources;
+                        })
+                        .optional())
+                .orElse(Map.of());
+        Set<UUID> unseen = visibility.unseen(heldSources, decision.userId());
         return transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
             Optional<OpenHold> hold = openHold(tx, task.id());
@@ -632,6 +650,13 @@ public final class CaseActivitiesImpl implements CaseActivities {
             UUID finalId;
             String kind;
             switch (parsed.get()) {
+                case HoldDecision.Approve approve when !unseen.isEmpty() -> {
+                    // Some held claims the reviewer couldn't see: they go up too, marked as not reviewed.
+                    HeldDraft draft = heldDraft(tx, task, hold.get());
+                    FinalAnswer answer = FinalAnswer.approve(draft, indexes(tx, hold.get(), unseen));
+                    finalId = supersede(tx, tenant, task, hold.get(), answer, approve.reviewer());
+                    kind = answer.kind();
+                }
                 case HoldDecision.Approve approve -> {
                     tx.sql("""
                                     update responses set status = 'submitted', submitted_at = now(), approved_by_user_id = ?
@@ -641,8 +666,12 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     kind = tx.sql("select kind from responses where id = ?").param(finalId).query(String.class).single();
                 }
                 case HoldDecision.Rewrite rewrite -> {
-                    FinalAnswer answer = FinalAnswer.rewrite(heldDraft(tx, task, hold.get()), rewrite.text(),
-                            rewrite.reviewer());
+                    if (unseen.containsAll(hold.get().heldClaimIds())) {
+                        return null;   // nothing they may see to rewrite; HumanTaskService refuses this up front
+                    }
+                    HeldDraft draft = heldDraft(tx, task, hold.get());
+                    FinalAnswer answer = FinalAnswer.rewrite(draft, rewrite.text(), rewrite.reviewer(),
+                            indexes(tx, hold.get(), unseen));
                     finalId = supersede(tx, tenant, task, hold.get(), answer, rewrite.reviewer());
                     kind = answer.kind();
                 }
@@ -700,6 +729,14 @@ public final class CaseActivitiesImpl implements CaseActivities {
                         List.of((UUID[]) rs.getArray("held_claim_ids").getArray()),
                         TimeoutAction.valueOf(rs.getString("on_timeout").toUpperCase(Locale.ROOT))))
                 .optional();
+    }
+
+    /** Indexes into the draft's claims (by ordinal, as {@link #heldDraft} lists them) of the claims in {@code claimIds}. */
+    private static Set<Integer> indexes(JdbcClient tx, OpenHold hold, Set<UUID> claimIds) {
+        List<UUID> ids = tx.sql("select id from claims where response_id = ? order by ordinal")
+                .param(hold.draftId()).query(UUID.class).list();
+        return IntStream.range(0, ids.size()).filter(i -> claimIds.contains(ids.get(i))).boxed()
+                .collect(Collectors.toSet());
     }
 
     /** The draft as {@link FinalAnswer} needs it: its claims with sources and derivation, and the gaps today. */

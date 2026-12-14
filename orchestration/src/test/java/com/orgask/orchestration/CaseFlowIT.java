@@ -80,6 +80,7 @@ class CaseFlowIT {
 
     private TestWorkflowEnvironment temporal;
     private Org org;
+    private AuthzOutboxRelay relay;
     private CaseService cases;
     private HumanTaskService humans;
     private final Queue<HumanTaskNotice> notices = new ConcurrentLinkedQueue<>();
@@ -124,10 +125,8 @@ class CaseFlowIT {
     void start() {
         TenantTransactions transactions = new TenantTransactions(dataSource);
         org = Org.seed(dataSource, transactions);
-        AuthzOutboxRelay relay = new AuthzOutboxRelay(transactions, spiceDb);
-        while (relay.processPending(org.tenant(), 1000).outboxRows() > 0) {
-            // drain
-        }
+        relay = new AuthzOutboxRelay(transactions, spiceDb);
+        syncAuthz();
 
         temporal = TestWorkflowEnvironment.newInstance();
         ModelClients modelClients = new ModelClients(new EnvSecretResolver(Map.of("TEST_LLM_KEY", "sk-test")::get),
@@ -165,7 +164,7 @@ class CaseFlowIT {
             }
         };
         cases = new CaseService(transactions, spiceDb, temporal.getWorkflowClient(), serverClock);
-        humans = new HumanTaskService(transactions, temporal.getWorkflowClient());
+        humans = new HumanTaskService(transactions, spiceDb, temporal.getWorkflowClient());
     }
 
     @AfterEach
@@ -768,6 +767,105 @@ class CaseFlowIT {
     }
 
     @Test
+    void theReviewerSeesTheHeldClaimsAndHowSureTheModelIsThatTheyConflict() {
+        UUID caseId = conflictAtVpEng(CaseLimits.defaults());
+        UUID review = awaitReview(caseId, "priya");
+
+        assertThat(humans.inbox(org.tenant(), org.user("priya"))).singleElement().satisfies(entry -> {
+            assertThat(entry.requestId()).isEqualTo(review);
+            assertThat(entry.kind()).isEqualTo("review");
+            assertThat(entry.nodeTitle()).isEqualTo("vp_eng");
+        });
+
+        // AC1: the question, every held claim with where it comes from, and the confidence on the conflict.
+        ReviewView view = humans.review(org.tenant(), org.user("priya"), review);
+        assertThat(view.caseId()).isEqualTo(caseId);
+        assertThat(view.question()).isEqualTo("Is engineering ready?");
+        assertThat(view.windowEndsAt()).isNotNull();
+        assertThat(view.unseenClaims()).isZero();
+        assertThat(view.claims())
+                .extracting(ReviewView.Claim::text, ReviewView.Claim::held, ReviewView.Claim::confidence)
+                .containsExactly(
+                        tuple("The web app is on track.", true, null),
+                        tuple("Backend has two blockers.", true, null),
+                        tuple("Frontend says on track; backend reports two blockers.", true, 0.8));
+        assertThat(view.claims().get(1).label()).isEqualTo("confidential");
+        assertThat(view.claims().get(1).sources()).containsExactly("backend_bot");
+
+        // Nobody else sees it, not even someone who could guess the id.
+        assertThatThrownBy(() -> humans.review(org.tenant(), org.user("sam"), review))
+                .isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> humans.review(org.tenant(), org.user("maya"), review))
+                .isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    void aReviewerSeesOnlyTheClaimsWhoseAnswersTheyMayViewAndTheRestGoUpUnreviewed() {
+        UUID caseId = conflictAtVpEng(CaseLimits.defaults());
+        UUID review = awaitReview(caseId, "priya");
+        // A reorg while the answer is held: frontend_lead now reports to vp_sales, so priya can't view carol's answer.
+        move("frontend_lead", "vp_sales");
+
+        // AC10: carol's claim and the conflict that cites it are not shown, only counted.
+        ReviewView view = humans.review(org.tenant(), org.user("priya"), review);
+        assertThat(view.claims()).extracting(ReviewView.Claim::text).containsExactly("Backend has two blockers.");
+        assertThat(view.unseenClaims()).isEqualTo(2);
+
+        humans.rewrite(org.tenant(), org.user("priya"), review, "Backend needs another week.");
+
+        // priya's statement replaces only what she saw; the rest goes up as it was, with a note saying so.
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).finalAnswer())
+                .contains("Backend needs another week. (reviewed at vp_eng)")
+                .contains("The web app is on track.")
+                .contains("2 statements went up unreviewed: the reviewer at vp_eng can't see where they come from.");
+        assertThat(vpEng(caseId, """
+                select cardinality(cl.derived_from_claim_ids) as sources, cl.label
+                from responses r join claims cl on cl.response_id = r.id join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ? and r.status = 'submitted'
+                  and cl.text = 'Backend needs another week.'"""))
+                .containsEntry("sources", 1).containsEntry("label", "confidential");
+    }
+
+    @Test
+    void approvingWhatTheReviewerSawSendsTheRestUpMarkedAsUnreviewed() {
+        UUID caseId = conflictAtVpEng(CaseLimits.defaults());
+        UUID review = awaitReview(caseId, "priya");
+        move("frontend_lead", "vp_sales");
+
+        humans.approve(org.tenant(), org.user("priya"), review);
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).finalAnswer())
+                .contains("Frontend says on track; backend reports two blockers.")
+                .contains("2 statements went up unreviewed: the reviewer at vp_eng can't see where they come from.");
+        // Not the draft as it was: a second version with the note, which priya approved.
+        assertThat(vpEng(caseId, """
+                select r.version, r.approved_by_user_id, h.decision
+                from holds h join responses r on r.id = h.final_response_id
+                join tasks t on t.id = h.task_id where t.case_id = ? and t.assignee_node_id = ?"""))
+                .containsEntry("version", 2).containsEntry("approved_by_user_id", org.id("priya"))
+                .containsEntry("decision", "approve");
+    }
+
+    @Test
+    void aReviewerWhoCanSeeNoneOfTheHeldClaimsCanOnlyApprove() {
+        UUID caseId = conflictAtVpEng(CaseLimits.defaults());
+        UUID review = awaitReview(caseId, "priya");
+        move("frontend_lead", "vp_sales");
+        move("backend_bot", "vp_sales");
+
+        assertThat(humans.review(org.tenant(), org.user("priya"), review).claims()).isEmpty();
+        assertThatThrownBy(() -> humans.rewrite(org.tenant(), org.user("priya"), review, "Guessing."))
+                .isInstanceOf(ConflictException.class);
+
+        humans.approve(org.tenant(), org.user("priya"), review);
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).finalAnswer())
+                .contains("3 statements went up unreviewed");
+    }
+
+    @Test
     void onlyTheReviewerCanDecideAndOnlyOnce() {
         UUID caseId = conflictAtVpEng(CaseLimits.defaults());
         UUID review = awaitReview(caseId, "priya");
@@ -855,13 +953,31 @@ class CaseFlowIT {
                 : Map.of("claims", List.of(), "conflicts", List.of());
     }
 
-    /** The open review request {@code person} has for the case, once there is one. */
+    /**
+     * The open review request {@code person} has for the case, once there is one. By then the relay has told SpiceDB
+     * about the children's responses, as the app's relay scheduler does long before a person opens a review.
+     */
     private UUID awaitReview(UUID caseId, String person) {
         String sql = """
                 select h.id from hitl_requests h join tasks t on t.id = h.task_id
                 where t.case_id = ? and h.recipient_user_id = ? and h.kind = 'review' and h.status = 'pending'""";
         await(() -> !org.query(sql, caseId, org.id(person)).isEmpty(), person + "'s review request");
+        syncAuthz();
         return (UUID) org.query(sql, caseId, org.id(person)).getFirst().get("id");
+    }
+
+    /** Applies every pending Postgres change to SpiceDB (the app runs the relay on a schedule). */
+    private void syncAuthz() {
+        while (relay.processPending(org.tenant(), 1000).outboxRows() > 0) {
+            // drain
+        }
+    }
+
+    /** A reorg: {@code node} now reports to {@code parent}, and SpiceDB knows it. */
+    private void move(String node, String parent) {
+        org.run(jdbc -> jdbc.sql("update nodes set parent_id = ? where id = ?").params(org.id(parent), org.id(node))
+                .update());
+        syncAuthz();
     }
 
     /** One row about vp_eng's task: the query takes the case id and the node id. */

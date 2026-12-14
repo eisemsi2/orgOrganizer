@@ -96,6 +96,22 @@ curl -s "${H[@]}" -H "X-OrgAsk-User: $SAM" localhost:8080/api/v0/inbox/$REQUEST/
 curl -s "${H[@]}" -H "X-OrgAsk-User: $MAYA" localhost:8080/api/v0/cases/$CASE
 ```
 
+**Reviews** ([ADR-0022](docs/adr/0022-aggregation-holds.md)): when a human-held node's merged answer has a conflict,
+it waits for that node's holder. It appears in their inbox with `"kind": "review"` (questions have `"kind": "answer"`).
+
+```bash
+# the held answer: the question and the claims you may see, with the model's confidence on each conflict
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" localhost:8080/api/v0/inbox/$REQUEST/review
+# send it up as is…
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" -X POST localhost:8080/api/v0/inbox/$REQUEST/approve
+# …or write what goes up instead of the held claims
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" localhost:8080/api/v0/inbox/$REQUEST/rewrite -d '{"answer": "Backend needs a week."}'
+```
+
+Both return 202. A request that isn't yours is 404; one that already ended (decided, or released at its deadline) is
+409. The review never shows the merged text, only the claims: a claim whose source answers you may not view is
+counted in `unseenClaims`, not shown. It goes up unreviewed, with a note saying so.
+
 How a case runs (routing rules, escalation, deadlines, aggregation) is described in [ADR-0018](docs/adr/0018-case-flow-v0.md).
 
 | Workflow | Runs |
