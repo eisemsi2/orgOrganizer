@@ -1,6 +1,6 @@
 # ADR-0022: Aggregation holds (review before an answer goes up)
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-13
 
 ## Context
