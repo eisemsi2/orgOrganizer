@@ -65,16 +65,26 @@ public final class HumanTaskService {
         if (text.length() > MAX_ANSWER_LENGTH) {
             throw new IllegalArgumentException("the answer is longer than " + MAX_ANSWER_LENGTH + " characters");
         }
+        Request request = openQuestion(tenant, user, requestId);
+        signal(request, new HumanAnswer(requestId, user.value(), text.strip(), declined));
+    }
+
+    /** A question or a draft to approve, sent to this user and still open; otherwise not found or a conflict. */
+    private Request openQuestion(TenantId tenant, UserId user, UUID requestId) {
         Request request = request(tenant, user, requestId);
-        if (!request.kind().equals("answer") || !List.of("pending", "escalated").contains(request.status())
+        if (!List.of("answer", "approve_draft").contains(request.kind())
+                || !List.of("pending", "escalated").contains(request.status())
                 || !List.of("awaiting_human", "escalated").contains(request.taskState())) {
             throw new ConflictException("request " + requestId + " is no longer open");
         }
+        return request;
+    }
+
+    private void signal(Request request, HumanAnswer answer) {
         try {
-            workflows.newWorkflowStub(TaskWorkflow.class, WorkflowIds.forTask(request.taskId()))
-                    .answer(new HumanAnswer(requestId, user.value(), text.strip(), declined));
+            workflows.newWorkflowStub(TaskWorkflow.class, WorkflowIds.forTask(request.taskId())).answer(answer);
         } catch (WorkflowNotFoundException e) {
-            throw new ConflictException("request " + requestId + " is no longer open");
+            throw new ConflictException("request " + answer.requestId() + " is no longer open");
         }
     }
 
@@ -145,9 +155,20 @@ public final class HumanTaskService {
         }
     }
 
-    /** The reviewer approves the held answer as is (ADR-0022 §3). */
+    /**
+     * Sends something up as it is: a held answer under review (ADR-0022 §3), or a hybrid node's draft (ADR-0023 §2).
+     * Notes attached to a question (L1) aren't an answer, so they can't be approved.
+     */
     public void approve(TenantId tenant, UserId user, UUID requestId) {
-        decide(tenant, user, requestId, ReviewDecision.APPROVE, null);
+        Request request = request(tenant, user, requestId);
+        if (request.kind().equals("review")) {
+            decide(tenant, user, requestId, ReviewDecision.APPROVE, null);
+            return;
+        }
+        if (!request.kind().equals("approve_draft")) {
+            throw new ConflictException("request " + requestId + " has no draft to approve");
+        }
+        signal(openQuestion(tenant, user, requestId), HumanAnswer.approval(requestId, user.value()));
     }
 
     /** The reviewer's statement goes up instead of the held claims (ADR-0022 §3). */

@@ -68,8 +68,8 @@ draft claim**:
 - This is deliberately the same at L1 and L2. The person may copy anything they were shown.
 
 **Feedback (FR-C5).** The draft response stays as a `draft` row next to the submitted one, so the pair is the
-feedback record. The audit event `response.submitted` records `draftOutcome`: `approved`, `edited`, `declined` or
-`released`. Agreement metrics come with shadow mode (FR-C6, P1).
+feedback record. The audit event `response.submitted` records `draftOutcome`: `approved`, `edited` (L2), `written` (L1, an
+answer written with notes), `declined` or `released`. Agreement metrics come with shadow mode (FR-C6, P1).
 
 ### 3. When nobody decides
 

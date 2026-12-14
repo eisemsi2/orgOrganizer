@@ -17,6 +17,8 @@ import org.junit.jupiter.api.Test;
  *   <li>{@code task-human-v0.json}: a human task before ADR-0020 made {@code notifyHuman} best effort.
  *   <li>{@code task-delegated-v0.json}: a delegating task before ADR-0022 moved its children's deadline earlier.
  *   <li>{@code task-held-v1.json}: a task whose answer was held (ADR-0022): reviewer reminded, then a rewrite.
+ *   <li>{@code task-hybrid-v1.json}: a hybrid node at L2 (ADR-0023): the agent drafted, the holder was reminded,
+ *       then approved the draft.
  * </ul>
  */
 class WorkflowReplayTest {
@@ -39,6 +41,11 @@ class WorkflowReplayTest {
     @Test
     void aHeldTaskStillReplays() throws Exception {
         WorkflowReplayer.replayWorkflowExecution(history("task-held-v1.json"), TaskWorkflowImpl.class);
+    }
+
+    @Test
+    void aHybridTaskWhoseDraftWasApproved() throws Exception {
+        WorkflowReplayer.replayWorkflowExecution(history("task-hybrid-v1.json"), TaskWorkflowImpl.class);
     }
 
     private static WorkflowExecutionHistory history(String name) throws IOException {
