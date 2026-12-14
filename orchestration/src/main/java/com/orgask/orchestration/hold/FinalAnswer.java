@@ -38,11 +38,25 @@ public record FinalAnswer(String kind, String text, List<ClaimDraft> claims) {
 
     /** The reviewer wrote the answer: their statement replaces the held claims, and the rest stay. */
     public static FinalAnswer rewrite(HeldDraft draft, String reviewerText, UUID reviewer) {
+        return rewrite(draft, reviewerText, reviewer, Set.of());
+    }
+
+    /**
+     * The reviewer wrote the answer for the held claims they could see (AC10).
+     *
+     * @param unseen held claims (indexes) whose sources the reviewer may not view
+     */
+    public static FinalAnswer rewrite(HeldDraft draft, String reviewerText, UUID reviewer, Set<Integer> unseen) {
         Objects.requireNonNull(reviewer, "reviewer");
         if (draft.heldClaims().isEmpty()) {
             throw new IllegalArgumentException("nothing is held, so there is nothing to rewrite");
         }
-        List<ClaimDraft> held = draft.heldClaims().stream().sorted().map(draft.claims()::get).toList();
+        checkUnseen(draft, unseen);
+        List<Integer> replaced = draft.heldClaims().stream().filter(i -> !unseen.contains(i)).sorted().toList();
+        if (replaced.isEmpty()) {
+            throw new IllegalArgumentException("the reviewer can't see any held claim, so there is nothing to rewrite");
+        }
+        List<ClaimDraft> held = replaced.stream().map(draft.claims()::get).toList();
         Set<UUID> derivedFrom = new LinkedHashSet<>();
         Set<String> categories = new LinkedHashSet<>();
         held.forEach(claim -> {
@@ -55,9 +69,50 @@ public record FinalAnswer(String kind, String text, List<ClaimDraft> claims) {
                 List.of(Map.of("type", "human", "userId", reviewer.toString()), node(draft.nodeTitle())),
                 List.copyOf(derivedFrom));
 
-        List<ClaimDraft> claims = new ArrayList<>(kept(draft, notHeld(draft)));
+        // Unseen held claims stay where they were: nobody reviewed them, and the note says so.
+        Set<Integer> keptIndexes = new LinkedHashSet<>(notHeld(draft));
+        keptIndexes.addAll(unseen);
+        List<ClaimDraft> claims = new ArrayList<>(kept(draft, keptIndexes));
         claims.add(reviewed);
-        return new FinalAnswer(draft.kind(), render(claims, draft, null), claims);
+        if (unseen.isEmpty()) {
+            return new FinalAnswer(draft.kind(), render(claims, draft, null), claims);
+        }
+        String note = unseenNote(unseen.size(), draft.nodeTitle());
+        String text = render(claims, draft, note);
+        claims.add(note(note, draft.nodeTitle()));
+        return new FinalAnswer(draft.kind(), text, claims);
+    }
+
+    /**
+     * The reviewer approved what they could see; some held claims they couldn't (AC10). Everything goes up with a
+     * note. With nothing unseen, the draft itself goes up instead, so there is no new version.
+     */
+    public static FinalAnswer approve(HeldDraft draft, Set<Integer> unseen) {
+        checkUnseen(draft, unseen);
+        if (unseen.isEmpty()) {
+            throw new IllegalArgumentException("the reviewer saw every held claim: the draft itself goes up");
+        }
+        String note = unseenNote(unseen.size(), draft.nodeTitle());
+        List<ClaimDraft> claims = new ArrayList<>(draft.claims());
+        claims.add(note(note, draft.nodeTitle()));
+        return new FinalAnswer(draft.kind(), draft.text() + "\n\n" + note, claims);
+    }
+
+    private static void checkUnseen(HeldDraft draft, Set<Integer> unseen) {
+        if (!draft.heldClaims().containsAll(unseen)) {
+            throw new IllegalArgumentException("only held claims can be unseen");
+        }
+    }
+
+    /** Counts, never quotes: the note goes where the unseen claims' readers may not be. */
+    private static String unseenNote(int count, String nodeTitle) {
+        return (count == 1 ? "1 statement" : count + " statements")
+                + " went up unreviewed: the reviewer at " + nodeTitle + " can't see where "
+                + (count == 1 ? "it comes" : "they come") + " from.";
+    }
+
+    private static ClaimDraft note(String text, String nodeTitle) {
+        return new ClaimDraft(text, SensitivityLabel.INTERNAL, List.of(), List.of(node(nodeTitle)), List.of());
     }
 
     /** Nobody decided before the window ended: the timeout action decides what goes up. */
@@ -66,8 +121,7 @@ public record FinalAnswer(String kind, String text, List<ClaimDraft> claims) {
         if (!release.releasesAnswer()) {
             return new FinalAnswer("declined", release.note(), List.of());
         }
-        ClaimDraft note = new ClaimDraft(release.note(), SensitivityLabel.INTERNAL, List.of(),
-                List.of(node(draft.nodeTitle())), List.of());
+        ClaimDraft note = note(release.note(), draft.nodeTitle());
         List<ClaimDraft> claims = new ArrayList<>(kept(draft, release.keptClaims()));
         if (release.keptClaims().size() == draft.claims().size()) {
             // Everything goes up: the text the aggregator wrote, conflicts and gaps included, then the note.

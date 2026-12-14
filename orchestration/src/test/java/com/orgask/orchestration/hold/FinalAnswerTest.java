@@ -92,6 +92,73 @@ class FinalAnswerTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    // ------------------------------------------------------------------ claims the reviewer can't see (AC10)
+
+    /** The reviewer can't view QA's answer: claim 1 cites only QA, the conflict (3) cites QA too. */
+    private static final Set<Integer> QA_UNSEEN = Set.of(1, 3);
+
+    private static final String UNSEEN_NOTE =
+            "2 statements went up unreviewed: the reviewer at vp_eng can't see where they come from.";
+
+    @Test
+    void theReviewersStatementReplacesOnlyTheHeldClaimsTheyCanSee() {
+        FinalAnswer answer = FinalAnswer.rewrite(draft(Optional.empty()), "Frontend is late.", PRIYA, QA_UNSEEN);
+
+        // The claims they can't see go up as they were, in place, followed by the statement and a note.
+        assertThat(answer.claims()).extracting(ClaimDraft::text).containsExactly("Two blockers are open.",
+                "Alice is on call this week.", "Frontend says on track; QA says two blockers are open.",
+                "Frontend is late.", UNSEEN_NOTE);
+        assertThat(answer.text()).isEqualTo("""
+                - Two blockers are open. (qa_lead)
+                - Alice is on call this week. (backend_bot)
+                - Frontend says on track; QA says two blockers are open. (frontend_lead; qa_lead)
+                - Frontend is late. (reviewed at vp_eng)
+
+                %s""".formatted(UNSEEN_NOTE));
+    }
+
+    @Test
+    void theReviewersStatementDerivesOnlyFromWhatTheyCouldSee() {
+        ClaimDraft reviewed = FinalAnswer.rewrite(draft(Optional.empty()), "Frontend is late.", PRIYA, QA_UNSEEN)
+                .claims().get(3);
+
+        assertThat(reviewed.derivedFrom()).containsExactly(FRONTEND);
+        assertThat(reviewed.label()).isEqualTo(SensitivityLabel.INTERNAL);
+        assertThat(reviewed.categories()).isEmpty();
+    }
+
+    @Test
+    void aReviewerWhoCanSeeNoneOfTheHeldClaimsCantRewriteThem() {
+        assertThatThrownBy(() -> FinalAnswer.rewrite(draft(Optional.empty()), "Settled.", PRIYA, Set.of(0, 1, 3)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void approvingWhatTheReviewerCouldSeeSendsEverythingUpAndSaysWhatWasNotReviewed() {
+        FinalAnswer answer = FinalAnswer.approve(draft(Optional.empty()), QA_UNSEEN);
+
+        assertThat(answer.kind()).isEqualTo("answer");
+        assertThat(answer.text()).isEqualTo("(the aggregated text)\n\n" + UNSEEN_NOTE);
+        assertThat(answer.claims().subList(0, 4)).isEqualTo(draft(Optional.empty()).claims());
+        assertThat(answer.claims().getLast()).satisfies(note -> {
+            assertThat(note.text()).isEqualTo(UNSEEN_NOTE);
+            assertThat(note.derivedFrom()).isEmpty();
+            assertThat(note.sources()).containsExactly(Map.of("type", "node", "title", "vp_eng"));
+        });
+    }
+
+    @Test
+    void approvalWithNothingUnseenSendsTheDraftItselfSoThereIsNoNewVersion() {
+        assertThatThrownBy(() -> FinalAnswer.approve(draft(Optional.empty()), Set.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void onlyHeldClaimsCanBeUnseen() {
+        assertThatThrownBy(() -> FinalAnswer.rewrite(draft(Optional.empty()), "Settled.", PRIYA, Set.of(2)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     // ------------------------------------------------------------------ nobody decided
 
     @Test
