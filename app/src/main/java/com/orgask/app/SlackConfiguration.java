@@ -16,6 +16,7 @@ import com.orgask.llm.LlmException;
 import com.orgask.llm.SecretResolver;
 import com.orgask.orchestration.CaseService;
 import com.orgask.orchestration.HumanTaskService;
+import com.orgask.orchestration.ReviewView;
 import com.orgask.orchestration.notify.CaseResultNotifier;
 import com.orgask.orchestration.notify.HumanTaskNotifier;
 import com.orgask.orchestration.notify.LoggingHumanTaskNotifier;
@@ -114,6 +115,22 @@ class SlackConfiguration {
                     public void answer(TenantId tenant, UserId user, UUID requestId, String text,
                             boolean declined) {
                         humans.answer(tenant, user, requestId, text, declined);
+                    }
+                },
+                new SlackInteractions.Reviewing() {
+                    @Override
+                    public ReviewView review(TenantId tenant, UserId user, UUID requestId) {
+                        return humans.review(tenant, user, requestId);
+                    }
+
+                    @Override
+                    public void approve(TenantId tenant, UserId user, UUID requestId) {
+                        humans.approve(tenant, user, requestId);
+                    }
+
+                    @Override
+                    public void rewrite(TenantId tenant, UserId user, UUID requestId, String text) {
+                        humans.rewrite(tenant, user, requestId, text);
                     }
                 });
     }

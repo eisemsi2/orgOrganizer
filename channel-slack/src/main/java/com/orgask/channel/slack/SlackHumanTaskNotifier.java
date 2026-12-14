@@ -5,6 +5,7 @@ import com.orgask.core.UserId;
 import com.orgask.orchestration.notify.HumanTaskNotice;
 import com.orgask.orchestration.notify.HumanTaskNotifier;
 import com.orgask.persistence.TenantTransactions;
+import java.time.OffsetDateTime;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -12,7 +13,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Sends a person their question as a Slack DM with Answer and Decline buttons (FR-C1, ADR-0020). People who can't
+ * Sends a person their question as a Slack DM with Answer and Decline buttons (FR-C1, ADR-0020), or a held answer to
+ * review with Review and Approve buttons (ADR-0022). People who can't
  * be found in Slack, and permanent Slack errors, fall back to {@code fallback}; transient errors are thrown so the
  * activity retries. Delivery is at least once: a first notice whose DM is already recorded isn't posted again, but a
  * post whose recording failed can repeat.
@@ -36,15 +38,20 @@ public final class SlackHumanTaskNotifier implements HumanTaskNotifier {
 
     @Override
     public void notify(HumanTaskNotice notice) {
-        if (notice.review()) {
-            // Review DMs (Approve / Write the answer) come with ADR-0022's Slack unit. Until then a question DM would
-            // ask the reviewer for the wrong thing, so reviews go to the fallback.
-            fallback.notify(notice);
-            return;
-        }
         TenantId tenant = new TenantId(notice.tenantId());
         if (!notice.reminder() && alreadyPosted(tenant, notice.requestId())) {
             return;
+        }
+        SlackMessage message;
+        if (notice.review()) {
+            Optional<ReviewSummary> summary = summary(tenant, notice.requestId());
+            if (summary.isEmpty()) {
+                log.info("Review request {} has no open hold any more; nothing to post", notice.requestId());
+                return;
+            }
+            message = SlackMessages.review(notice, summary.get());
+        } else {
+            message = SlackMessages.question(notice);
         }
         try {
             Optional<String> member = identities.slackUser(tenant, new UserId(notice.recipientUserId()));
@@ -52,7 +59,7 @@ public final class SlackHumanTaskNotifier implements HumanTaskNotifier {
                 fallback.notify(notice);
                 return;
             }
-            MessageRef posted = slack.post(slack.openDm(member.get()), SlackMessages.question(notice), Optional.empty());
+            MessageRef posted = slack.post(slack.openDm(member.get()), message, Optional.empty());
             record(tenant, notice.requestId(), posted);
         } catch (SlackException e) {
             if (e.retryable()) {
@@ -61,6 +68,20 @@ public final class SlackHumanTaskNotifier implements HumanTaskNotifier {
             log.warn("Slack could not deliver request {} ({}); falling back", notice.requestId(), e.getMessage());
             fallback.notify(notice);
         }
+    }
+
+    /** Counts and times of the request's open hold: what the review notice says, without any claim. */
+    private Optional<ReviewSummary> summary(TenantId tenant, UUID requestId) {
+        return transactions.inTenant(tenant, tx -> tx.sql("""
+                        select cardinality(h.held_claim_ids) as held, jsonb_array_length(h.conflicts) as conflicts,
+                               h.on_timeout, h.window_ends_at
+                        from hitl_requests r join holds h on h.task_id = r.task_id
+                        where r.id = ? and h.state in ('held', 'awaiting_review', 'escalated')
+                        """)
+                .param(requestId)
+                .query((rs, row) -> new ReviewSummary(rs.getInt("held"), rs.getInt("conflicts"),
+                        rs.getString("on_timeout"), rs.getObject("window_ends_at", OffsetDateTime.class).toInstant()))
+                .optional());
     }
 
     private boolean alreadyPosted(TenantId tenant, UUID requestId) {

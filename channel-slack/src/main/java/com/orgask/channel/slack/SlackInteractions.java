@@ -12,6 +12,7 @@ import com.orgask.graph.GraphNode;
 import com.orgask.graph.OrgGraphQueries;
 import com.orgask.orchestration.ConflictException;
 import com.orgask.orchestration.NotFoundException;
+import com.orgask.orchestration.ReviewView;
 import com.orgask.persistence.TenantTransactions;
 import java.time.Duration;
 import java.util.List;
@@ -31,6 +32,8 @@ public final class SlackInteractions {
 
     /** Shown when a request was answered, expired or escalated before the person acted. */
     public static final String NO_LONGER_OPEN = "This question is no longer open.";
+    /** Shown when a review was decided, released at its deadline, or escalated before the person acted. */
+    public static final String REVIEW_NO_LONGER_OPEN = "This review is no longer open.";
 
     static final String HELP = "Ask a question at your node: `/orgask <your question>`";
     static final String NOT_SET_UP =
@@ -58,6 +61,15 @@ public final class SlackInteractions {
         void answer(TenantId tenant, UserId user, UUID requestId, String text, boolean declined);
     }
 
+    /** Decides held answers (the app passes {@code HumanTaskService}, ADR-0022). */
+    public interface Reviewing {
+        ReviewView review(TenantId tenant, UserId user, UUID requestId);
+
+        void approve(TenantId tenant, UserId user, UUID requestId);
+
+        void rewrite(TenantId tenant, UserId user, UUID requestId, String text);
+    }
+
     private final WorkspaceTenants tenants;
     private final SlackIdentities identities;
     private final SlackApi slack;
@@ -65,9 +77,11 @@ public final class SlackInteractions {
     private final OrgGraphQueries graph;
     private final Asking asking;
     private final Answering answering;
+    private final Reviewing reviewing;
 
     public SlackInteractions(WorkspaceTenants tenants, SlackIdentities identities, SlackApi slack,
-            TenantTransactions transactions, OrgGraphQueries graph, Asking asking, Answering answering) {
+            TenantTransactions transactions, OrgGraphQueries graph, Asking asking, Answering answering,
+            Reviewing reviewing) {
         this.tenants = Objects.requireNonNull(tenants, "tenants");
         this.identities = Objects.requireNonNull(identities, "identities");
         this.slack = Objects.requireNonNull(slack, "slack");
@@ -75,6 +89,7 @@ public final class SlackInteractions {
         this.graph = Objects.requireNonNull(graph, "graph");
         this.asking = Objects.requireNonNull(asking, "asking");
         this.answering = Objects.requireNonNull(answering, "answering");
+        this.reviewing = Objects.requireNonNull(reviewing, "reviewing");
     }
 
     // ------------------------------------------------------------------ asking
@@ -226,24 +241,104 @@ public final class SlackInteractions {
             return Map.of(field, e.getMessage());
         }
         if (metadata.length == 3) {
-            closeDm(tenant.get(), request.get(), metadata[1], metadata[2], declined ? "Declined" : "Answered");
+            closeDm(tenant.get(), request.get(), metadata[1], metadata[2], declined ? "Declined" : "Answered", false);
         }
         return Map.of();
     }
 
-    /** Replaces the buttons on the question DM. Best effort: the answer is already recorded. */
-    private void closeDm(TenantId tenant, UUID request, String channel, String ts, String outcome) {
-        if (!channel.startsWith("D") || ts.isBlank()) {
+    /** Replaces the buttons on the question or review DM. Best effort: the answer or decision is already recorded. */
+    private void closeDm(TenantId tenant, UUID request, String channel, String ts, String outcome, boolean review) {
+        if (channel == null || ts == null || !channel.startsWith("D") || ts.isBlank()) {
             return;
         }
         question(tenant, request).ifPresent(question -> {
             try {
-                slack.update(new MessageRef(channel, ts),
-                        SlackMessages.handled(question.nodeTitle(), question.text(), outcome));
+                slack.update(new MessageRef(channel, ts), review
+                        ? SlackMessages.reviewHandled(question.nodeTitle(), question.text(), outcome)
+                        : SlackMessages.handled(question.nodeTitle(), question.text(), outcome));
             } catch (SlackException e) {
                 log.warn("Could not update the DM for request {} ({})", request, e.getMessage());
             }
         });
+    }
+
+    // ------------------------------------------------------------------ reviewing (ADR-0022)
+
+    /**
+     * Review was pressed on a review DM: opens the held answer as the reviewer may see it now. The service checks
+     * that the request is theirs and still open, and which claims they may view, within Slack's 3 seconds.
+     */
+    public void onReviewButton(ButtonPress press) {
+        Optional<TenantId> tenant = tenants.tenantFor(press.teamId());
+        Optional<UUID> request = Optional.ofNullable(press.value()).flatMap(SlackInteractions::uuid);
+        if (tenant.isEmpty() || request.isEmpty()) {
+            return;
+        }
+        Optional<ReviewView> review = identities.user(tenant.get(), press.userId()).flatMap(user -> {
+            try {
+                return Optional.of(reviewing.review(tenant.get(), user, request.get()));
+            } catch (NotFoundException | ConflictException e) {
+                return Optional.empty();
+            }
+        });
+        String metadata = request.get() + "|" + press.channelId() + "|" + press.messageTs();
+        slack.openModal(press.triggerId(), review.map(view -> SlackViews.review(metadata, view))
+                .orElseGet(() -> SlackViews.noLongerOpen(REVIEW_NO_LONGER_OPEN)));
+    }
+
+    /** Approve was pressed, and confirmed, on a review DM: the held answer goes up as it is. */
+    public void onApproveButton(ButtonPress press) {
+        Optional<TenantId> tenant = tenants.tenantFor(press.teamId());
+        Optional<UUID> request = Optional.ofNullable(press.value()).flatMap(SlackInteractions::uuid);
+        if (tenant.isEmpty() || request.isEmpty()) {
+            return;
+        }
+        Optional<UserId> user = identities.user(tenant.get(), press.userId());
+        try {
+            if (user.isEmpty()) {
+                throw new NotFoundException("no request " + request.get());
+            }
+            reviewing.approve(tenant.get(), user.get(), request.get());
+        } catch (NotFoundException | ConflictException e) {
+            slack.openModal(press.triggerId(), SlackViews.noLongerOpen(REVIEW_NO_LONGER_OPEN));
+            return;
+        }
+        closeDm(tenant.get(), request.get(), press.channelId(), press.messageTs(), "Approved: it goes up as it is", true);
+    }
+
+    /** The review modal was submitted with the reviewer's answer: field errors by block id, empty when recorded. */
+    public Map<String, String> onReviewSubmitted(ModalSubmission submission) {
+        Optional<TenantId> tenant = tenants.tenantFor(submission.teamId());
+        if (tenant.isEmpty()) {
+            return Map.of();
+        }
+        Optional<UserId> user = identities.user(tenant.get(), submission.userId());
+        if (user.isEmpty()) {
+            return Map.of(SlackViews.REWRITE, NOT_SET_UP);
+        }
+        Optional<String> text = submission.value(SlackViews.REWRITE);
+        if (text.isEmpty()) {
+            return Map.of(SlackViews.REWRITE, "Write the answer, or close this and press Approve.");
+        }
+        if (text.get().length() > MAX_SECTION) {
+            return Map.of(SlackViews.REWRITE, TOO_LONG);
+        }
+        String[] metadata = Optional.ofNullable(submission.privateMetadata()).orElse("").split("\\|", -1);
+        Optional<UUID> request = uuid(metadata[0]);
+        if (request.isEmpty()) {
+            return Map.of(SlackViews.REWRITE, REVIEW_NO_LONGER_OPEN);
+        }
+        try {
+            reviewing.rewrite(tenant.get(), user.get(), request.get(), text.get());
+        } catch (NotFoundException | ConflictException e) {
+            return Map.of(SlackViews.REWRITE, REVIEW_NO_LONGER_OPEN);
+        } catch (IllegalArgumentException e) {
+            return Map.of(SlackViews.REWRITE, e.getMessage());
+        }
+        if (metadata.length == 3) {
+            closeDm(tenant.get(), request.get(), metadata[1], metadata[2], "You wrote the answer", true);
+        }
+        return Map.of();
     }
 
     private record Question(String nodeTitle, String text) {}

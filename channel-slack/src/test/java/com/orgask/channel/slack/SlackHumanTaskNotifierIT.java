@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.orgask.orchestration.notify.HumanTaskNotice;
+import com.slack.api.util.json.GsonFactory;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -76,6 +77,40 @@ class SlackHumanTaskNotifierIT {
         assertThatThrownBy(() -> notifier.notify(notice(false)))
                 .isInstanceOfSatisfying(SlackException.class, e -> assertThat(e.retryable()).isTrue());
         assertThat(fallback).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ reviews (ADR-0022)
+
+    @Test
+    void aReviewArrivesAsANoticeWithReviewAndApproveButtonsButNoClaims() {
+        slack.member(org.member("U1"));
+        org.holdForReview();
+
+        notifier.notify(reviewNotice());
+
+        assertThat(slack.postsTo("D-U1")).singleElement().satisfies(posted -> {
+            assertThat(posted.message().text()).containsIgnoringCase("review").contains("Frontend lead");
+            String blocks = GsonFactory.createSnakeCase().toJson(posted.message().blocks());
+            assertThat(blocks).contains("3 statements held").contains("1 conflict")
+                    .contains(SlackMessages.REVIEW_ACTION).contains(SlackMessages.APPROVE_ACTION);
+        });
+        assertThat(org.delivery()[0]).isEqualTo("slack");
+        assertThat(fallback).isEmpty();
+    }
+
+    @Test
+    void aReviewWhoseHoldIsGoneIsNotPosted() {
+        slack.member(org.member("U1"));   // no hold: it ended before the notice went out
+
+        notifier.notify(reviewNotice());
+
+        assertThat(slack.posts).isEmpty();
+        assertThat(fallback).isEmpty();
+    }
+
+    private HumanTaskNotice reviewNotice() {
+        return new HumanTaskNotice(org.tenant.value(), org.request, org.user, org.caseId, "Frontend lead",
+                "Is the checkout UI ready?", Instant.now().plusSeconds(3600), false, true);
     }
 
     private HumanTaskNotice notice(boolean reminder) {

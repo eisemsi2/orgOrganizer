@@ -8,6 +8,7 @@ import com.slack.api.model.block.ActionsBlock;
 import com.slack.api.model.block.ContextBlock;
 import com.slack.api.model.block.LayoutBlock;
 import com.slack.api.model.block.SectionBlock;
+import com.slack.api.model.block.composition.ConfirmationDialogObject;
 import com.slack.api.model.block.composition.MarkdownTextObject;
 import com.slack.api.model.block.composition.PlainTextObject;
 import com.slack.api.model.block.element.ButtonElement;
@@ -23,6 +24,10 @@ public final class SlackMessages {
     public static final String ANSWER_ACTION = "orgask_answer";
     /** The action id of the button that opens the decline modal; its value is the request id. */
     public static final String DECLINE_ACTION = "orgask_decline";
+    /** The action id of the button that opens the review modal (ADR-0022); its value is the request id. */
+    public static final String REVIEW_ACTION = "orgask_review";
+    /** The action id of the button that approves a held answer as it is; its value is the request id. */
+    public static final String APPROVE_ACTION = "orgask_approve";
     /** At most this many sections of answer text, leaving room under Slack's 50 blocks per message. */
     static final int MAX_ANSWER_SECTIONS = 45;
 
@@ -45,6 +50,61 @@ public final class SlackMessages {
         String text = (notice.reminder() ? "Reminder: question at " : "New question at ") + node + ": "
                 + SlackText.chunks(notice.question(), 2000).stream().findFirst().orElse("");
         return new SlackMessage(text, blocks);
+    }
+
+    /**
+     * A held answer waiting for this reviewer (ADR-0022): the question, how much is held, and the deadlines, with
+     * Review and Approve. It never quotes a claim: what the reviewer may see is checked when they open it, and a DM
+     * stays in Slack after access is gone.
+     */
+    public static SlackMessage review(HumanTaskNotice notice, ReviewSummary summary) {
+        String node = escape(notice.nodeTitle());
+        List<LayoutBlock> blocks = new ArrayList<>();
+        blocks.add(section(notice.reminder()
+                ? "*Reminder:* a review at *" + node + "* is still waiting for your decision."
+                : "*New review* for you at *" + node + "*: the answers to this question disagree."));
+        quoted(notice.question()).forEach(blocks::add);
+        blocks.add(section(count(summary.conflicts(), "conflict") + ", " + count(summary.heldClaims(), "statement")
+                + " held."));
+        blocks.add(context("Please decide by " + date(notice.dueAt()) + ". If nobody decides by "
+                + date(summary.windowEndsAt()) + ", " + ifNobodyDecides(summary.onTimeout()) + "."));
+        String request = notice.requestId().toString();
+        ButtonElement approve = button(APPROVE_ACTION, "Approve", request, null);
+        approve.setConfirm(ConfirmationDialogObject.builder()
+                .title(plain("Approve?"))
+                .text(plain("The answer goes up as it is, with you as its approver."))
+                .confirm(plain("Approve"))
+                .deny(plain("Cancel"))
+                .build());
+        blocks.add(ActionsBlock.builder()
+                .elements(List.of(button(REVIEW_ACTION, "Review", request, "primary"), approve))
+                .build());
+        String text = (notice.reminder() ? "Reminder: review at " : "New review at ") + node + ": "
+                + SlackText.chunks(notice.question(), 2000).stream().findFirst().orElse("");
+        return new SlackMessage(text, blocks);
+    }
+
+    /** The review message after it was decided: the question, and what happened instead of buttons. */
+    public static SlackMessage reviewHandled(String nodeTitle, String question, String outcome) {
+        String node = escape(nodeTitle);
+        List<LayoutBlock> blocks = new ArrayList<>();
+        blocks.add(section("Review at *" + node + "*:"));
+        quoted(question).forEach(blocks::add);
+        blocks.add(context("*" + escape(outcome) + "*"));
+        return new SlackMessage(escape(outcome) + ": review at " + node, blocks);
+    }
+
+    private static String ifNobodyDecides(String onTimeout) {
+        return switch (onTimeout) {
+            case "release_marked" -> "it goes up marked as not reviewed";
+            case "withhold_held" -> "the held statements are withheld and the rest goes up";
+            case "withhold_all" -> "nothing goes up";
+            default -> "its timeout action applies";
+        };
+    }
+
+    private static String count(int n, String unit) {
+        return n + " " + unit + (n == 1 ? "" : "s");
     }
 
     /** The question message after it was handled: the question, and a line saying what happened instead of buttons. */
@@ -117,6 +177,10 @@ public final class SlackMessages {
     /** Verbatim: Slack does not auto-link URLs or channel names, or parse bare mentions, in this text. */
     private static MarkdownTextObject markdown(String mrkdwn) {
         return MarkdownTextObject.builder().text(mrkdwn).verbatim(true).build();
+    }
+
+    private static PlainTextObject plain(String text) {
+        return PlainTextObject.builder().text(text).emoji(false).build();
     }
 
     private static ButtonElement button(String actionId, String label, String value, String style) {

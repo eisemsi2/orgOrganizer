@@ -3,6 +3,7 @@ package com.orgask.channel.slack;
 import static com.orgask.channel.slack.SlackText.MAX_SECTION;
 
 import com.orgask.graph.GraphNode;
+import com.orgask.orchestration.ReviewView;
 import com.slack.api.model.block.ContextBlock;
 import com.slack.api.model.block.InputBlock;
 import com.slack.api.model.block.LayoutBlock;
@@ -26,11 +27,15 @@ public final class SlackViews {
     public static final String ASK_CALLBACK = "orgask_ask";
     public static final String ANSWER_CALLBACK = "orgask_answer";
     public static final String DECLINE_CALLBACK = "orgask_decline";
+    public static final String REVIEW_CALLBACK = "orgask_review";
+    public static final String REWRITE = "rewrite";
     public static final String NODE = "node";
     public static final String QUESTION = "question";
     public static final String ANSWER = "answer";
     public static final String REASON = "reason";
     public static final String WITHIN = "within";
+    /** At most this many claims in the review modal: two blocks each, well under Slack's 100 blocks per view. */
+    static final int MAX_REVIEW_CLAIMS = 25;
     /** Slack shows at most 100 options in a static select. */
     static final int MAX_OPTIONS = 100;
 
@@ -102,12 +107,83 @@ public final class SlackViews {
                 question);
     }
 
+    /** A held answer as its reviewer may see it, with a field to write the answer (ADR-0022). */
+    public static View review(String metadata, ReviewView review) {
+        List<LayoutBlock> blocks = new ArrayList<>();
+        blocks.add(SectionBlock.builder()
+                .text(markdown("Question at *" + SlackText.escape(review.nodeTitle()) + "*:")).build());
+        SlackText.chunks(review.question(), MAX_SECTION).stream().limit(5)
+                .forEach(chunk -> blocks.add(SectionBlock.builder().text(markdown(chunk)).build()));
+        // Held claims first: they're what the decision is about.
+        List<ReviewView.Claim> claims = review.claims().stream()
+                .sorted(java.util.Comparator.comparing(claim -> !claim.held())).toList();
+        for (ReviewView.Claim claim : claims.subList(0, Math.min(claims.size(), MAX_REVIEW_CLAIMS))) {
+            String lead = claim.confidence() != null
+                    ? "⚠ *Conflict* (" + Math.round(claim.confidence() * 100) + "% sure): "
+                    : "• ";
+            String cut = " _… (cut: the web inbox shows all of it)_";
+            List<String> chunks = SlackText.chunks(claim.text(), MAX_SECTION - lead.length() - cut.length());
+            blocks.add(SectionBlock.builder()
+                    .text(markdown(lead + chunks.getFirst() + (chunks.size() > 1 ? cut : ""))).build());
+            blocks.add(ContextBlock.builder().elements(List.of(markdown(about(claim)))).build());
+        }
+        if (claims.size() > MAX_REVIEW_CLAIMS) {
+            blocks.add(context("_" + (claims.size() - MAX_REVIEW_CLAIMS) + " more statements aren't shown here; "
+                    + "the web inbox lists them all._"));
+        }
+        if (review.unseenClaims() > 0) {
+            blocks.add(context(review.unseenClaims() == 1
+                    ? "1 held statement isn't shown: you may not see the answer it comes from. It goes up unreviewed, with a note."
+                    : review.unseenClaims() + " held statements aren't shown: you may not see the answers they come "
+                            + "from. They go up unreviewed, with a note."));
+        }
+        if (review.claims().stream().noneMatch(ReviewView.Claim::held)) {
+            blocks.add(context("There is nothing here for you to rewrite. Close this and press *Approve* to send it "
+                    + "up marked as not reviewed, or let it escalate."));
+            return View.builder().type("modal").callbackId(REVIEW_CALLBACK).privateMetadata(metadata)
+                    .title(ViewTitle.builder().type("plain_text").text("Review").build())
+                    .close(ViewClose.builder().type("plain_text").text("Close").build())
+                    .blocks(blocks).build();
+        }
+        blocks.add(InputBlock.builder().blockId(REWRITE).label(plain("Write the answer"))
+                .element(PlainTextInputElement.builder().actionId(REWRITE).multiline(true).maxLength(MAX_SECTION).build())
+                .build());
+        blocks.add(context("It replaces the held statements you see and goes up with your name on it. To send the "
+                + "answer up as it is, close this and press *Approve*."));
+        return modal(REVIEW_CALLBACK, "Review", "Send answer", metadata, blocks);
+    }
+
+    /** Where a claim comes from, its label, its categories, and whether the decision covers it. */
+    private static String about(ReviewView.Claim claim) {
+        List<String> parts = new ArrayList<>();
+        if (!claim.sources().isEmpty()) {
+            parts.add(SlackText.escape(String.join("; ", claim.sources())));
+        }
+        parts.add(SlackText.escape(claim.label()));
+        if (!claim.categories().isEmpty()) {
+            parts.add(SlackText.escape(String.join(", ", claim.categories())));
+        }
+        if (!claim.held()) {
+            parts.add("not held: goes up as it is");
+        }
+        return String.join(" · ", parts);
+    }
+
     /** A request that can no longer be answered. */
     public static View noLongerOpen() {
+        return noLongerOpen(SlackInteractions.NO_LONGER_OPEN);
+    }
+
+    /** A request that can no longer be acted on, saying so. */
+    public static View noLongerOpen(String text) {
         return View.builder().type("modal").title(ViewTitle.builder().type("plain_text").text("OrgAsk").build())
                 .close(ViewClose.builder().type("plain_text").text("Close").build())
-                .blocks(List.of(SectionBlock.builder().text(markdown(SlackInteractions.NO_LONGER_OPEN)).build()))
+                .blocks(List.of(SectionBlock.builder().text(markdown(text)).build()))
                 .build();
+    }
+
+    private static ContextBlock context(String mrkdwn) {
+        return ContextBlock.builder().elements(List.of(markdown(mrkdwn))).build();
     }
 
     private static View reply(String callback, String title, String submit, String input, String label, String metadata,

@@ -10,12 +10,14 @@ import com.orgask.core.UserId;
 import com.orgask.graph.OrgGraphQueries;
 import com.orgask.orchestration.ConflictException;
 import com.orgask.orchestration.NotFoundException;
+import com.orgask.orchestration.ReviewView;
 import com.slack.api.model.block.ActionsBlock;
 import com.slack.api.model.block.InputBlock;
 import com.slack.api.model.block.element.StaticSelectElement;
 import com.slack.api.model.view.View;
 import com.slack.api.util.json.GsonFactory;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -37,6 +39,9 @@ class SlackInteractionsIT {
     private final Set<UUID> open = new HashSet<>();
     private RuntimeException askFailure;
     private RuntimeException answerFailure;
+    /** Reviews the fake service treats as open for the fixture user, and the decisions it received. */
+    private final Set<UUID> openReviews = new HashSet<>();
+    private final List<String> decisions = new ArrayList<>();
 
     private record Asked(TenantId tenant, UserId asker, UUID node, String question, Optional<Duration> within,
             Map<String, String> channelRef) {}
@@ -78,6 +83,37 @@ class SlackInteractionsIT {
                         throw new NotFoundException("no request " + requestId);   // as HumanTaskService does
                     }
                     answers.add(new Answered(user, requestId, text, declined));
+                }
+            },
+            new SlackInteractions.Reviewing() {
+                @Override
+                public ReviewView review(TenantId tenant, UserId user, UUID requestId) {
+                    requireOpenReview(user, requestId);
+                    return new ReviewView(requestId, org.caseId, org.task, "Frontend lead", "Is the checkout UI ready?",
+                            "pending", Instant.now(), Instant.now(), List.of(new ReviewView.Claim(UUID.randomUUID(),
+                                    "Checkout ships Friday.", "internal", List.of(), List.of("qa"), true, null)), 0);
+                }
+
+                @Override
+                public void approve(TenantId tenant, UserId user, UUID requestId) {
+                    requireOpenReview(user, requestId);
+                    decisions.add("approve");
+                }
+
+                @Override
+                public void rewrite(TenantId tenant, UserId user, UUID requestId, String text) {
+                    requireOpenReview(user, requestId);
+                    decisions.add("rewrite: " + text);
+                }
+
+                /** As HumanTaskService does: someone else's request doesn't exist, a decided one is a conflict. */
+                private void requireOpenReview(UserId user, UUID requestId) {
+                    if (!user.value().equals(org.user)) {
+                        throw new NotFoundException("no request " + requestId);
+                    }
+                    if (!openReviews.contains(requestId)) {
+                        throw new ConflictException("request " + requestId + " is no longer open");
+                    }
                 }
             });
 
@@ -298,6 +334,80 @@ class SlackInteractionsIT {
 
         assertThat(slackUi.onReplySubmitted(answerSubmission(org.workspace, "U1", "  "))).containsKey(SlackViews.ANSWER);
         assertThat(answers).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ reviews (ADR-0022 AC16)
+
+    @Test
+    void reviewOpensTheHeldAnswerAndWritingTheAnswerRecordsItAndClosesTheDm() {
+        slack.member(org.member("U1"));
+        openReviews.add(org.request);
+
+        slackUi.onReviewButton(press("U1"));
+        View modal = slack.modals.getFirst();
+        assertThat(modal.getCallbackId()).isEqualTo(SlackViews.REVIEW_CALLBACK);
+        assertThat(json(modal)).contains("Checkout ships Friday.");
+
+        Map<String, String> errors = slackUi.onReviewSubmitted(new ModalSubmission(org.workspace, "U1",
+                SlackViews.REVIEW_CALLBACK, modal.getPrivateMetadata(), Map.of(SlackViews.REWRITE, " Ships Monday. ")));
+
+        assertThat(errors).isEmpty();
+        assertThat(decisions).containsExactly("rewrite: Ships Monday.");
+        SlackMessage closed = slack.updates.get(new MessageRef("D-U1", "1700000000.000100"));
+        assertThat(closed.text()).contains("You wrote the answer");
+        assertThat(closed.blocks()).noneMatch(ActionsBlock.class::isInstance);
+    }
+
+    @Test
+    void approveFromTheDmRecordsItAndClosesTheDm() {
+        slack.member(org.member("U1"));
+        openReviews.add(org.request);
+
+        slackUi.onApproveButton(press("U1"));
+
+        assertThat(decisions).containsExactly("approve");
+        assertThat(slack.modals).isEmpty();
+        assertThat(slack.updates.get(new MessageRef("D-U1", "1700000000.000100")).text()).contains("Approved");
+    }
+
+    @Test
+    void aReviewThatIsNoLongerOpenSaysSoAndRecordsNothing() {
+        slack.member(org.member("U1"));
+
+        slackUi.onReviewButton(press("U1"));
+        slackUi.onApproveButton(press("U1"));
+        Map<String, String> errors = slackUi.onReviewSubmitted(new ModalSubmission(org.workspace, "U1",
+                SlackViews.REVIEW_CALLBACK, org.request + "|D-U1|1700000000.000100", Map.of(SlackViews.REWRITE, "Late.")));
+
+        assertThat(slack.modals).hasSize(2).allSatisfy(modal ->
+                assertThat(json(modal)).contains(SlackInteractions.REVIEW_NO_LONGER_OPEN));
+        assertThat(errors).containsEntry(SlackViews.REWRITE, SlackInteractions.REVIEW_NO_LONGER_OPEN);
+        assertThat(decisions).isEmpty();
+        assertThat(slack.updates).isEmpty();
+    }
+
+    @Test
+    void someoneElseCannotDecideAnotherPersonsReview() {
+        org.otherUser("dana@acme.test");
+        slack.member(new SlackUser("U2", org.workspace, Optional.of("dana@acme.test"), false, false, false));
+        openReviews.add(org.request);
+
+        slackUi.onApproveButton(press("U2"));
+        slackUi.onReviewSubmitted(new ModalSubmission(org.workspace, "U2", SlackViews.REVIEW_CALLBACK,
+                org.request + "|D-U1|1700000000.000100", Map.of(SlackViews.REWRITE, "Hijacked.")));
+
+        assertThat(decisions).isEmpty();
+        assertThat(slack.updates).isEmpty();
+    }
+
+    @Test
+    void anEmptyRewriteIsAFieldError() {
+        slack.member(org.member("U1"));
+        openReviews.add(org.request);
+
+        assertThat(slackUi.onReviewSubmitted(new ModalSubmission(org.workspace, "U1", SlackViews.REVIEW_CALLBACK,
+                org.request + "|D-U1|1700000000.000100", Map.of(SlackViews.REWRITE, "  ")))).containsKey(SlackViews.REWRITE);
+        assertThat(decisions).isEmpty();
     }
 
     // ------------------------------------------------------------------ helpers

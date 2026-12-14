@@ -113,6 +113,55 @@ class SlackMessagesTest {
 
     // ------------------------------------------------------------------ helpers
 
+    // ------------------------------------------------------------------ reviews (ADR-0022)
+
+    private static final Instant WINDOW = Instant.parse("2026-12-12T18:00:00Z");
+
+    @Test
+    void aReviewNoticeCountsWhatIsHeldButQuotesNoneOfItAndOffersReviewAndApprove() {
+        SlackMessage message = SlackMessages.review(review(false), new ReviewSummary(3, 1, "release_marked", WINDOW));
+
+        String json = json(message.blocks());
+        assertThat(json).contains("vp_eng").contains("Is engineering ready?")
+                .contains("1 conflict").contains("3 statements held")
+                .contains("<!date^" + DUE.getEpochSecond() + "^").contains("<!date^" + WINDOW.getEpochSecond() + "^")
+                .contains("goes up marked as not reviewed")
+                .contains("\"action_id\":\"" + SlackMessages.REVIEW_ACTION + "\"")
+                .contains("\"action_id\":\"" + SlackMessages.APPROVE_ACTION + "\"")
+                .contains("\"value\":\"" + REQUEST + "\"");
+        assertThat(message.text()).contains("review").contains("vp_eng");
+    }
+
+    @Test
+    void approvingFromTheDmAsksForConfirmationFirst() {
+        ActionsBlock actions = (ActionsBlock) SlackMessages.review(review(false),
+                new ReviewSummary(3, 1, "release_marked", WINDOW)).blocks().getLast();
+        assertThat(json(List.of(actions))).contains("\"confirm\"").contains("as it is");
+    }
+
+    @Test
+    void aReviewNoticeSaysWhatHappensIfNobodyDecides() {
+        assertThat(json(SlackMessages.review(review(false), new ReviewSummary(2, 2, "withhold_held", WINDOW)).blocks()))
+                .contains("2 conflicts").contains("2 statements held").contains("the held statements are withheld");
+        assertThat(json(SlackMessages.review(review(false), new ReviewSummary(1, 1, "withhold_all", WINDOW)).blocks()))
+                .contains("1 statement held").contains("nothing goes up");
+        assertThat(SlackMessages.review(review(true), new ReviewSummary(1, 1, "withhold_all", WINDOW)).text())
+                .containsIgnoringCase("reminder");
+    }
+
+    @Test
+    void aDecidedReviewHasNoButtonsAndSaysWhatHappened() {
+        SlackMessage handled = SlackMessages.reviewHandled("vp_eng", "Ready? <!here>", "Approved");
+
+        assertThat(handled.blocks()).noneMatch(ActionsBlock.class::isInstance);
+        assertThat(json(handled.blocks())).contains("Approved").contains("&lt;!here&gt;");
+    }
+
+    private static HumanTaskNotice review(boolean reminder) {
+        return new HumanTaskNotice(UUID.randomUUID(), REQUEST, UUID.randomUUID(), UUID.randomUUID(), "vp_eng",
+                "Is engineering ready?", DUE, reminder, true);
+    }
+
     private static HumanTaskNotice notice(String node, String question, boolean reminder) {
         return new HumanTaskNotice(UUID.randomUUID(), REQUEST, UUID.randomUUID(), UUID.randomUUID(), node, question, DUE,
                 reminder);

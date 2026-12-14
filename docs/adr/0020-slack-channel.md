@@ -91,6 +91,8 @@ can't type replies that would go nowhere.
   produce a duplicate. That's the "at least once" the seam already documents.
 - A recipient with no Slack account found falls back to the log, as today, and the web inbox still works.
 - **Answer** opens a modal with a multi-line input of at most 3000 characters. **Decline** opens one with a reason.
+- *Held answers* ([ADR-0022](0022-aggregation-holds.md) §8) arrive as a review DM with **Review** and **Approve**
+  buttons, and are handled the same way: a modal for the text, then the DM is edited to say what happened.
   Submitting calls `HumanTaskService.answer(tenant, user, requestId, text, declined)`, which already checks that the
   caller is the recipient and that the request is still pending. The DM is then edited: the buttons are replaced by
   "Answered" or "Declined". A request that is no longer open shows "This question is no longer open", and nothing

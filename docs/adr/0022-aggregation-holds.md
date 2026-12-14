@@ -225,8 +225,22 @@ delegate → aggregate ─ no hold ───────────────
 - **Decisions** arrive as the `decide` signal (`ReviewDecision`). `HumanTaskService.approve` / `rewrite` check that
   the caller is the recipient of an open review request. The `decideHold` activity checks again under a lock, so a
   decision racing the window's end is refused if the hold was released first (AC9).
-- **Review notices** carry `review = true`. Until the Slack review DM exists, the Slack notifier sends them to its
-  fallback (the log), so nobody gets a question DM for a review.
+- **Review notices** carry `review = true`. In Slack (`SlackHumanTaskNotifier`) a review is a DM with **Review**
+  and **Approve** buttons, chosen by the user over listing the claims in the DM:
+  - **The DM quotes no claim.** It shows the node, the question, the counts ("1 conflict, 3 statements held"), the
+    SLA, and what happens if nobody decides by the window's end. Two reasons:
+    - The DM goes out seconds after the hold starts. The authz relay (every 2s) may not yet have told SpiceDB about
+      the children's answers, so a claim list built then could be incomplete.
+    - A DM stays in Slack after the reviewer's access is gone, such as after a reorg.
+  - **Review** opens a modal built at click time from `HumanTaskService.review`. It shows the claims the reviewer
+    may see, held ones first, each with its sources, label and categories, and the conflicts with the model's
+    confidence. It counts the held claims they may not see, and has a **Write the answer** field.
+    - If no held claim is in sight, there's no field, only a pointer to Approve.
+    - It lists at most 25 claims. A claim longer than one Slack section is cut, with a pointer to the web inbox.
+  - **Approve** asks for confirmation first, because the answer goes up with the reviewer as its approver.
+  - Either decision replaces the buttons with what happened. A review that ended meanwhile shows "This review is no
+    longer open." Someone the request wasn't sent to gets the same message, so nothing tells them it exists.
+  - A notice whose hold already ended isn't posted.
 - **Versioning:** the new step sits behind `Workflow.getVersion("aggregation-holds", …)`. Cases started before it
   replay their recorded path, which has no holds.
 - **The model call stays outside DB transactions,** and decisions arrive as signals, as human answers do today.
@@ -295,9 +309,10 @@ delegate → aggregate ─ no hold ───────────────
     ask from Slack with "Answer within: 7 days", **then** the case timeout is 7 days.
 15. **Given** the model reports two contradicting claims, **then** they stay separate claims, and the conflict
     cites both, with a confidence between 0 and 1.
-16. **Given** a held answer from a Slack-connected node, **then** the reviewer gets a DM with the claims and
-    confidence, an "Approve" button and a "Write the answer" button that opens a modal. The asker's thread gets
-    the final answer once it's released.
+16. **Given** a held answer whose reviewer is linked to Slack, **then** they get a DM with the question, how much
+    is held and the deadlines (no claim text), a "Review" button and an "Approve" button. "Review" opens a modal
+    with the claims they may see and the confidence per conflict, plus a field to write the answer. The asker's
+    thread gets the final answer once the hold ends.
 
 ## Consequences
 
