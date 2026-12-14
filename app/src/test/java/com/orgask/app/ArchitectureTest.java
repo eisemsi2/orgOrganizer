@@ -37,9 +37,10 @@ class ArchitectureTest {
     @ArchTest
     static final ArchRule orchestrationApiIsFreeOfTemporalExceptWiring = noClasses()
             .that().resideInAnyPackage("..orchestration.routing..", "..orchestration.aggregation..",
-                    "..orchestration.agents..", "..orchestration.notify..", "..orchestration.hold..")
+                    "..orchestration.agents..", "..orchestration.notify..", "..orchestration.hold..",
+                    "..orchestration.draft..")
             .should().dependOnClassesThat().resideInAnyPackage("io.temporal..", "..orchestration.workflow..")
-            .because("routing, aggregation, agents, notifiers and holds are plain code, testable without Temporal");
+            .because("routing, aggregation, agents, notifiers, holds and drafts are plain code, testable without Temporal");
 
     @ArchTest
     static final ArchRule graphReadModelDependsOnNoOtherModule = noClasses()
