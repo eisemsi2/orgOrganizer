@@ -93,7 +93,7 @@ nothing is released at the deadline.
     reason when it tried and declined.
   - `GET /inbox/{id}/draft` returns the draft's text and claims with their labels, to the recipient only.
   - `POST /inbox/{id}/approve` accepts `approve_draft` requests as well as reviews.
-  - `POST /inbox/{id}/answer` writes or edits the answer, and declines with `declined: true`.
+  - `POST /inbox/{id}/answer` writes or edits the answer, and declines with `"decline": true`.
 - **Slack:** the DM shows the question and the draft (or notes), cut to fit, since the holder may always see their
   own node's draft:
   - **L2:** *Approve* (with a confirm dialog), *Edit* (a modal prefilled with the draft) and *Decline*.
