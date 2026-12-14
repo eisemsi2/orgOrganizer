@@ -46,6 +46,7 @@ Background reading: [docs/authorization-and-privacy.md](../docs/authorization-an
 | `view_structure` | Know it exists, read its charter | `view_content` + all tenant members for canonical nodes |
 | `edit` | Change charter, binding, children | `manage` + tenant admins (canonical only) |
 | `ask` | A user may send a question directly here | `manage` + operators of nodes that may consult it |
+| `configure` | Change how the node works in a case: its hold policy ([ADR-0022](../docs/adr/0022-aggregation-holds.md)) | `manage` (no admins: when answers wait for review is authority, not structure) |
 | `accept_task_from` | **Node→node**: a node may hand this node a task during a case | any ancestor node; nodes that may consult it |
 
 ### case / task / response

@@ -2,6 +2,7 @@ package com.orgask.app;
 
 import com.orgask.authz.Authorizer;
 import com.orgask.orchestration.CaseService;
+import com.orgask.orchestration.HoldPolicyService;
 import com.orgask.orchestration.HumanTaskService;
 import com.orgask.orchestration.agents.AgentAnswerer;
 import com.orgask.orchestration.agents.LlmAgentAnswerer;
@@ -98,6 +99,11 @@ class OrchestrationConfiguration {
     @Bean
     CaseService caseService(TenantTransactions transactions, Authorizer authorizer, WorkflowClient workflows, Clock clock) {
         return new CaseService(transactions, authorizer, workflows, clock);
+    }
+
+    @Bean
+    HoldPolicyService holdPolicyService(TenantTransactions transactions, Authorizer authorizer) {
+        return new HoldPolicyService(transactions, authorizer);
     }
 
     @Bean

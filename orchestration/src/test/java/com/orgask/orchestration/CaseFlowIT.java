@@ -83,6 +83,7 @@ class CaseFlowIT {
     private AuthzOutboxRelay relay;
     private CaseService cases;
     private HumanTaskService humans;
+    private HoldPolicyService policies;
     private final Queue<HumanTaskNotice> notices = new ConcurrentLinkedQueue<>();
     /** When set, every notification fails (ADR-0020 AC15). */
     private volatile boolean failNotices;
@@ -165,6 +166,7 @@ class CaseFlowIT {
         };
         cases = new CaseService(transactions, spiceDb, temporal.getWorkflowClient(), serverClock);
         humans = new HumanTaskService(transactions, spiceDb, temporal.getWorkflowClient());
+        policies = new HoldPolicyService(transactions, spiceDb);
     }
 
     @AfterEach
@@ -983,6 +985,89 @@ class CaseFlowIT {
     /** One row about vp_eng's task: the query takes the case id and the node id. */
     private Map<String, Object> vpEng(UUID caseId, String sql) {
         return org.query(sql, caseId, org.id("vp_eng")).getFirst();
+    }
+
+    // ------------------------------------------------------------------ setting hold policies (AC12)
+
+    private static final HoldPolicySettings ONE_HOUR_WITHHELD =
+            new HoldPolicySettings(List.of("conflict"), "withhold_held", HOUR);
+
+    @Test
+    void aNodesHolderAndTheManagersAboveItSetItsHoldPolicy() {
+        assertThat(policies.nodePolicy(org.tenant(), org.user("priya"), org.id("vp_eng")))
+                .extracting(HoldPolicyView::source, HoldPolicyView::holdWhen, HoldPolicyView::onTimeout,
+                        HoldPolicyView::reserve)
+                .containsExactly("built_in", List.of("conflict"), null, "PT4H");
+
+        HoldPolicyView set = policies.setNodePolicy(org.tenant(), org.user("priya"), org.id("vp_eng"), ONE_HOUR_WITHHELD);
+
+        assertThat(set).extracting(HoldPolicyView::source, HoldPolicyView::onTimeout, HoldPolicyView::reserve,
+                HoldPolicyView::updatedBy).containsExactly("node", "withhold_held", "PT1H", org.id("priya"));
+        assertThat(org.query("""
+                select actor_user_id, action, object_type from audit_events where object_id = ?""", org.id("vp_eng")))
+                .extracting(row -> row.get("actor_user_id"), row -> row.get("action"), row -> row.get("object_type"))
+                .containsExactly(tuple(org.id("priya"), "hold_policy.updated", "node"));
+        // The manager above may change it too.
+        assertThat(policies.setNodePolicy(org.tenant(), org.user("maya"), org.id("vp_eng"),
+                new HoldPolicySettings(List.of("conflict"), null, HOUR)).updatedBy()).isEqualTo(org.id("maya"));
+
+        // The next case keeps back the hour it now says.
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                CaseLimits.defaults());
+        assertThat(deadline(caseId, "frontend_lead")).isEqualTo(deadline(caseId, "ceo") - 2 * MINUTE_MS - HOUR.toMillis());
+    }
+
+    @Test
+    void nobodyElseSeesOrSetsANodesHoldPolicy() {
+        for (String person : List.of("carol", "sam", "zoe")) {   // a report, a peer, someone with no node
+            assertThatThrownBy(() -> policies.nodePolicy(org.tenant(), org.user(person), org.id("vp_eng")))
+                    .as(person).isInstanceOf(NotFoundException.class);
+            assertThatThrownBy(() -> policies.setNodePolicy(org.tenant(), org.user(person), org.id("vp_eng"),
+                    ONE_HOUR_WITHHELD)).as(person).isInstanceOf(NotFoundException.class);
+            assertThatThrownBy(() -> policies.clearNodePolicy(org.tenant(), org.user(person), org.id("vp_eng")))
+                    .as(person).isInstanceOf(NotFoundException.class);
+        }
+        assertThat(org.query("select id from hold_policies")).isEmpty();
+    }
+
+    @Test
+    void onlyATenantAdminSetsTheTenantDefaultAndANodeFollowsItUntilItHasItsOwn() {
+        assertThatThrownBy(() -> policies.setTenantDefault(org.tenant(), org.user("maya"), ONE_HOUR_WITHHELD))
+                .isInstanceOf(NotFoundException.class);
+        org.run(jdbc -> jdbc.sql("update users set is_admin = true where id = ?").param(org.id("zoe")).update());
+        syncAuthz();
+
+        assertThat(policies.tenantDefault(org.tenant(), org.user("zoe")).source()).isEqualTo("built_in");
+        assertThat(policies.setTenantDefault(org.tenant(), org.user("zoe"), ONE_HOUR_WITHHELD).source())
+                .isEqualTo("tenant");
+        assertThat(policies.nodePolicy(org.tenant(), org.user("priya"), org.id("vp_eng")))
+                .extracting(HoldPolicyView::source, HoldPolicyView::reserve).containsExactly("tenant", "PT1H");
+        // An admin decides the default, not a node's own policy: that's authority over people's answers.
+        assertThatThrownBy(() -> policies.setNodePolicy(org.tenant(), org.user("zoe"), org.id("vp_eng"),
+                ONE_HOUR_WITHHELD)).isInstanceOf(NotFoundException.class);
+
+        policies.setNodePolicy(org.tenant(), org.user("priya"), org.id("vp_eng"),
+                new HoldPolicySettings(List.of(), null, null));
+        assertThat(policies.nodePolicy(org.tenant(), org.user("priya"), org.id("vp_eng")))
+                .extracting(HoldPolicyView::source, HoldPolicyView::holdWhen, HoldPolicyView::reserve)
+                .containsExactly("node", List.of(), "PT4H");
+        assertThat(policies.clearNodePolicy(org.tenant(), org.user("priya"), org.id("vp_eng")).source())
+                .isEqualTo("tenant");
+        assertThat(policies.clearTenantDefault(org.tenant(), org.user("zoe")).source()).isEqualTo("built_in");
+    }
+
+    @Test
+    void aHoldPolicyIsCheckedBeforeItIsStored() {
+        for (HoldPolicySettings invalid : List.of(
+                new HoldPolicySettings(null, null, HOUR),                                  // say when, even never
+                new HoldPolicySettings(List.of("always"), null, HOUR),                     // not built yet
+                new HoldPolicySettings(List.of("conflict"), "release", HOUR),              // no such action
+                new HoldPolicySettings(List.of("conflict"), null, Duration.ofSeconds(30)), // too short
+                new HoldPolicySettings(List.of("conflict"), null, Duration.ofDays(31)))) { // too long
+            assertThatThrownBy(() -> policies.setNodePolicy(org.tenant(), org.user("priya"), org.id("vp_eng"), invalid))
+                    .as(invalid.toString()).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(org.query("select id from hold_policies")).isEmpty();
     }
 
     // ------------------------------------------------------------------ hold policies (ADR-0022 §4)

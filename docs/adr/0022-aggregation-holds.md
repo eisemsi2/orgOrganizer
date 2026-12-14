@@ -52,7 +52,13 @@ result. The model only supplies facts about it, such as which claims conflict an
 `node#manage`. A new permission `configure = manage` names the intent, so it can diverge later without touching
 callers. The tenant default needs a tenant admin.
 
-**Where it's set.** Through the REST API (and seed data) until the graph editor exists.
+**Where it's set.** Through the REST API (and seed data) until the graph editor exists:
+`/api/v0/nodes/{id}/hold-policy` and `/api/v0/tenant/hold-policy` (GET, PUT, DELETE), via `HoldPolicyService`.
+- Anyone who may not `configure` the node, or isn't a tenant admin for the default, gets 404, as for anything they
+  can't see.
+- Tenant admins don't get `configure` on nodes. When people's answers wait for review is authority, not structure,
+  so it follows `manage` rather than `edit`.
+- Every change writes an audit event (`hold_policy.updated` / `hold_policy.cleared`) with the policy's values.
 
 **Policy snapshot.** The policy is read once, when the node routes the question, and stored with the task. The
 reserve (section 4) and the hold check (section 2) use the same copy, so a policy edited mid-case can't make the

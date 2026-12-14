@@ -194,6 +194,39 @@ class ApplicationIT {
     }
 
     @Test
+    void aNodesHoldPolicyIsSetByItsHolderOverHttp() throws Exception {   // ADR-0022 AC12
+        Org org = Org.seed(jdbc, transactions);
+        awaitTrue(() -> authorizer.check(ObjectRef.of("node", org.salesNode), "configure", SubjectRef.user(org.sam),
+                Consistency.fullyConsistent()), "hierarchy synced");
+        String path = "/api/v0/nodes/" + org.salesNode + "/hold-policy";
+
+        assertThat(getJson(org, org.sam, path).get("source").asString()).isEqualTo("built_in");
+        HttpResponse<String> set = send(as(org, org.sam, HttpRequest.newBuilder(url(path)))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("""
+                        {"holdWhen": ["conflict"], "onTimeout": "withhold_held", "reserve": "PT2H"}""")));
+        assertThat(set.statusCode()).as(set.body()).isEqualTo(200);
+        assertThat(json.readTree(set.body()).get("reserve").asString()).isEqualTo("PT2H");
+        assertThat(getJson(org, org.maya, path).get("source").asString()).isEqualTo("node");   // the manager above
+
+        HttpResponse<String> invalid = send(as(org, org.sam, HttpRequest.newBuilder(url(path)))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"holdWhen\": [\"conflict\"], \"reserve\": \"PT30S\"}")));
+        assertThat(invalid.statusCode()).isEqualTo(400);
+        assertThat(invalid.body()).contains("reserve must be between 1 minute and 30 days");
+
+        // zoe holds no node and isn't an admin: neither the node's policy nor the tenant default exists for her.
+        assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url(path)))).statusCode()).isEqualTo(404);
+        assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url(path))).DELETE()).statusCode()).isEqualTo(404);
+        assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/tenant/hold-policy")))).statusCode())
+                .isEqualTo(404);
+
+        HttpResponse<String> cleared = send(as(org, org.sam, HttpRequest.newBuilder(url(path))).DELETE());
+        assertThat(cleared.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(cleared.body()).get("source").asString()).isEqualTo("built_in");
+    }
+
+    @Test
     void requestsWithoutIdentityAreRejected() throws Exception {
         assertThat(send(HttpRequest.newBuilder(url("/api/v0/inbox"))).statusCode()).isEqualTo(401);
     }

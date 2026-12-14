@@ -112,6 +112,22 @@ Both return 202. A request that isn't yours is 404; one that already ended (deci
 409. The review never shows the merged text, only the claims: a claim whose source answers you may not view is
 counted in `unseenClaims`, not shown. It goes up unreviewed, with a note saying so.
 
+**Hold policies** say when a node's answer waits for review. They're set by the node's holder or a manager above it.
+The tenant default is set by a tenant admin. Each call returns the policy that applies afterwards (`source`: `node`,
+`tenant` or `built_in`, which holds on conflicts and keeps back 4 hours). A change applies to cases that route after
+it.
+
+```bash
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" -X PUT localhost:8080/api/v0/nodes/$VP_ENG_NODE/hold-policy \
+     -d '{"holdWhen": ["conflict"], "onTimeout": "withhold_held", "reserve": "PT2H"}'
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" -X DELETE localhost:8080/api/v0/nodes/$VP_ENG_NODE/hold-policy  # follow the default
+curl -s "${H[@]}" -H "X-OrgAsk-User: $ADMIN" -X PUT localhost:8080/api/v0/tenant/hold-policy -d '{"holdWhen": ["conflict"]}'
+```
+
+`holdWhen` is required (`[]` means never hold); only `conflict` exists so far. `onTimeout` is `release_marked`,
+`withhold_held` or `withhold_all` (omit it for each condition's default), and `reserve` runs from 1 minute to 30
+days (default `PT4H`).
+
 How a case runs (routing rules, escalation, deadlines, aggregation) is described in [ADR-0018](docs/adr/0018-case-flow-v0.md).
 
 | Workflow | Runs |

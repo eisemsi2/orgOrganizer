@@ -77,6 +77,11 @@ definition node {
        canonical graph but get no content access. */
     permission edit = manage + graph->restructure
 
+    /* May change how this node works in a case, such as its hold policy (ADR-0022): the same people as `manage`
+       today. Named for the intent, so it can narrow later without touching callers. Admins don't get it: it
+       decides when people's answers wait for review, which is authority, not structure. */
+    permission configure = manage
+
     /* A user may send a question directly to this node (skip-level allowed). */
     permission ask = manage + (consultable_by->operate & in_tenant)
 
