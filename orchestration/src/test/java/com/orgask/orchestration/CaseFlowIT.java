@@ -1561,6 +1561,87 @@ class CaseFlowIT {
     }
 
     /** Priya asks at vp_eng; frontend_lead is hybrid at {@code level} and its agent drafts {@link #checkoutDraft}. */
+    // ------------------------------------------------------------------ ADR-0024: partial drafts and gaps going up
+
+    private static final GapView ACCESSIBILITY = new GapView("frontend_lead", "not_covered",
+            "the outcome of the accessibility review");
+
+    private static Map<String, Object> partialCheckoutDraft() {
+        Map<String, Object> draft = new java.util.HashMap<>(checkoutDraft());
+        draft.put("gaps", List.of("the outcome of the accessibility review"));
+        return draft;
+    }
+
+    private UUID partialCheckoutDraftedAt(int level, CaseLimits limits) {
+        hybrid("frontend_lead", level);
+        agent = request -> request.input().contains("frontend_lead") ? partialCheckoutDraft() : defaultAgentAnswer();
+        return cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?", limits);
+    }
+
+    @Test
+    void anApprovedPartialDraftGoesUpPartialWithItsGaps() {   // AC8
+        UUID caseId = partialCheckoutDraftedAt(2, CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("carol");
+        assertThat(request.kind()).isEqualTo("approve_draft");
+        assertThat(humans.draft(org.tenant(), org.user("carol"), request.requestId()).gaps())
+                .containsExactly(ACCESSIBILITY);
+
+        humans.approve(org.tenant(), org.user("carol"), request.requestId());
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        assertThat(draftOf(request.requestId())).containsEntry("kind", "partial").containsEntry("status", "submitted");
+        CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
+        assertThat(view.status()).isEqualTo("partially_answered");
+        assertThat(view.gaps()).containsExactly(ACCESSIBILITY);
+    }
+
+    @Test
+    void anEditedPartialDraftGoesUpAsAFullAnswer() {   // AC9
+        UUID caseId = partialCheckoutDraftedAt(2, CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("carol");
+
+        humans.answer(org.tenant(), org.user("carol"), request.requestId(), "Done, and accessibility passed.", false);
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(org.query("""
+                select r.kind, r.gaps::text as gaps from responses r join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ? and r.status = 'submitted'""",
+                caseId, org.id("frontend_lead"))).singleElement()
+                .satisfies(r -> assertThat(r).containsEntry("kind", "answer").containsEntry("gaps", "[]"));
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).gaps()).isEmpty();
+    }
+
+    @Test
+    void aPartialDraftReleasedAtTheDeadlineKeepsItsGaps() {   // AC10
+        UUID caseId = partialCheckoutDraftedAt(2, new CaseLimits(4, 8, Duration.ofHours(6).toMillis(), HOUR.toMillis()));
+        awaitInbox("carol");
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
+        assertThat(view.finalAnswer()).contains("Not reviewed: drafted by the agent at frontend_lead");
+        assertThat(view.gaps()).containsExactly(ACCESSIBILITY);
+        assertThat(draftOutcome(caseId)).isEqualTo("released");
+    }
+
+    @Test
+    void aGapTwoLevelsDownReachesTheAskerAndMakesTheCasePartial() {   // AC5
+        agent = request -> request.input().contains("backend_bot") ? Map.of("answered", true,
+                "answer", "The payment API passed load testing.", "confidence", 0.8, "declineReason", "",
+                "gaps", List.of("the rollback plan"), "claims", List.of()) : defaultAgentAnswer();
+
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                CaseLimits.defaults());
+        answer("carol", "Frontend is on track.");
+        answer("sam", "Sales is ready.");
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        CaseView view = cases.view(org.tenant(), org.user("maya"), caseId);
+        assertThat(view.status()).isEqualTo("partially_answered");
+        assertThat(view.gaps()).containsExactly(new GapView("backend_bot", "not_covered", "the rollback plan"));
+        assertThat(view.tasks()).filteredOn(t -> t.nodeTitle().equals("vp_eng")).singleElement()
+                .satisfies(t -> assertThat(t.state()).isEqualTo("submitted"));
+    }
+
     private UUID checkoutDraftedAt(int level, CaseLimits limits) {
         hybrid("frontend_lead", level);
         agent = request -> request.input().contains("frontend_lead") ? checkoutDraft() : defaultAgentAnswer();

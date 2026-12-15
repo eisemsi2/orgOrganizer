@@ -359,7 +359,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
                                 where id = ? and status = 'draft'""")
                         .params(answer.userId(), draftId.get()).update();
                 responseId = draftId.get();
-                kind = "answer";
+                // answer, or partial with the draft's gaps (ADR-0024 §5)
+                kind = tx.sql("select kind from responses where id = ?").param(responseId).query(String.class).single();
                 producedBy = "hybrid";
                 details.put("draftOutcome", "approved");
             } else if (answer.text() == null || answer.text().isBlank()) {
@@ -553,9 +554,10 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     .single();
 
             // Kept even when the agent declined: its cost, and the feedback record (FR-C5). Never sent up as it is.
-            String kind = answer.declined() ? "declined" : "answer";
+            // A partial draft keeps its gaps: approving or releasing it sends them up with it (ADR-0024 §5).
+            String kind = answer.kind();
             UUID draftId = insertResponse(tx, tenant, task, kind, answer.text(), "hybrid", null,
-                    answer.confidence().orElse(null), answer.model().orElse(null), true);
+                    answer.confidence().orElse(null), answer.model().orElse(null), true, gapsJson(answer.gaps()));
             tx.sql("update responses set autonomy_level = ? where id = ?").params(routed.level(), draftId).update();
             recordCost(tx, draftId, answer.usage());
             if (!answer.declined()) {
@@ -626,14 +628,17 @@ public final class CaseActivitiesImpl implements CaseActivities {
             record Model(BigDecimal confidence, String model) {}
             Model model = tx.sql("select confidence, model from responses where id = ?").param(draftId.get())
                     .query((rs, row) -> new Model(rs.getBigDecimal("confidence"), rs.getString("model"))).single();
-            UUID responseId = insertResponse(tx, tenant, task, "answer", released.text(), "agent", null,
-                    model.confidence(), model.model());
+            // A partial draft goes up partial, with its gaps (ADR-0024 §5).
+            List<Gap> gaps = GapQueries.of(tx, draftId.get());
+            String kind = gaps.isEmpty() ? "answer" : "partial";
+            UUID responseId = insertResponse(tx, tenant, task, kind, released.text(), "agent", null,
+                    model.confidence(), model.model(), false, gapsJson(gaps));
             copyAutonomyLevel(tx, draftId.get(), responseId);
             insertClaims(tx, tenant, task.graphId(), responseId, released.claims());
             setState(tx, task.id(), "submitted");
             audit(tx, tenant, "system", null, task.assigneeNode(), "response.submitted", "response", responseId,
-                    Map.of("kind", "answer", "producedBy", "agent", "draftOutcome", "released"));
-            return new TaskOutcome(task.id(), "answer", responseId);
+                    Map.of("kind", kind, "producedBy", "agent", "draftOutcome", "released"));
+            return new TaskOutcome(task.id(), kind, responseId);
         });
     }
 
@@ -1006,10 +1011,14 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 .collect(Collectors.groupingBy(Map.Entry::getKey, LinkedHashMap::new,
                         Collectors.mapping(Map.Entry::getValue, Collectors.toList())));
 
+        // Every gap below a child is in its response's gaps (ADR-0024 §3): this is how they travel up.
+        Map<UUID, List<Gap>> gaps = GapQueries.of(tx, responseIds);
+
         return children.stream().map(child -> {
             if (child.responseId() != null) {
                 return new ChildResult(child.title(), child.kind(), Optional.of(child.answer()),
-                        claims.getOrDefault(child.responseId(), List.of()));
+                        claims.getOrDefault(child.responseId(), List.of()),
+                        gaps.getOrDefault(child.responseId(), List.of()));
             }
             String outcome = switch (child.state()) {
                 case "declined" -> "declined";
