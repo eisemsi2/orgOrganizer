@@ -46,7 +46,7 @@ public final class SlackCaseResultNotifier implements CaseResultNotifier {
             return;
         }
         try {
-            MessageRef posted = slack.post(channel, SlackMessages.result(notice.status(), notice.answer()),
+            MessageRef posted = slack.post(channel, SlackMessages.result(notice.status(), notice.readableAnswer()),
                     Optional.of(thread));
             transactions.runInTenant(new TenantId(notice.tenantId()), tx -> tx.sql(
                             "update cases set channel_ref = channel_ref || jsonb_build_object('answer_ts', ?::text) where id = ?")

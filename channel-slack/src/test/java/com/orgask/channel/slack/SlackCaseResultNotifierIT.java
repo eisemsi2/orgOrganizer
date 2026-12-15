@@ -3,8 +3,10 @@ package com.orgask.channel.slack;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.orgask.orchestration.Gap;
 import com.orgask.orchestration.notify.CaseResultNotice;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -31,6 +33,18 @@ class SlackCaseResultNotifierIT {
             assertThat(posted.message().text()).contains("Alice is on call.");
         });
         assertThat(storedRef()).containsEntry("answer_ts", slack.posts.getFirst().ref().ts());
+    }
+
+    @Test
+    void aPartialAnswerEndsWithWhatItDoesNotCover() {   // ADR-0024
+        Map<String, String> ref = dm("D-U1");
+        storeRef(ref);
+
+        notifier.notify(new CaseResultNotice(org.tenant.value(), org.caseId, org.user, "partially_answered",
+                Optional.of("On track."), ref, List.of(new Gap("VP Sales", Gap.Reason.TIMED_OUT, ""))));
+
+        assertThat(slack.posts).singleElement().satisfies(posted -> assertThat(posted.message().text())
+                .contains("On track.").contains("Not covered:").contains("- VP Sales: no answer before the deadline"));
     }
 
     @Test

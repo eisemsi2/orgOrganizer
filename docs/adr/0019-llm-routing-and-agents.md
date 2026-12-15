@@ -73,7 +73,9 @@ row lock.
 **Agent answers.** `LlmAgentAnswerer` implements the existing `AgentAnswerer` seam. Its input is the node's title,
 its charter summary and the task's question. Its output is
 `{answered, answer, confidence, claims[{text, label, categories}], declineReason}`. The prompt tells the agent to
-decline when the charter does not support an answer rather than guess.
+decline when the charter does not support an answer rather than guess. *Update: since
+[ADR-0024](0024-partial-answers-and-gaps.md) the agent answers the part its charter supports and lists the rest as
+`gaps`; it declines only when the charter covers none of it.*
 
 - **Labels fail closed.** A claim's stored label is the stricter of the model's label and `INTERNAL`. An unknown
   label becomes `RESTRICTED`.

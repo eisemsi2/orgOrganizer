@@ -42,6 +42,8 @@ not weaken what the deterministic version guarantees:
   - One line per claim, ending with the titles of the child nodes it cites.
   - Then a "Conflicting answers" section, if there are conflicts.
   - Then "No answer from: …", built from task data as today, so gaps are never invented and never left out.
+    *Update: since [ADR-0024](0024-partial-answers-and-gaps.md) gaps are data (`responses.gaps`), carried up from
+    every level, and rendered as "Not covered:" where the answer is shown, not written into the text.*
   - The outcome (`answer`, `partial`, `declined`) is computed by code, as today.
 
 ```

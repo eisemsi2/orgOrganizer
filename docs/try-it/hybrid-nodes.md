@@ -78,10 +78,11 @@ curl -s "${H[@]}" -H "X-OrgAsk-User: $CAROL" localhost:8080/api/v0/inbox/<reques
 **Expect** the agent's answer from the charter (ready: code-complete, passed QA and the accessibility review). There's also a `confidence` and the claims with their labels. The model writes the text, so the wording
 varies.
 
-If you see `"kind": "answer"` and `agentCouldNotDraft` instead, the agent decided its charter doesn't fully answer
-the question, and Carol got a plain question (that's experiment 2). An agent answers only what its charter states,
-and only the whole question. So a charter that lists the facts but never says "ready" isn't enough for "is it
-ready?". Check that step 1's charter is the latest version:
+If you see `"kind": "answer"` and `agentCouldNotDraft` instead, the agent decided its charter covers none of the
+question, and Carol got a plain question (that's experiment 2). If the draft has `gaps`, the charter covers only
+part of it: the draft answers that part ([partial answers](partial-answers.md)). An agent answers only what its
+charter states, so a charter that lists the facts but never says "ready" isn't enough for "is it ready?". Check
+that step 1's charter is the latest version:
 `select version, summary from charter_versions where node_id = '…c4' order by version desc limit 1;`.
 
 What happened underneath:

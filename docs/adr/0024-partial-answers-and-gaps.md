@@ -1,0 +1,197 @@
+# ADR-0024: Partial answers: agents answer what they can and report gaps
+
+- **Status:** Proposed
+- **Date:** 2026-12-15
+- **Amends:** [ADR-0019](0019-llm-routing-and-agents.md) (agent answers), [ADR-0021](0021-llm-aggregation.md)
+  (gaps), [ADR-0022](0022-aggregation-holds.md) (held answers), [ADR-0023](0023-hybrid-nodes-draft-and-approve.md)
+  (drafts)
+
+## Context
+
+An agent answers all of a question or declines (ADR-0019). Asked *"Is the checkout UI ready for Friday's launch?"*,
+an agent whose charter says the UI passed QA but not how the accessibility review went declines outright. Its
+parent then reports "declined" and loses what the agent did know. On a hybrid node (ADR-0023), the holder gets no
+draft at all. This happened twice while trying out the last two milestones.
+
+Gaps also get lost as answers go up, because of two flaws in today's code:
+1. **Gaps are only text.** `Aggregator.gaps()` writes a "No answer from:" paragraph into the answer. The LLM
+   aggregator sends the model only the children's claims, so a grandchild's gap disappears at the next merge.
+2. **"Partial" turns into "answered" one level up.** `ChildResult.answered()` counts a partial child as answered,
+   so `Aggregator.kind()` calls the parent `answer` even though something below it is missing.
+
+FR-B4 already asks aggregation to "report gaps".
+
+## Decision
+
+### 1. The agent answers what its charter supports and lists the rest as gaps
+
+The agent's output schema gains `gaps: string[]`:
+- **The charter covers everything:** `answered = true` with no gaps. The response is `kind = answer`, as today.
+- **It covers part:** `answered = true`, with the covered part as the answer and claims, plus at least one gap.
+  The response is `kind = partial`.
+- **It covers nothing:** `answered = false`. The agent declines as today, and any gaps it lists are ignored.
+
+**What a gap may say.** A gap restates a part of the *question* that the charter does not answer, for example
+"the outcome of the accessibility review". The prompt forbids putting charter content in a gap. Code then enforces
+limits: it strips each gap, drops blank ones, truncates each to 300 characters and keeps at most 10 per answer.
+
+**Visibility.** Gaps have no label of their own. They're treated as INTERNAL: visible wherever the answer is, like
+the question they restate. *(Decided 2026-12-15.)*
+
+### 2. Gaps are structured data, stored with the response
+
+There's a new column, `responses.gaps jsonb` (V12): a list of `{node, reason, text}`, where:
+- `node` is the title of the node the gap is about;
+- `reason` is one of `not_covered`, `declined`, `timed_out` or `failed`;
+- `text` is what wasn't covered, or why the node didn't answer. It may be empty for `timed_out` and `failed`. At most
+  300 characters.
+
+Database checks enforce two invariants:
+- `kind = answer` ⇒ no gaps;
+- `kind = partial` ⇒ at least one gap.
+
+Partial rows from before V12 get one backfilled gap with reason `not_covered`, saying the gap predates structured
+gaps. Their text still contains the old "No answer from:" paragraph.
+
+### 3. Aggregation passes gaps up, computed by code
+
+A parent's gaps are, in order:
+1. every gap of every child, carried up unchanged (answered or declined);
+2. one gap for each child that didn't answer, computed from task data, as ADR-0021 requires:
+   - `declined`, with the reason truncated to 300 characters;
+   - `timed_out`;
+   - `failed`.
+
+**The parent's kind:**
+- `declined` when no child answered;
+- otherwise `partial` when there's at least one gap;
+- otherwise `answer`.
+
+So a gap anywhere below makes every node above it partial, up to the case. *(Decided 2026-12-15.)*
+
+The model never writes, merges or drops a gap. Both aggregators, rule-based and LLM, use the same code for this.
+
+**All gaps are stored. Only 10 are shown.** *(Decided 2026-12-15.)* Gaps grow up the tree the way claims do.
+- **Storage:** every gap is kept and passed up, so none is lost.
+- **Display:** the rendered text lists the first 10 and ends with "and N more".
+
+Re-summarizing at each level is the candidate fix for both claims and gaps, but it waits for the claim-growth
+discussion.
+
+### 4. The answer text no longer contains the gaps
+
+`responses.answer` holds only the answer body. Each place that shows an answer adds the gaps section from the
+structured gaps, using one renderer (`Gaps.render`):
+- REST, where it's the `gaps` field;
+- Slack's final answer and draft DM.
+
+A review (ADR-0022) shows no gaps: the review DM and modal never show the answer text, only counts and claims, and
+gaps go up whatever the reviewer decides. *(Narrowed from AC12 during unit 4, 2026-12-15.)*
+
+```
+Not covered:
+- Frontend lead: the outcome of the accessibility review
+- Backend on-call bot declined: the charter doesn't cover hiring
+- Payments: no answer before the deadline
+- and 3 more
+```
+
+Why the body only:
+- **The alternative was to keep writing the section into the text.** Then a parent that quotes a child's text,
+  as the rule aggregator and the single-answer pass-through do, would show the child's gaps twice: once in the quote
+  and once in its own section.
+- **One copy of the gaps, structured, avoids that.**
+
+The "No answer from:" paragraph is replaced by this section.
+
+### 5. Hybrid drafts and held answers keep their gaps
+
+**Hybrid drafts.** A draft's gaps are stored on the draft row. *(Decided 2026-12-15.)*
+
+| What happens | What goes up |
+|---|---|
+| The holder **approves** an L2 draft | `partial`, with the draft's gaps |
+| An L2 draft is **released** at the deadline | `partial`, with its gaps and the "Not reviewed" note |
+| The holder **edits**, or writes an answer from L1 notes | `answer`, with no gaps: they wrote it after seeing the gaps, and could have declined |
+
+`DraftView` and the Slack draft DM show the gaps. The L1 notes show them too.
+
+**Held answers (ADR-0022).** The gaps of the merged answer that was held stay attached to it:
+- **approve, rewrite and release** keep them;
+- **`withhold_all`** declines the node, as today, and its parent reports it as a `declined` gap.
+
+### 6. Not part of this ADR
+
+- **People listing gaps in their own answers.** A human answer is `answer` or `declined`.
+- **The `gaps` hold condition** from ADR-0022.
+- **Updating an answer when a late response arrives** (the rest of FR-B8).
+- **Re-summarizing claims and gaps per level.** Parked for the claim-growth discussion.
+- **Claims withheld by `withhold_held`.** They aren't recorded as gaps; the note says how many were withheld.
+
+## Alternatives considered
+
+| Alternative | Why not |
+|---|---|
+| Keep all-or-nothing and let the router ask a narrower sub-question | The router can't know what a charter lacks until the agent reads it. Narrower questions would also lose the parts the agent *can* answer. |
+| Gaps as claims (a special claim type) | Claims are statements with labels, sources and derivation. A gap is a missing statement: it would need fake sources, and the LLM aggregator would merge or drop gaps like facts. |
+| Gaps only in the answer text, as today | Lost at the next LLM merge (flaw 1) and shown twice when a child's text is quoted. |
+| The agent labels each gap like a claim | Gaps restate the question, which everyone who sees the case can already see. Labels would add complexity for something mostly harmless (decided 2026-12-15). |
+| The asker's outcome stays `answer` when every child replied | The case would say "answered" while missing a piece (decided 2026-12-15). |
+
+## Consequences
+
+- **Agents are useful more often.** A partly covered question gets the facts the agent has, plus a precise list of
+  what's missing, so the asker knows whom to ask next.
+- **Gaps survive every level and every aggregator.** This fixes both flaws in the Context.
+- **More cases end `partially_answered`.** That's honest, but a deep tree with one missing leaf now reports partial
+  at the top. The rendered list says exactly what is missing.
+- **API change:** `answer` in the REST case view no longer contains the gaps paragraph. Clients render `gaps`.
+- **Gaps grow with the tree.** All are stored, but only 10 are shown. The real fix waits for the claim-growth design.
+- **A model can still put charter content in a gap,** despite the prompt. That risk is accepted: gaps are truncated,
+  shown only where the answer is shown, and decline reasons already go up today.
+
+## Acceptance criteria
+
+Agent:
+1. **Given** an agent whose charter covers part of a question, **when** it answers, **then** the response is
+   `kind = partial`, with the covered part as the answer and claims, and its gaps stored as
+   `{node, reason: not_covered, text}`.
+2. **Given** a charter that covers everything, **then** the response is `kind = answer` with no gaps. **Given** a
+   charter that covers nothing, **then** the task is declined as today, and gaps the model listed are ignored.
+3. **Given** gaps that are blank, longer than 300 characters or more than 10, **then** blank ones are dropped, long
+   ones truncated and only the first 10 kept. **Given** an answer with gaps but no answer text, **then** it is
+   treated as invalid output (declined, as today).
+
+Aggregation:
+4. **Given** children where one answered partly, one declined and one timed out, **then** the parent's gaps are the
+   partial child's gaps, then a `declined` gap with the reason and a `timed_out` gap, and the parent is `partial`.
+   This holds for the rule-based and the LLM aggregator alike.
+5. **Given** a gap two levels down, **then** it appears in the root's gaps and the case is `partially_answered`,
+   also when the middle node merged with the LLM aggregator.
+6. **Given** every child answered with no gaps, **then** the parent is `answer` with no gaps. **Given** nobody
+   answered, **then** the parent is `declined`, and its gaps list the children.
+7. **Given** 13 gaps, **then** the rendered section lists 10 and ends with "and 3 more". The answer text itself has
+   no gaps paragraph.
+
+Hybrid:
+8. **Given** a hybrid node at L2 whose agent answers partly, **then** the holder gets `approve_draft`, and the draft
+   view shows the gaps. **When** they approve, **then** `partial` goes up with the draft's gaps.
+9. **When** the holder edits that draft, or writes an answer from L1 notes, **then** `answer` goes up with no gaps.
+10. **Given** nobody approves a partial L2 draft before the deadline, **then** it is released as `partial` with its
+    gaps and the "Not reviewed" note.
+
+Holds:
+11. **Given** a held merged answer with gaps, **when** it is approved, rewritten or released, **then** its gaps go
+    up with it. **Given** `withhold_all`, **then** the parent reports the node as a `declined` gap.
+
+Views:
+12. **Given** a partially answered case, **then** `GET /api/v0/cases/{id}` returns `gaps` as a list of
+    `{node, reason, text}`, and the draft view shows the draft's gaps. Slack's final answer and draft DM show the
+    rendered gaps section.
+
+Database:
+13. **Given** V12, **then**:
+    - an `answer` row with gaps is rejected;
+    - a `partial` row without gaps is rejected;
+    - a gap with an unknown reason, a missing field or text over 300 characters is rejected;
+    - partial rows from before V12 are backfilled.

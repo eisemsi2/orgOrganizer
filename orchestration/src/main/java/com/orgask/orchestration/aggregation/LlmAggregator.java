@@ -11,6 +11,7 @@ import com.orgask.llm.LlmResult;
 import com.orgask.llm.OutputSchema;
 import com.orgask.llm.ReasoningEffort;
 import com.orgask.orchestration.ClaimDraft;
+import com.orgask.orchestration.Gap;
 import com.orgask.orchestration.StoredClaim;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -25,7 +26,7 @@ import java.util.Set;
 /**
  * LLM aggregation with cited claims (ADR-0021). The model merges the children's claims into claims and conflicts,
  * each citing the child claims it comes from; code sets their labels (strictest source, union of categories),
- * renders the text, and adds the gaps and the outcome from task data. Every child claim must be cited. Any failure or
+ * renders the text, and takes the gaps and the outcome from task data (ADR-0024). Every child claim must be cited. Any failure or
  * invalid answer falls back to the deterministic {@link Aggregator}, so a case never waits on a model.
  */
 public final class LlmAggregator {
@@ -110,11 +111,11 @@ public final class LlmAggregator {
                 spent.map(LlmResult::model), spent.map(LlmResult::usage));
     }
 
-    /** The only answer, unchanged, followed by the gaps: no model call, and no "1 of 1" wrapper. */
+    /** The only answer, unchanged, with the gaps: no model call, and no "1 of 1" wrapper. */
     private static AggregatedAnswer passThrough(ChildResult child, List<ChildResult> children) {
-        StringBuilder text = new StringBuilder(child.answer().orElse("").strip());
-        Aggregator.gaps(children).ifPresent(gaps -> text.append("\n\n").append(gaps));
-        return new AggregatedAnswer(Aggregator.kind(children), text.toString(), Aggregator.carried(child));
+        List<Gap> gaps = Aggregator.gapsOf(children);
+        return new AggregatedAnswer(Aggregator.kind(children, gaps), child.answer().orElse("").strip(),
+                Aggregator.carried(child), List.of(), gaps);
     }
 
     // ------------------------------------------------------------------ the request
@@ -195,9 +196,9 @@ public final class LlmAggregator {
                 drafts.add(draft(conflict, titles));
             }
         }
-        Aggregator.gaps(children).ifPresent(gaps -> text.append("\n\n").append(gaps));
-        return new AggregatedAnswer(Aggregator.kind(children), text.toString().stripLeading(), drafts,
-                conflictIndexes);
+        List<Gap> gaps = Aggregator.gapsOf(children);
+        return new AggregatedAnswer(Aggregator.kind(children, gaps), text.toString().stripLeading(), drafts,
+                conflictIndexes, gaps);
     }
 
     private static List<Cited> cited(Object raw, Map<String, Source> aliases, boolean twoSided, String what)

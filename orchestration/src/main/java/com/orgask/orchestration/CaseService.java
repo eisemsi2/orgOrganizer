@@ -161,7 +161,8 @@ public final class CaseService {
                     .param(caseId)
                     .query((rs, row) -> new CaseView(rs.getObject("id", UUID.class), rs.getObject("origin_node_id", UUID.class),
                             rs.getObject("asker_user_id", UUID.class), rs.getString("question"), rs.getString("status"),
-                            instant(rs, "created_at"), instant(rs, "closed_at"), rs.getString("final_answer"), List.of()))
+                            instant(rs, "created_at"), instant(rs, "closed_at"), rs.getString("final_answer"),
+                            List.of(), List.of()))
                     .optional()
                     .orElseThrow(() -> new NotFoundException("no case " + caseId));
             boolean allowed = view.askerUserId().equals(viewer.value())
@@ -171,8 +172,14 @@ public final class CaseService {
                 throw new NotFoundException("no case " + caseId);
             }
             return new CaseView(view.id(), view.originNodeId(), view.askerUserId(), view.question(), view.status(),
-                    view.createdAt(), view.closedAt(), view.finalAnswer(), tasks(tx, caseId));
+                    view.createdAt(), view.closedAt(), view.finalAnswer(),
+                    view.finalAnswer() == null ? List.of() : GapView.of(GapQueries.of(tx, finalResponse(tx, caseId))),
+                    tasks(tx, caseId));
         });
+    }
+
+    private static UUID finalResponse(JdbcClient tx, UUID caseId) {
+        return tx.sql("select final_response_id from cases where id = ?").param(caseId).query(UUID.class).single();
     }
 
     private static List<CaseView.TaskView> tasks(JdbcClient tx, UUID caseId) {

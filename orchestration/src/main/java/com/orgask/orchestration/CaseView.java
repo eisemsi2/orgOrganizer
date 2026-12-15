@@ -7,7 +7,8 @@ import java.util.UUID;
 /**
  * A case with its task tree, as its asker and case viewers see it. Nullable fields are absent until set.
  *
- * @param finalAnswer the root task's submitted answer, once the case is closed
+ * @param finalAnswer the root task's submitted answer, once the case is closed; without its gaps
+ * @param gaps        what the final answer doesn't cover (ADR-0024); empty until closed
  */
 public record CaseView(
         UUID id,
@@ -18,9 +19,11 @@ public record CaseView(
         Instant createdAt,
         Instant closedAt,
         String finalAnswer,
+        List<GapView> gaps,
         List<TaskView> tasks) {
 
     public CaseView {
+        gaps = List.copyOf(gaps);
         tasks = List.copyOf(tasks);
     }
 

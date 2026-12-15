@@ -197,7 +197,7 @@ class CaseFlowIT {
         assertThat(view.finalAnswer())
                 .contains("vp_eng").contains("3 services, 2 engineers on call.")
                 .contains("Frontend is on track for Friday.").contains("Two launch customers are waiting.")
-                .doesNotContain("No answer from");
+                .doesNotContain("Not covered");
         assertThat(view.tasks()).extracting(CaseView.TaskView::nodeTitle, CaseView.TaskView::state,
                         CaseView.TaskView::producedBy)
                 .containsExactlyInAnyOrder(
@@ -299,8 +299,17 @@ class CaseFlowIT {
         assertThat(outcome.kind()).isEqualTo("partial");
         CaseView view = cases.view(org.tenant(), org.user("maya"), caseId);
         assertThat(view.status()).isEqualTo("partially_answered");
-        assertThat(view.finalAnswer()).contains("On track.").contains("No answer from:")
-                .contains("vp_sales (no answer before the deadline)");
+        // ADR-0024 §4: the gaps are data next to the answer, not a paragraph in it
+        assertThat(view.finalAnswer()).contains("On track.").doesNotContain("Not covered").doesNotContain("vp_sales");
+        assertThat(view.gaps()).containsExactly(new GapView("vp_sales", "timed_out", ""));
+        // ADR-0024: the gaps are data, stored with each partial answer on the way up (V12)
+        assertThat(org.query("""
+                select n.title, r.kind, r.gaps::text as gaps from responses r join tasks t on t.id = r.task_id
+                join nodes n on n.id = t.assignee_node_id where t.case_id = ? and r.status = 'submitted'
+                order by t.depth""", caseId))
+                .extracting(row -> row.get("title"), row -> row.get("kind"), row -> row.get("gaps"))
+                .startsWith(tuple("ceo", "partial",
+                        "[{\"node\": \"vp_sales\", \"text\": \"\", \"reason\": \"timed_out\"}]"));
         assertThat(humans.inbox(org.tenant(), org.user("sam"))).isEmpty();
     }
 
@@ -446,8 +455,10 @@ class CaseFlowIT {
 
         // The agent uses the same broken provider, so it declines too; the human answer still arrives.
         assertThat(result(caseId).kind()).isEqualTo("partial");
-        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
-                .contains("None on frontend.").contains("declined: agent unavailable (configuration)");
+        CaseView misconfigured = cases.view(org.tenant(), org.user("priya"), caseId);
+        assertThat(misconfigured.finalAnswer()).contains("None on frontend.").doesNotContain("agent unavailable");
+        assertThat(misconfigured.gaps()).containsExactly(
+                new GapView("backend_bot", "declined", "agent unavailable (configuration)"));
         assertThat(routingRequests()).isEmpty();
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).tasks())
                 .filteredOn(t -> t.nodeTitle().equals("vp_eng")).singleElement()
@@ -531,8 +542,30 @@ class CaseFlowIT {
         CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
         assertThat(view.tasks()).filteredOn(t -> t.nodeTitle().equals("backend_bot")).singleElement()
                 .satisfies(t -> assertThat(t.state()).isEqualTo("declined"));
-        assertThat(view.finalAnswer()).contains("None on frontend.")
-                .contains("declined: My charter does not cover release blockers.");
+        assertThat(view.finalAnswer()).contains("None on frontend.");
+        assertThat(view.gaps()).containsExactly(
+                new GapView("backend_bot", "declined", "My charter does not cover release blockers."));
+    }
+
+    @Test
+    void anAgentWhoseCharterCoversPartOfTheQuestionAnswersThatPartAndStoresTheRestAsGaps() {
+        agent = request -> Map.of("answered", true, "answer", "The payment API passed load testing.",
+                "confidence", 0.7, "declineReason", "", "gaps", List.of("the outcome of the accessibility review"),
+                "claims", List.of(Map.of("text", "The payment API passed load testing.", "label", "internal",
+                        "categories", List.of())));
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+        result(caseId);
+
+        Map<String, Object> response = org.query("""
+                select r.kind, r.answer, r.gaps::text as gaps, t.state from responses r join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ?""", caseId, org.id("backend_bot")).getFirst();
+        assertThat(response).containsEntry("kind", "partial").containsEntry("state", "submitted")
+                .containsEntry("answer", "The payment API passed load testing.")
+                .containsEntry("gaps", "[{\"node\": \"backend_bot\", \"text\": "
+                        + "\"the outcome of the accessibility review\", \"reason\": \"not_covered\"}]");
     }
 
     @Test
@@ -574,8 +607,8 @@ class CaseFlowIT {
 
         assertThat(result(caseId).kind()).isEqualTo("partial");
         assertThat(model.requests()).isEmpty();
-        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
-                .contains("declined: agent unavailable: no model configured");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).gaps()).containsExactly(
+                new GapView("backend_bot", "declined", "agent unavailable: no model configured"));
     }
 
     // ------------------------------------------------------------------ LLM aggregation (ADR-0021)
@@ -1426,8 +1459,9 @@ class CaseFlowIT {
 
         assertThat(result(caseId).kind()).isEqualTo("partial");
         assertThat(taskState(caseId, "frontend_lead")).isEqualTo("declined");
-        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
-                .contains("Not mine to answer.").doesNotContain("The checkout UI is done");
+        CaseView declinedDraft = cases.view(org.tenant(), org.user("priya"), caseId);
+        assertThat(declinedDraft.finalAnswer()).doesNotContain("The checkout UI is done");
+        assertThat(declinedDraft.gaps()).containsExactly(new GapView("frontend_lead", "declined", "Not mine to answer."));
         assertThat(draftOutcome(caseId)).isEqualTo("declined");
     }
 
@@ -1527,6 +1561,87 @@ class CaseFlowIT {
     }
 
     /** Priya asks at vp_eng; frontend_lead is hybrid at {@code level} and its agent drafts {@link #checkoutDraft}. */
+    // ------------------------------------------------------------------ ADR-0024: partial drafts and gaps going up
+
+    private static final GapView ACCESSIBILITY = new GapView("frontend_lead", "not_covered",
+            "the outcome of the accessibility review");
+
+    private static Map<String, Object> partialCheckoutDraft() {
+        Map<String, Object> draft = new java.util.HashMap<>(checkoutDraft());
+        draft.put("gaps", List.of("the outcome of the accessibility review"));
+        return draft;
+    }
+
+    private UUID partialCheckoutDraftedAt(int level, CaseLimits limits) {
+        hybrid("frontend_lead", level);
+        agent = request -> request.input().contains("frontend_lead") ? partialCheckoutDraft() : defaultAgentAnswer();
+        return cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?", limits);
+    }
+
+    @Test
+    void anApprovedPartialDraftGoesUpPartialWithItsGaps() {   // AC8
+        UUID caseId = partialCheckoutDraftedAt(2, CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("carol");
+        assertThat(request.kind()).isEqualTo("approve_draft");
+        assertThat(humans.draft(org.tenant(), org.user("carol"), request.requestId()).gaps())
+                .containsExactly(ACCESSIBILITY);
+
+        humans.approve(org.tenant(), org.user("carol"), request.requestId());
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        assertThat(draftOf(request.requestId())).containsEntry("kind", "partial").containsEntry("status", "submitted");
+        CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
+        assertThat(view.status()).isEqualTo("partially_answered");
+        assertThat(view.gaps()).containsExactly(ACCESSIBILITY);
+    }
+
+    @Test
+    void anEditedPartialDraftGoesUpAsAFullAnswer() {   // AC9
+        UUID caseId = partialCheckoutDraftedAt(2, CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("carol");
+
+        humans.answer(org.tenant(), org.user("carol"), request.requestId(), "Done, and accessibility passed.", false);
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(org.query("""
+                select r.kind, r.gaps::text as gaps from responses r join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ? and r.status = 'submitted'""",
+                caseId, org.id("frontend_lead"))).singleElement()
+                .satisfies(r -> assertThat(r).containsEntry("kind", "answer").containsEntry("gaps", "[]"));
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).gaps()).isEmpty();
+    }
+
+    @Test
+    void aPartialDraftReleasedAtTheDeadlineKeepsItsGaps() {   // AC10
+        UUID caseId = partialCheckoutDraftedAt(2, new CaseLimits(4, 8, Duration.ofHours(6).toMillis(), HOUR.toMillis()));
+        awaitInbox("carol");
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
+        assertThat(view.finalAnswer()).contains("Not reviewed: drafted by the agent at frontend_lead");
+        assertThat(view.gaps()).containsExactly(ACCESSIBILITY);
+        assertThat(draftOutcome(caseId)).isEqualTo("released");
+    }
+
+    @Test
+    void aGapTwoLevelsDownReachesTheAskerAndMakesTheCasePartial() {   // AC5
+        agent = request -> request.input().contains("backend_bot") ? Map.of("answered", true,
+                "answer", "The payment API passed load testing.", "confidence", 0.8, "declineReason", "",
+                "gaps", List.of("the rollback plan"), "claims", List.of()) : defaultAgentAnswer();
+
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                CaseLimits.defaults());
+        answer("carol", "Frontend is on track.");
+        answer("sam", "Sales is ready.");
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        CaseView view = cases.view(org.tenant(), org.user("maya"), caseId);
+        assertThat(view.status()).isEqualTo("partially_answered");
+        assertThat(view.gaps()).containsExactly(new GapView("backend_bot", "not_covered", "the rollback plan"));
+        assertThat(view.tasks()).filteredOn(t -> t.nodeTitle().equals("vp_eng")).singleElement()
+                .satisfies(t -> assertThat(t.state()).isEqualTo("submitted"));
+    }
+
     private UUID checkoutDraftedAt(int level, CaseLimits limits) {
         hybrid("frontend_lead", level);
         agent = request -> request.input().contains("frontend_lead") ? checkoutDraft() : defaultAgentAnswer();

@@ -2,6 +2,7 @@ package com.orgask.orchestration.hold;
 
 import com.orgask.core.SensitivityLabel;
 import com.orgask.orchestration.ClaimDraft;
+import com.orgask.orchestration.Gap;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -27,13 +28,16 @@ import java.util.stream.IntStream;
  * @param kind   {@code answer} or {@code partial} as aggregated; {@code declined} when nothing goes up (a gap)
  * @param text   the readable answer
  * @param claims the claims that go up, in order
+ * @param gaps   the held answer's gaps, which go up with it whatever the decision (ADR-0024 §5); none when nothing
+ *               goes up, because the node itself is then the gap
  */
-public record FinalAnswer(String kind, String text, List<ClaimDraft> claims) {
+public record FinalAnswer(String kind, String text, List<ClaimDraft> claims, List<Gap> gaps) {
 
     public FinalAnswer {
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(text, "text");
         claims = List.copyOf(claims);
+        gaps = List.copyOf(gaps);
     }
 
     /** The reviewer wrote the answer: their statement replaces the held claims, and the rest stay. */
@@ -75,12 +79,12 @@ public record FinalAnswer(String kind, String text, List<ClaimDraft> claims) {
         List<ClaimDraft> claims = new ArrayList<>(kept(draft, keptIndexes));
         claims.add(reviewed);
         if (unseen.isEmpty()) {
-            return new FinalAnswer(draft.kind(), render(claims, draft, null), claims);
+            return new FinalAnswer(draft.kind(), render(claims, draft, null), claims, draft.gaps());
         }
         String note = unseenNote(unseen.size(), draft.nodeTitle());
         String text = render(claims, draft, note);
         claims.add(note(note, draft.nodeTitle()));
-        return new FinalAnswer(draft.kind(), text, claims);
+        return new FinalAnswer(draft.kind(), text, claims, draft.gaps());
     }
 
     /**
@@ -95,7 +99,7 @@ public record FinalAnswer(String kind, String text, List<ClaimDraft> claims) {
         String note = unseenNote(unseen.size(), draft.nodeTitle());
         List<ClaimDraft> claims = new ArrayList<>(draft.claims());
         claims.add(note(note, draft.nodeTitle()));
-        return new FinalAnswer(draft.kind(), draft.text() + "\n\n" + note, claims);
+        return new FinalAnswer(draft.kind(), draft.text() + "\n\n" + note, claims, draft.gaps());
     }
 
     private static void checkUnseen(HeldDraft draft, Set<Integer> unseen) {
@@ -119,18 +123,18 @@ public record FinalAnswer(String kind, String text, List<ClaimDraft> claims) {
     public static FinalAnswer release(HeldDraft draft, TimeoutAction action) {
         TimeoutAction.Release release = action.apply(draft.claims().size(), draft.heldClaims(), draft.nodeTitle());
         if (!release.releasesAnswer()) {
-            return new FinalAnswer("declined", release.note(), List.of());
+            return new FinalAnswer("declined", release.note(), List.of(), List.of());
         }
         ClaimDraft note = note(release.note(), draft.nodeTitle());
         List<ClaimDraft> claims = new ArrayList<>(kept(draft, release.keptClaims()));
         if (release.keptClaims().size() == draft.claims().size()) {
-            // Everything goes up: the text the aggregator wrote, conflicts and gaps included, then the note.
+            // Everything goes up: the text the aggregator wrote, conflicts included, then the note.
             claims.add(note);
-            return new FinalAnswer(draft.kind(), draft.text() + "\n\n" + release.note(), claims);
+            return new FinalAnswer(draft.kind(), draft.text() + "\n\n" + release.note(), claims, draft.gaps());
         }
         String text = render(claims, draft, release.note());
         claims.add(note);
-        return new FinalAnswer(draft.kind(), text, claims);
+        return new FinalAnswer(draft.kind(), text, claims, draft.gaps());
     }
 
     private static Set<Integer> notHeld(HeldDraft draft) {
@@ -144,7 +148,7 @@ public record FinalAnswer(String kind, String text, List<ClaimDraft> claims) {
                 .toList();
     }
 
-    /** One line per claim, as the aggregator writes them, then the note and the gaps as paragraphs. */
+    /** One line per claim, as the aggregator writes them, then the note as a paragraph. */
     private static String render(List<ClaimDraft> claims, HeldDraft draft, String note) {
         StringBuilder text = new StringBuilder();
         for (ClaimDraft claim : claims) {
@@ -154,7 +158,6 @@ public record FinalAnswer(String kind, String text, List<ClaimDraft> claims) {
         if (note != null) {
             text.append("\n\n").append(note);
         }
-        draft.gaps().ifPresent(gaps -> text.append("\n\n").append(gaps));
         return text.toString().stripLeading();
     }
 

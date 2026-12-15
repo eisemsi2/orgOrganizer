@@ -22,10 +22,12 @@ public record DraftView(
         Instant dueAt,
         String text,
         Double confidence,
-        List<Claim> claims) {
+        List<Claim> claims,
+        List<GapView> gaps) {
 
     public DraftView {
         claims = List.copyOf(claims);
+        gaps = List.copyOf(gaps);
     }
 
     /** One statement of the draft, with how sensitive it is. */

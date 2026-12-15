@@ -13,6 +13,8 @@ import com.orgask.graph.NodeBinding;
 import com.orgask.graph.OrgGraphQueries;
 import com.orgask.llm.TokenUsage;
 import com.orgask.orchestration.ClaimDraft;
+import com.orgask.orchestration.Gap;
+import com.orgask.orchestration.GapQueries;
 import com.orgask.orchestration.Json;
 import com.orgask.orchestration.StoredClaim;
 import com.orgask.orchestration.agents.AgentAnswer;
@@ -357,7 +359,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
                                 where id = ? and status = 'draft'""")
                         .params(answer.userId(), draftId.get()).update();
                 responseId = draftId.get();
-                kind = "answer";
+                // answer, or partial with the draft's gaps (ADR-0024 §5)
+                kind = tx.sql("select kind from responses where id = ?").param(responseId).query(String.class).single();
                 producedBy = "hybrid";
                 details.put("draftOutcome", "approved");
             } else if (answer.text() == null || answer.text().isBlank()) {
@@ -504,9 +507,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
             if (existing.isPresent()) {
                 return existing.get();
             }
-            String kind = answer.declined() ? "declined" : "answer";
+            String kind = answer.kind();
             UUID responseId = insertResponse(tx, tenant, task, kind, answer.text(), "agent", null,
-                    answer.confidence().orElse(null), answer.model().orElse(null));
+                    answer.confidence().orElse(null), answer.model().orElse(null), false, gapsJson(answer.gaps()));
             recordCost(tx, responseId, answer.usage());
             if (!answer.declined()) {
                 insertClaims(tx, tenant, task.graphId(), responseId, agentClaims(task, answer));
@@ -551,9 +554,10 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     .single();
 
             // Kept even when the agent declined: its cost, and the feedback record (FR-C5). Never sent up as it is.
-            String kind = answer.declined() ? "declined" : "answer";
+            // A partial draft keeps its gaps: approving or releasing it sends them up with it (ADR-0024 §5).
+            String kind = answer.kind();
             UUID draftId = insertResponse(tx, tenant, task, kind, answer.text(), "hybrid", null,
-                    answer.confidence().orElse(null), answer.model().orElse(null), true);
+                    answer.confidence().orElse(null), answer.model().orElse(null), true, gapsJson(answer.gaps()));
             tx.sql("update responses set autonomy_level = ? where id = ?").params(routed.level(), draftId).update();
             recordCost(tx, draftId, answer.usage());
             if (!answer.declined()) {
@@ -624,14 +628,17 @@ public final class CaseActivitiesImpl implements CaseActivities {
             record Model(BigDecimal confidence, String model) {}
             Model model = tx.sql("select confidence, model from responses where id = ?").param(draftId.get())
                     .query((rs, row) -> new Model(rs.getBigDecimal("confidence"), rs.getString("model"))).single();
-            UUID responseId = insertResponse(tx, tenant, task, "answer", released.text(), "agent", null,
-                    model.confidence(), model.model());
+            // A partial draft goes up partial, with its gaps (ADR-0024 §5).
+            List<Gap> gaps = GapQueries.of(tx, draftId.get());
+            String kind = gaps.isEmpty() ? "answer" : "partial";
+            UUID responseId = insertResponse(tx, tenant, task, kind, released.text(), "agent", null,
+                    model.confidence(), model.model(), false, gapsJson(gaps));
             copyAutonomyLevel(tx, draftId.get(), responseId);
             insertClaims(tx, tenant, task.graphId(), responseId, released.claims());
             setState(tx, task.id(), "submitted");
             audit(tx, tenant, "system", null, task.assigneeNode(), "response.submitted", "response", responseId,
-                    Map.of("kind", "answer", "producedBy", "agent", "draftOutcome", "released"));
-            return new TaskOutcome(task.id(), "answer", responseId);
+                    Map.of("kind", kind, "producedBy", "agent", "draftOutcome", "released"));
+            return new TaskOutcome(task.id(), kind, responseId);
         });
     }
 
@@ -709,8 +716,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     return hold(tx, tenant, task, input, aggregation, hold.get(), reviewer.get());
                 }
             }
-            UUID responseId = insertResponse(tx, tenant, task, aggregated.kind(), aggregated.text(), "system", null,
-                    null, aggregation.model().orElse(null));
+            UUID responseId = insertResponse(tx, tenant, task, aggregated.kind(), aggregated.text(), "system",
+                    null, null, aggregation.model().orElse(null), false, gapsJson(aggregated.gaps()));
             aggregation.usage().ifPresent(usage -> recordCost(tx, responseId, usage));
             insertClaims(tx, tenant, task.graphId(), responseId, aggregated.claims());
             setState(tx, task.id(), aggregated.kind().equals("declined") ? "declined" : "submitted");
@@ -750,8 +757,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
     private AggregateResult hold(JdbcClient tx, TenantId tenant, Task task, TaskInput input, Aggregation aggregation,
             Hold hold, UUID reviewer) {
         AggregatedAnswer aggregated = aggregation.answer();
-        UUID draftId = insertResponse(tx, tenant, task, aggregated.kind(), aggregated.text(), "system", null, null,
-                aggregation.model().orElse(null), true);
+        UUID draftId = insertResponse(tx, tenant, task, aggregated.kind(), aggregated.text(), "system", null,
+                null, aggregation.model().orElse(null), true, gapsJson(aggregated.gaps()));
         aggregation.usage().ifPresent(usage -> recordCost(tx, draftId, usage));
         List<UUID> claimIds = insertClaims(tx, tenant, task.graphId(), draftId, aggregated.claims());
 
@@ -958,8 +965,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
         }
         String nodeTitle = graph.node(tx, task.assigneeNode()).map(GraphNode::title).orElseThrow();
         return new HeldDraft(draft.getKey(), draft.getValue(), claims, held, nodeTitle,
-                Aggregator.gaps(childResults(tx, task.id())));
+                GapQueries.of(tx, hold.draftId()));
     }
+
 
     /** Stores what goes up as the next version of the node's response; the draft becomes superseded. */
     private static UUID supersede(JdbcClient tx, TenantId tenant, Task task, OpenHold hold, FinalAnswer answer,
@@ -967,7 +975,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
         // Responses keep submitted_at for every status but draft (V4): for a superseded draft it is when it left draft.
         tx.sql("update responses set status = 'superseded', submitted_at = now() where id = ?")
                 .param(hold.draftId()).update();
-        UUID id = insertResponse(tx, tenant, task, answer.kind(), answer.text(), "system", approvedBy, null, null);
+        UUID id = insertResponse(tx, tenant, task, answer.kind(), answer.text(), "system", approvedBy, null, null,
+                false, gapsJson(answer.gaps()));
         insertClaims(tx, tenant, task.graphId(), id, answer.claims());
         return id;
     }
@@ -1002,10 +1011,14 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 .collect(Collectors.groupingBy(Map.Entry::getKey, LinkedHashMap::new,
                         Collectors.mapping(Map.Entry::getValue, Collectors.toList())));
 
+        // Every gap below a child is in its response's gaps (ADR-0024 §3): this is how they travel up.
+        Map<UUID, List<Gap>> gaps = GapQueries.of(tx, responseIds);
+
         return children.stream().map(child -> {
             if (child.responseId() != null) {
                 return new ChildResult(child.title(), child.kind(), Optional.of(child.answer()),
-                        claims.getOrDefault(child.responseId(), List.of()));
+                        claims.getOrDefault(child.responseId(), List.of()),
+                        gaps.getOrDefault(child.responseId(), List.of()));
             }
             String outcome = switch (child.state()) {
                 case "declined" -> "declined";
@@ -1049,13 +1062,17 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 return Optional.<CaseResultNotice>empty();   // asked through the API: read through the API
             }
             return tx.sql("""
-                            select c.asker_user_id, c.status, r.answer
+                            select c.asker_user_id, c.status, r.answer, r.id as response_id
                             from cases c left join responses r on r.id = c.final_response_id
                             where c.id = ? and c.status <> 'open'
                             """)
                     .param(caseId)
-                    .query((rs, row) -> new CaseResultNotice(tenantId, caseId, rs.getObject("asker_user_id", UUID.class),
-                            rs.getString("status"), Optional.ofNullable(rs.getString("answer")), channelRef))
+                    .query((rs, row) -> {
+                        UUID responseId = rs.getObject("response_id", UUID.class);
+                        return new CaseResultNotice(tenantId, caseId, rs.getObject("asker_user_id", UUID.class),
+                                rs.getString("status"), Optional.ofNullable(rs.getString("answer")), channelRef,
+                                responseId == null ? List.of() : GapQueries.of(tx, responseId));
+                    })
                     .optional();
         });
         notice.ifPresent(results::notify);   // outside the transaction: chat calls never hold a connection
@@ -1130,17 +1147,32 @@ public final class CaseActivitiesImpl implements CaseActivities {
     /** @param draft true for a held answer (ADR-0022): stored, but nobody above reads it until the hold ends */
     private static UUID insertResponse(JdbcClient tx, TenantId tenant, Task task, String kind, String answer,
             String producedBy, UUID approvedBy, BigDecimal confidence, String model, boolean draft) {
+        return insertResponse(tx, tenant, task, kind, answer, producedBy, approvedBy, confidence, model, draft, "[]");
+    }
+
+    /** @param gaps what the answer doesn't cover, as {@code responses.gaps} JSON (ADR-0024; see {@link #gapsJson}) */
+    private static UUID insertResponse(JdbcClient tx, TenantId tenant, Task task, String kind, String answer,
+            String producedBy, UUID approvedBy, BigDecimal confidence, String model, boolean draft, String gaps) {
         UUID id = Uuid7.generate();
         tx.sql("""
                         insert into responses (id, tenant_id, graph_id, task_id, author_node_id, version, status, kind,
-                                               answer, confidence, produced_by, approved_by_user_id, model, submitted_at)
+                                               answer, confidence, produced_by, approved_by_user_id, model, submitted_at,
+                                               gaps)
                         values (?, ?, ?, ?, ?, (select coalesce(max(version), 0) + 1 from responses where task_id = ?),
-                                ?, ?, ?, ?, ?, ?, ?, case when ? then null else now() end)
+                                ?, ?, ?, ?, ?, ?, ?, case when ? then null else now() end, ?::jsonb)
                         """)
                 .params(id, tenant.value(), task.graphId(), task.id(), task.assigneeNode(), task.id(),
-                        draft ? "draft" : "submitted", kind, answer, confidence, producedBy, approvedBy, model, draft)
+                        draft ? "draft" : "submitted", kind, answer, confidence, producedBy, approvedBy, model, draft,
+                        gaps)
                 .update();
         return id;
+    }
+
+    /** Gaps as stored in {@code responses.gaps}: {@code [{"node", "reason", "text"}]}. */
+    static String gapsJson(List<Gap> gaps) {
+        return Json.objects(gaps.stream()
+                .map(gap -> Map.of("node", gap.node(), "reason", gap.reason().dbValue(), "text", gap.text()))
+                .toList());
     }
 
     /** Token usage of a model-produced response, for cost attribution (FR-B6 cost, open question Q14). */

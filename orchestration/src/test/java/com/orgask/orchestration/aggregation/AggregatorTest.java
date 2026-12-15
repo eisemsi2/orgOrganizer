@@ -3,6 +3,8 @@ package com.orgask.orchestration.aggregation;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.orgask.core.SensitivityLabel;
+import com.orgask.orchestration.Gap;
+import com.orgask.orchestration.Gap.Reason;
 import com.orgask.orchestration.StoredClaim;
 import java.util.List;
 import java.util.Optional;
@@ -22,7 +24,8 @@ class AggregatorTest {
 
         assertThat(result.kind()).isEqualTo("answer");
         assertThat(result.text()).contains("Answers from 2 of 2 nodes").contains("- Backend: About 4 weeks.")
-                .doesNotContain("No answer from");
+                .doesNotContain("Not covered");
+        assertThat(result.gaps()).isEmpty();
         assertThat(result.claims()).singleElement().satisfies(c -> {
             assertThat(c.text()).isEqualTo("4 weeks");
             assertThat(c.label()).isEqualTo(SensitivityLabel.CONFIDENTIAL);
@@ -31,33 +34,102 @@ class AggregatorTest {
         });
     }
 
+    // ------------------------------------------------------------------ ADR-0024: gaps are data, carried up
+
     @Test
-    void missingChildrenMakeItPartialAndAreNamed() {
+    void missingChildrenMakeItPartialAndBecomeGapsNotText() {
         AggregatedAnswer result = aggregator.aggregate(List.of(
                 answered("Backend", "About 4 weeks."),
                 new ChildResult("Sales", "timed_out", Optional.empty(), List.of()),
-                new ChildResult("Legal", "declined", Optional.of("not our area"), List.of())));
+                new ChildResult("Legal", "declined", Optional.of("not our area"), List.of()),
+                new ChildResult("Billing", "failed", Optional.empty(), List.of())));
 
         assertThat(result.kind()).isEqualTo("partial");
-        assertThat(result.text()).contains("Answers from 1 of 3 nodes")
-                .contains("- Sales (no answer before the deadline)")
-                .contains("- Legal (declined: not our area)");
+        assertThat(result.text()).isEqualTo("Answers from 1 of 4 nodes:\n\n- Backend: About 4 weeks.");
+        assertThat(result.gaps()).containsExactly(
+                new Gap("Sales", Reason.TIMED_OUT, ""),
+                new Gap("Legal", Reason.DECLINED, "not our area"),
+                new Gap("Billing", Reason.FAILED, ""));
     }
 
     @Test
-    void nobodyAnsweredIsADecline() {
+    void aChildsGapsComeFirstThenTheChildrenThatDidNotAnswer() {
+        Gap accessibility = new Gap("Frontend lead", Reason.NOT_COVERED, "the accessibility review outcome");
+        Gap loadTest = new Gap("Payments bot", Reason.TIMED_OUT, "");
         AggregatedAnswer result = aggregator.aggregate(List.of(
-                new ChildResult("Sales", "timed_out", Optional.empty(), List.of())));
+                new ChildResult("Legal", "declined", Optional.of("not our area"), List.of()),
+                partial("Frontend lead", "QA passed.", accessibility),
+                partial("Platform", "Mostly ready.", loadTest)));
+
+        assertThat(result.kind()).isEqualTo("partial");
+        assertThat(result.gaps()).containsExactly(accessibility, loadTest,
+                new Gap("Legal", Reason.DECLINED, "not our area"));
+    }
+
+    @Test
+    void oneChildsGapMakesItPartialEvenWhenEveryChildAnswered() {
+        Gap accessibility = new Gap("Frontend lead", Reason.NOT_COVERED, "the accessibility review outcome");
+        AggregatedAnswer result = aggregator.aggregate(List.of(
+                answered("Backend", "Ready."),
+                partial("Frontend lead", "QA passed.", accessibility)));
+
+        assertThat(result.kind()).isEqualTo("partial");
+        assertThat(result.gaps()).containsExactly(accessibility);
+    }
+
+    @Test
+    void nobodyAnsweredIsADeclineThatStillListsWhoAndWhatIsMissing() {
+        Gap below = new Gap("Payments bot", Reason.TIMED_OUT, "");
+        AggregatedAnswer result = aggregator.aggregate(List.of(
+                new ChildResult("Sales", "timed_out", Optional.empty(), List.of()),
+                new ChildResult("Platform", "declined", Optional.of("No answers."), List.of(), List.of(below))));
 
         assertThat(result.kind()).isEqualTo("declined");
-        assertThat(result.text()).startsWith("No answers.");
+        assertThat(result.text()).isEqualTo("No answers.");
         assertThat(result.claims()).isEmpty();
+        assertThat(result.gaps()).containsExactly(below,
+                new Gap("Sales", Reason.TIMED_OUT, ""),
+                new Gap("Platform", Reason.DECLINED, "No answers."));
+    }
+
+    @Test
+    void onlyADeclineKeepsItsReasonAsTheGapText() {
+        // For a child without a response, answer holds whatever reason its task recorded, e.g. its routing reason:
+        // that is why it declined, but says nothing about a timeout or a failure.
+        AggregatedAnswer result = aggregator.aggregate(List.of(
+                answered("Backend", "Ready."),
+                new ChildResult("Sales", "timed_out", Optional.of("asks the node's holder"), List.of()),
+                new ChildResult("Billing", "failed", Optional.of("asks the node's holder"), List.of())));
+
+        assertThat(result.gaps()).containsExactly(new Gap("Sales", Reason.TIMED_OUT, ""),
+                new Gap("Billing", Reason.FAILED, ""));
+    }
+
+    @Test
+    void aLongDeclineReasonIsCutToTheGapLimit() {
+        AggregatedAnswer result = aggregator.aggregate(List.of(
+                answered("Backend", "Ready."),
+                new ChildResult("Legal", "declined", Optional.of("r".repeat(1000)), List.of())));
+
+        assertThat(result.gaps()).singleElement().satisfies(gap -> assertThat(gap.text()).hasSize(Gap.MAX_TEXT));
+    }
+
+    @Test
+    void gapsOfIsWhatAggregateReports() {
+        List<ChildResult> children = List.of(answered("Backend", "Ready."),
+                new ChildResult("Sales", "timed_out", Optional.empty(), List.of()));
+
+        assertThat(Aggregator.gapsOf(children)).isEqualTo(aggregator.aggregate(children).gaps());
     }
 
     @Test
     void multiLineAnswersStayInsideTheirBullet() {
         AggregatedAnswer result = aggregator.aggregate(List.of(answered("Backend", "line one\nline two")));
         assertThat(result.text()).contains("- Backend: line one\n  line two");
+    }
+
+    private static ChildResult partial(String title, String answer, Gap... gaps) {
+        return new ChildResult(title, "partial", Optional.of(answer), List.of(), List.of(gaps));
     }
 
     private static ChildResult answered(String title, String answer, StoredClaim... claims) {

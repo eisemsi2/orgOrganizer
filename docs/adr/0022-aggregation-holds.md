@@ -219,7 +219,8 @@ delegate → aggregate ─ no hold ───────────────
   - **A note is also a claim.** The next aggregation up works on claims and must cite every one, so a note
     ("Not reviewed: …", "3 statements withheld …") can't be lost on its way to the asker.
   - **`withhold_all`:** a `declined` response with the note and no claims goes up. The parent then lists the node
-    under "No answer from:" with the reason, as for any child that declined.
+    under "No answer from:" with the reason, as for any child that declined. *(Since ADR-0024: as a `declined`
+    gap.)*
 - **Reminders and escalation** reuse the human-task path (FR-C3): `escalate` reminds the reviewer, then asks the
   holder of the parent node, with a new `review` request. The hold's state is `escalated` once its SLA was missed.
 - **Decisions** arrive as the `decide` signal (`ReviewDecision`). `HumanTaskService.approve` / `rewrite` check that
