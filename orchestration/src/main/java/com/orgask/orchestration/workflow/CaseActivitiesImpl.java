@@ -506,9 +506,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
             if (existing.isPresent()) {
                 return existing.get();
             }
-            String kind = answer.declined() ? "declined" : "answer";
+            String kind = answer.kind();
             UUID responseId = insertResponse(tx, tenant, task, kind, answer.text(), "agent", null,
-                    answer.confidence().orElse(null), answer.model().orElse(null));
+                    answer.confidence().orElse(null), answer.model().orElse(null), false, gapsJson(answer.gaps()));
             recordCost(tx, responseId, answer.usage());
             if (!answer.declined()) {
                 insertClaims(tx, tenant, task.graphId(), responseId, agentClaims(task, answer));

@@ -10,6 +10,8 @@ import com.orgask.llm.LlmRequest;
 import com.orgask.llm.ReasoningEffort;
 import com.orgask.orchestration.ClaimDraft;
 import com.orgask.orchestration.FakeLlmClient;
+import com.orgask.orchestration.Gap;
+import com.orgask.orchestration.Gap.Reason;
 import com.orgask.orchestration.models.ProviderConfig;
 import java.math.BigDecimal;
 import java.util.HashMap;
@@ -38,6 +40,8 @@ class LlmAgentAnswererTest {
         AgentAnswer answer = answerer(model).answer(request(Optional.empty(), Optional.of(PROVIDER)));
 
         assertThat(answer.declined()).isFalse();
+        assertThat(answer.kind()).isEqualTo("answer");
+        assertThat(answer.gaps()).isEmpty();
         assertThat(answer.text()).isEqualTo("3 services, 2 engineers on call.");
         assertThat(answer.confidence()).contains(new BigDecimal("0.80"));
         assertThat(answer.model()).contains("muse-spark-1.3");
@@ -150,6 +154,74 @@ class LlmAgentAnswererTest {
         assertThat(answer.usage()).isEqualTo(FakeLlmClient.USAGE);
     }
 
+    // ------------------------------------------------------------------ ADR-0024: partial answers
+
+    @Test
+    void answersThePartTheCharterCoversAndListsTheRestAsGaps() {
+        FakeLlmClient model = FakeLlmClient.answering(partly("QA passed on 11 Dec.",
+                List.of(claim("The checkout UI passed QA on 11 Dec.", "internal", List.of())),
+                List.of("the outcome of the accessibility review", "the launch-readiness criteria")));
+
+        AgentAnswer answer = answerer(model).answer(request(Optional.empty(), Optional.of(PROVIDER)));
+
+        assertThat(answer.declined()).isFalse();
+        assertThat(answer.kind()).isEqualTo("partial");
+        assertThat(answer.text()).isEqualTo("QA passed on 11 Dec.");
+        assertThat(answer.claims()).extracting(ClaimDraft::text).containsExactly("The checkout UI passed QA on 11 Dec.");
+        assertThat(answer.gaps()).containsExactly(
+                new Gap("Backend bot", Reason.NOT_COVERED, "the outcome of the accessibility review"),
+                new Gap("Backend bot", Reason.NOT_COVERED, "the launch-readiness criteria"));
+    }
+
+    @Test
+    void aDeclineIgnoresAnyGapsTheModelListed() {
+        FakeLlmClient model = FakeLlmClient.answering(Map.of("answered", false, "answer", "", "confidence", 0,
+                "claims", List.of(), "gaps", List.of("everything"), "declineReason", "Not my area."));
+
+        AgentAnswer answer = answerer(model).answer(request(Optional.empty(), Optional.of(PROVIDER)));
+
+        assertThat(answer.kind()).isEqualTo("declined");
+        assertThat(answer.gaps()).isEmpty();
+    }
+
+    @Test
+    void gapsAreTrimmedToOneLineCutAtTheLimitAndAtMostTen() {
+        List<String> gaps = new java.util.ArrayList<>(List.of("  ", "  the review\n outcome ", "x".repeat(400)));
+        for (int i = 1; i <= 10; i++) {
+            gaps.add("part " + i);
+        }
+        FakeLlmClient model = FakeLlmClient.answering(partly("Some of it.", List.of(), gaps));
+
+        AgentAnswer answer = answerer(model).answer(request(Optional.empty(), Optional.of(PROVIDER)));
+
+        assertThat(answer.gaps()).hasSize(LlmAgentAnswerer.MAX_GAPS);
+        assertThat(answer.gaps().get(0).text()).isEqualTo("the review outcome");
+        assertThat(answer.gaps().get(1).text()).hasSize(Gap.MAX_TEXT).endsWith("…");
+        assertThat(answer.gaps().get(9).text()).isEqualTo("part 8");
+    }
+
+    @Test
+    void onlyBlankGapsIsAFullAnswer() {
+        FakeLlmClient model = FakeLlmClient.answering(partly("All of it.", List.of(), List.of(" ", "")));
+
+        AgentAnswer answer = answerer(model).answer(request(Optional.empty(), Optional.of(PROVIDER)));
+
+        assertThat(answer.kind()).isEqualTo("answer");
+        assertThat(answer.gaps()).isEmpty();
+    }
+
+    @Test
+    void theModelIsAskedToListWhatTheCharterDoesNotCoverAsPartsOfTheQuestion() {
+        FakeLlmClient model = FakeLlmClient.answering(answered("A.", 0.5, List.of()));
+
+        answerer(model).answer(request(Optional.empty(), Optional.of(PROVIDER)));
+
+        LlmRequest request = model.lastRequest();
+        assertThat(request.instructions()).contains("gaps").containsIgnoringCase("part of the question")
+                .containsIgnoringCase("never copy charter text into a gap");
+        assertThat(request.output().schema()).extractingByKey("properties").asString().contains("gaps");
+    }
+
     // ------------------------------------------------------------------ AC13: failures decline without leaking
 
     @Test
@@ -188,7 +260,10 @@ class LlmAgentAnswererTest {
         for (Map<String, Object> malformed : List.<Map<String, Object>>of(
                 Map.of("answer", "A."),
                 answered("   ", 0.5, List.of()),
-                answered("A.", 0.5, List.of("not a claim")))) {
+                answered("A.", 0.5, List.of("not a claim")),
+                partly("  ", List.of(), List.of("the accessibility review")),
+                partly("A.", List.of(), List.of(7)),
+                withGaps(answered("A.", 0.5, List.of()), "not a list"))) {
             AgentAnswer answer = answerer(FakeLlmClient.answering(malformed))
                     .answer(request(Optional.empty(), Optional.of(PROVIDER)));
             assertThat(answer.declined()).as(malformed.toString()).isTrue();
@@ -222,7 +297,17 @@ class LlmAgentAnswererTest {
 
     private static Map<String, Object> answered(String answer, double confidence, List<?> claims) {
         return Map.of("answered", true, "answer", answer, "confidence", confidence, "claims", claims,
-                "declineReason", "");
+                "gaps", List.of(), "declineReason", "");
+    }
+
+    private static Map<String, Object> partly(String answer, List<?> claims, List<?> gaps) {
+        return withGaps(answered(answer, 0.6, claims), gaps);
+    }
+
+    private static Map<String, Object> withGaps(Map<String, Object> json, Object gaps) {
+        Map<String, Object> copy = new HashMap<>(json);
+        copy.put("gaps", gaps);
+        return copy;
     }
 
     private static Map<String, Object> claim(String text, String label, List<String> categories) {

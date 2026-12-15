@@ -11,6 +11,7 @@ import com.orgask.llm.LlmResult;
 import com.orgask.llm.OutputSchema;
 import com.orgask.llm.ReasoningEffort;
 import com.orgask.orchestration.ClaimDraft;
+import com.orgask.orchestration.Gap;
 import com.orgask.orchestration.models.ProviderConfig;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -23,8 +24,9 @@ import java.util.Optional;
 import java.util.function.Function;
 
 /**
- * An agent node answering from its charter with the tenant's model (FR-E1/E5, ADR-0019). The agent declines rather
- * than guesses when the charter does not cover the question. Claim labels fail closed: never below
+ * An agent node answering from its charter with the tenant's model (FR-E1/E5, ADR-0019). The agent answers the part
+ * of the question its charter covers and lists the rest as gaps (FR-E7, ADR-0024); it declines rather than guesses
+ * when the charter covers none of it. Claim labels fail closed: never below
  * {@code INTERNAL}, and an unknown label becomes {@code RESTRICTED}.
  *
  * <p>Transient model failures are thrown, so the activity retries; permanent ones decline with a reason that names
@@ -33,12 +35,18 @@ import java.util.function.Function;
 public final class LlmAgentAnswerer implements AgentAnswerer {
 
     private static final int MAX_OUTPUT_TOKENS = 16_000;
+    /** At most this many gaps per answer (ADR-0024 §1); a longer list means the charter barely covers the question. */
+    static final int MAX_GAPS = 10;
     private static final List<String> LABELS = List.of("public", "internal", "confidential", "restricted");
 
     private static final String INSTRUCTIONS = """
             You are the AI agent for one position in a company's org chart. Answer the question using only what the \
-            position's charter says. If the charter does not contain what is needed, set answered to false and say \
-            in declineReason what is missing: do not guess, and do not use outside knowledge about the company.
+            position's charter says: do not guess, and do not use outside knowledge about the company.
+            - If the charter answers all of the question, answer it and leave gaps empty.
+            - If it answers only part of the question, answer that part, and list in gaps each part of the question \
+            it does not answer, as a short phrase that restates that part of the question, for example "the outcome \
+            of the accessibility review". Never copy charter text into a gap.
+            - If it answers none of the question, set answered to false and say in declineReason what is missing.
 
             When you answer, also split the answer into claims: short, self-contained statements. Label each claim:
             - public: may be shared outside the company
@@ -62,6 +70,7 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
                     "label", Map.of("type", "string", "enum", LABELS),
                     "categories", Map.of("type", "array",
                             "items", Map.of("type", "string", "enum", ClaimDraft.CATEGORIES))))),
+            "gaps", Map.of("type", "array", "items", Map.of("type", "string")),
             "declineReason", Map.of("type", "string"))));
 
     private final Function<ProviderConfig, LlmClient> clients;
@@ -111,7 +120,8 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
             String reason = json.get("declineReason") instanceof String text && !text.isBlank()
                     ? text.strip()
                     : "the agent cannot answer from its charter";
-            return new AgentAnswer(true, reason, Optional.empty(), Optional.of(result.model()), List.of(), result.usage());
+            return new AgentAnswer(true, reason, Optional.empty(), Optional.of(result.model()), List.of(), result.usage(),
+                    List.of());
         }
         if (!(json.get("answer") instanceof String answer) || answer.isBlank()) {
             throw invalid();
@@ -119,7 +129,30 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
         Map<String, String> source = Map.of("type", "agent", "nodeId", request.nodeId().toString(),
                 "model", result.model());
         return new AgentAnswer(false, answer.strip(), confidence(json.get("confidence")), Optional.of(result.model()),
-                claims(json.get("claims"), source), result.usage());
+                claims(json.get("claims"), source), result.usage(), gaps(json.get("gaps"), request.nodeTitle()));
+    }
+
+    /**
+     * What the charter doesn't cover (ADR-0024 §1): one line each, cut to {@link Gap#MAX_TEXT}, blank ones dropped,
+     * at most {@link #MAX_GAPS}. Missing means none; anything but a list of strings is invalid output.
+     */
+    private static List<Gap> gaps(Object raw, String nodeTitle) {
+        if (raw == null) {
+            return List.of();
+        }
+        if (!(raw instanceof List<?> items)) {
+            throw invalid();
+        }
+        List<Gap> gaps = new ArrayList<>();
+        for (Object item : items) {
+            if (!(item instanceof String text)) {
+                throw invalid();
+            }
+            if (!text.isBlank() && gaps.size() < MAX_GAPS) {
+                gaps.add(Gap.of(nodeTitle, Gap.Reason.NOT_COVERED, text));
+            }
+        }
+        return gaps;
     }
 
     private static List<ClaimDraft> claims(Object raw, Map<String, String> source) {

@@ -544,6 +544,27 @@ class CaseFlowIT {
     }
 
     @Test
+    void anAgentWhoseCharterCoversPartOfTheQuestionAnswersThatPartAndStoresTheRestAsGaps() {
+        agent = request -> Map.of("answered", true, "answer", "The payment API passed load testing.",
+                "confidence", 0.7, "declineReason", "", "gaps", List.of("the outcome of the accessibility review"),
+                "claims", List.of(Map.of("text", "The payment API passed load testing.", "label", "internal",
+                        "categories", List.of())));
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+        result(caseId);
+
+        Map<String, Object> response = org.query("""
+                select r.kind, r.answer, r.gaps::text as gaps, t.state from responses r join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ?""", caseId, org.id("backend_bot")).getFirst();
+        assertThat(response).containsEntry("kind", "partial").containsEntry("state", "submitted")
+                .containsEntry("answer", "The payment API passed load testing.")
+                .containsEntry("gaps", "[{\"node\": \"backend_bot\", \"text\": "
+                        + "\"the outcome of the accessibility review\", \"reason\": \"not_covered\"}]");
+    }
+
+    @Test
     void anAgentProposingATopicAsACategoryStillAnswersAndKeepsOnlySensitivityCategories() {
         agent = request -> Map.of("answered", true, "answer", "Alice is on call; the budget is approved.",
                 "confidence", 0.7, "declineReason", "", "claims", List.of(Map.of("text", "The budget is approved",
