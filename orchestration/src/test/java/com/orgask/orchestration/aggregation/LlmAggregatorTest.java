@@ -9,6 +9,8 @@ import com.orgask.llm.LlmRequest;
 import com.orgask.llm.ReasoningEffort;
 import com.orgask.orchestration.ClaimDraft;
 import com.orgask.orchestration.FakeLlmClient;
+import com.orgask.orchestration.Gap;
+import com.orgask.orchestration.Gap.Reason;
 import com.orgask.orchestration.StoredClaim;
 import java.util.ArrayList;
 import java.util.List;
@@ -227,11 +229,8 @@ class LlmAggregatorTest {
         assertThat(aggregation.aggregator()).isEqualTo("rules");
         assertThat(aggregation.fallback()).isEmpty();
         assertThat(aggregation.answer().kind()).isEqualTo("partial");
-        assertThat(aggregation.answer().text()).isEqualTo("""
-                API ready; Alice on call.
-
-                No answer from:
-                - VP Sales (no answer before the deadline)""");
+        assertThat(aggregation.answer().text()).isEqualTo("API ready; Alice on call.");
+        assertThat(aggregation.answer().gaps()).containsExactly(new Gap("VP Sales", Reason.TIMED_OUT, ""));
         assertThat(aggregation.answer().claims()).extracting(ClaimDraft::text, ClaimDraft::label, ClaimDraft::derivedFrom)
                 .containsExactly(
                         tuple("Payment API passed load testing", SensitivityLabel.INTERNAL, List.of(apiReady.id())),
@@ -262,12 +261,53 @@ class LlmAggregatorTest {
 
         assertThat(aggregation.aggregator()).isEqualTo("llm");
         assertThat(aggregation.answer().kind()).isEqualTo("partial");
-        assertThat(aggregation.answer().text()).endsWith("""
-
-
-                No answer from:
-                - Legal (declined: not our area)""");
+        assertThat(aggregation.answer().text()).isEqualTo("- Everyone answered: all ready. (Frontend lead; Backend on-call bot)");
+        assertThat(aggregation.answer().gaps()).containsExactly(new Gap("Legal", Reason.DECLINED, "not our area"));
         assertThat(model.lastRequest().input()).doesNotContain("Legal");
+    }
+
+    // ------------------------------------------------------------------ ADR-0024: gaps survive a merge
+
+    @Test
+    void aChildsGapsSurviveTheMergeWithoutReachingTheModel() {
+        Gap accessibility = new Gap("Design system bot", Reason.NOT_COVERED, "the accessibility review outcome");
+        ChildResult partialFrontend = new ChildResult("Frontend lead", "partial", Optional.of("Checkout UI is ready."),
+                List.of(uiReady), List.of(accessibility));
+        FakeLlmClient model = FakeLlmClient.answering(coveringAll());
+
+        Aggregation aggregation = aggregator(model).aggregate(QUESTION, List.of(partialFrontend, backend));
+
+        assertThat(aggregation.aggregator()).isEqualTo("llm");
+        assertThat(aggregation.answer().kind()).isEqualTo("partial");
+        assertThat(aggregation.answer().gaps()).containsExactly(accessibility);
+        assertThat(model.lastRequest().input()).doesNotContain("accessibility");
+    }
+
+    @Test
+    void aSinglePartialAnswerPassesThroughWithItsGaps() {
+        Gap accessibility = new Gap("Frontend lead", Reason.NOT_COVERED, "the accessibility review outcome");
+        ChildResult partialFrontend = new ChildResult("Frontend lead", "partial", Optional.of("Checkout UI is ready."),
+                List.of(uiReady), List.of(accessibility));
+
+        Aggregation aggregation = aggregator(FakeLlmClient.answering(coveringAll()))
+                .aggregate(QUESTION, List.of(partialFrontend));
+
+        assertThat(aggregation.answer().kind()).isEqualTo("partial");
+        assertThat(aggregation.answer().text()).isEqualTo("Checkout UI is ready.");
+        assertThat(aggregation.answer().gaps()).containsExactly(accessibility);
+    }
+
+    @Test
+    void aRejectedMergeFallsBackWithTheSameGaps() {
+        Gap accessibility = new Gap("Design system bot", Reason.NOT_COVERED, "the accessibility review outcome");
+        List<ChildResult> children = List.of(new ChildResult("Frontend lead", "partial",
+                Optional.of("Checkout UI is ready."), List.of(uiReady), List.of(accessibility)), backend);
+        FakeLlmClient model = FakeLlmClient.answering(merged(List.of(cited("Only the UI.", "c1")), List.of()));
+
+        Aggregation aggregation = aggregator(model).aggregate(QUESTION, children);
+
+        assertFellBackToRules(aggregation, children, "is not cited");
+        assertThat(aggregation.answer().gaps()).containsExactly(accessibility);
     }
 
     // ------------------------------------------------------------------ AC10: answers are untrusted

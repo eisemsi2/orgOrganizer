@@ -197,7 +197,7 @@ class CaseFlowIT {
         assertThat(view.finalAnswer())
                 .contains("vp_eng").contains("3 services, 2 engineers on call.")
                 .contains("Frontend is on track for Friday.").contains("Two launch customers are waiting.")
-                .doesNotContain("No answer from");
+                .doesNotContain("Not covered");
         assertThat(view.tasks()).extracting(CaseView.TaskView::nodeTitle, CaseView.TaskView::state,
                         CaseView.TaskView::producedBy)
                 .containsExactlyInAnyOrder(
@@ -299,8 +299,8 @@ class CaseFlowIT {
         assertThat(outcome.kind()).isEqualTo("partial");
         CaseView view = cases.view(org.tenant(), org.user("maya"), caseId);
         assertThat(view.status()).isEqualTo("partially_answered");
-        assertThat(view.finalAnswer()).contains("On track.").contains("No answer from:")
-                .contains("vp_sales (no answer before the deadline)");
+        assertThat(view.finalAnswer()).contains("On track.").contains("Not covered:")
+                .contains("- vp_sales: no answer before the deadline");
         assertThat(humans.inbox(org.tenant(), org.user("sam"))).isEmpty();
     }
 

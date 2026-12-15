@@ -13,6 +13,7 @@ import com.orgask.graph.NodeBinding;
 import com.orgask.graph.OrgGraphQueries;
 import com.orgask.llm.TokenUsage;
 import com.orgask.orchestration.ClaimDraft;
+import com.orgask.orchestration.Gaps;
 import com.orgask.orchestration.Json;
 import com.orgask.orchestration.StoredClaim;
 import com.orgask.orchestration.agents.AgentAnswer;
@@ -709,8 +710,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     return hold(tx, tenant, task, input, aggregation, hold.get(), reviewer.get());
                 }
             }
-            UUID responseId = insertResponse(tx, tenant, task, aggregated.kind(), aggregated.text(), "system", null,
-                    null, aggregation.model().orElse(null));
+            UUID responseId = insertResponse(tx, tenant, task, aggregated.kind(), withGaps(aggregated), "system",
+                    null, null, aggregation.model().orElse(null));
             aggregation.usage().ifPresent(usage -> recordCost(tx, responseId, usage));
             insertClaims(tx, tenant, task.graphId(), responseId, aggregated.claims());
             setState(tx, task.id(), aggregated.kind().equals("declined") ? "declined" : "submitted");
@@ -750,8 +751,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
     private AggregateResult hold(JdbcClient tx, TenantId tenant, Task task, TaskInput input, Aggregation aggregation,
             Hold hold, UUID reviewer) {
         AggregatedAnswer aggregated = aggregation.answer();
-        UUID draftId = insertResponse(tx, tenant, task, aggregated.kind(), aggregated.text(), "system", null, null,
-                aggregation.model().orElse(null), true);
+        UUID draftId = insertResponse(tx, tenant, task, aggregated.kind(), withGaps(aggregated), "system", null,
+                null, aggregation.model().orElse(null), true);
         aggregation.usage().ifPresent(usage -> recordCost(tx, draftId, usage));
         List<UUID> claimIds = insertClaims(tx, tenant, task.graphId(), draftId, aggregated.claims());
 
@@ -958,7 +959,15 @@ public final class CaseActivitiesImpl implements CaseActivities {
         }
         String nodeTitle = graph.node(tx, task.assigneeNode()).map(GraphNode::title).orElseThrow();
         return new HeldDraft(draft.getKey(), draft.getValue(), claims, held, nodeTitle,
-                Aggregator.gaps(childResults(tx, task.id())));
+                Gaps.render(Aggregator.gapsOf(childResults(tx, task.id()))));
+    }
+
+    /**
+     * Bridge until unit 4 of ADR-0024 stores gaps in {@code responses.gaps}: the answer text with its gaps section,
+     * so stored answers keep showing what is missing.
+     */
+    private static String withGaps(AggregatedAnswer aggregated) {
+        return Gaps.render(aggregated.gaps()).map(gaps -> aggregated.text() + "\n\n" + gaps).orElse(aggregated.text());
     }
 
     /** Stores what goes up as the next version of the node's response; the draft becomes superseded. */
