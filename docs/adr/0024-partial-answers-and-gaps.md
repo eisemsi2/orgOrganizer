@@ -83,7 +83,10 @@ discussion.
 `responses.answer` holds only the answer body. Each place that shows an answer adds the gaps section from the
 structured gaps, using one renderer (`Gaps.render`):
 - REST, where it's the `gaps` field;
-- Slack's final answer, review DM and draft DM.
+- Slack's final answer and draft DM.
+
+A review (ADR-0022) shows no gaps: the review DM and modal never show the answer text, only counts and claims, and
+gaps go up whatever the reviewer decides. *(Narrowed from AC12 during unit 4, 2026-12-15.)*
 
 ```
 Not covered:
@@ -183,7 +186,8 @@ Holds:
 
 Views:
 12. **Given** a partially answered case, **then** `GET /api/v0/cases/{id}` returns `gaps` as a list of
-    `{node, reason, text}`. Slack's final answer, review DM and draft DM show the rendered gaps section.
+    `{node, reason, text}`, and the draft view shows the draft's gaps. Slack's final answer and draft DM show the
+    rendered gaps section.
 
 Database:
 13. **Given** V12, **then**:

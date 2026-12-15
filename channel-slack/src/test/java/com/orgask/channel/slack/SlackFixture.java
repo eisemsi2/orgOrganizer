@@ -105,13 +105,19 @@ final class SlackFixture {
      * request asks to approve it, at L1 the draft is the question's notes. The task's deadline is in 8 hours.
      */
     void drafted(String draft, boolean approve) {
+        drafted(draft, approve, "[]");
+    }
+
+    /** As {@link #drafted(String, boolean)}, partial: {@code gaps} is the draft's {@code responses.gaps} JSON. */
+    void drafted(String draft, boolean approve, String gaps) {
         UUID response = Uuid7.generate();
         TRANSACTIONS.runInTenant(tenant, tx -> {
             tx.sql("""
                             insert into responses (id, tenant_id, graph_id, task_id, author_node_id, version, status, kind,
-                                                   answer, produced_by, autonomy_level)
-                            values (?, ?, ?, ?, ?, 1, 'draft', 'answer', ?, 'hybrid', ?)""")
-                    .params(response, tenant.value(), graph, task, node, draft, approve ? 2 : 1).update();
+                                                   answer, produced_by, autonomy_level, gaps)
+                            values (?, ?, ?, ?, ?, 1, 'draft', ?, ?, 'hybrid', ?, ?::jsonb)""")
+                    .params(response, tenant.value(), graph, task, node, gaps.equals("[]") ? "answer" : "partial",
+                            draft, approve ? 2 : 1, gaps).update();
             tx.sql("update hitl_requests set kind = ?, draft_response_id = ? where id = ?")
                     .params(approve ? "approve_draft" : "answer", response, request).update();
             tx.sql("update tasks set state = 'awaiting_human', deadline = now() + interval '8 hours' where id = ?")

@@ -299,8 +299,9 @@ class CaseFlowIT {
         assertThat(outcome.kind()).isEqualTo("partial");
         CaseView view = cases.view(org.tenant(), org.user("maya"), caseId);
         assertThat(view.status()).isEqualTo("partially_answered");
-        assertThat(view.finalAnswer()).contains("On track.").contains("Not covered:")
-                .contains("- vp_sales: no answer before the deadline");
+        // ADR-0024 §4: the gaps are data next to the answer, not a paragraph in it
+        assertThat(view.finalAnswer()).contains("On track.").doesNotContain("Not covered").doesNotContain("vp_sales");
+        assertThat(view.gaps()).containsExactly(new GapView("vp_sales", "timed_out", ""));
         // ADR-0024: the gaps are data, stored with each partial answer on the way up (V12)
         assertThat(org.query("""
                 select n.title, r.kind, r.gaps::text as gaps from responses r join tasks t on t.id = r.task_id
@@ -454,8 +455,10 @@ class CaseFlowIT {
 
         // The agent uses the same broken provider, so it declines too; the human answer still arrives.
         assertThat(result(caseId).kind()).isEqualTo("partial");
-        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
-                .contains("None on frontend.").contains("declined: agent unavailable (configuration)");
+        CaseView misconfigured = cases.view(org.tenant(), org.user("priya"), caseId);
+        assertThat(misconfigured.finalAnswer()).contains("None on frontend.").doesNotContain("agent unavailable");
+        assertThat(misconfigured.gaps()).containsExactly(
+                new GapView("backend_bot", "declined", "agent unavailable (configuration)"));
         assertThat(routingRequests()).isEmpty();
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).tasks())
                 .filteredOn(t -> t.nodeTitle().equals("vp_eng")).singleElement()
@@ -539,8 +542,9 @@ class CaseFlowIT {
         CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
         assertThat(view.tasks()).filteredOn(t -> t.nodeTitle().equals("backend_bot")).singleElement()
                 .satisfies(t -> assertThat(t.state()).isEqualTo("declined"));
-        assertThat(view.finalAnswer()).contains("None on frontend.")
-                .contains("declined: My charter does not cover release blockers.");
+        assertThat(view.finalAnswer()).contains("None on frontend.");
+        assertThat(view.gaps()).containsExactly(
+                new GapView("backend_bot", "declined", "My charter does not cover release blockers."));
     }
 
     @Test
@@ -603,8 +607,8 @@ class CaseFlowIT {
 
         assertThat(result(caseId).kind()).isEqualTo("partial");
         assertThat(model.requests()).isEmpty();
-        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
-                .contains("declined: agent unavailable: no model configured");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).gaps()).containsExactly(
+                new GapView("backend_bot", "declined", "agent unavailable: no model configured"));
     }
 
     // ------------------------------------------------------------------ LLM aggregation (ADR-0021)
@@ -1455,8 +1459,9 @@ class CaseFlowIT {
 
         assertThat(result(caseId).kind()).isEqualTo("partial");
         assertThat(taskState(caseId, "frontend_lead")).isEqualTo("declined");
-        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
-                .contains("Not mine to answer.").doesNotContain("The checkout UI is done");
+        CaseView declinedDraft = cases.view(org.tenant(), org.user("priya"), caseId);
+        assertThat(declinedDraft.finalAnswer()).doesNotContain("The checkout UI is done");
+        assertThat(declinedDraft.gaps()).containsExactly(new GapView("frontend_lead", "declined", "Not mine to answer."));
         assertThat(draftOutcome(caseId)).isEqualTo("declined");
     }
 

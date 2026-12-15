@@ -14,7 +14,7 @@ import com.orgask.graph.OrgGraphQueries;
 import com.orgask.llm.TokenUsage;
 import com.orgask.orchestration.ClaimDraft;
 import com.orgask.orchestration.Gap;
-import com.orgask.orchestration.Gaps;
+import com.orgask.orchestration.GapQueries;
 import com.orgask.orchestration.Json;
 import com.orgask.orchestration.StoredClaim;
 import com.orgask.orchestration.agents.AgentAnswer;
@@ -711,7 +711,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     return hold(tx, tenant, task, input, aggregation, hold.get(), reviewer.get());
                 }
             }
-            UUID responseId = insertResponse(tx, tenant, task, aggregated.kind(), withGaps(aggregated), "system",
+            UUID responseId = insertResponse(tx, tenant, task, aggregated.kind(), aggregated.text(), "system",
                     null, null, aggregation.model().orElse(null), false, gapsJson(aggregated.gaps()));
             aggregation.usage().ifPresent(usage -> recordCost(tx, responseId, usage));
             insertClaims(tx, tenant, task.graphId(), responseId, aggregated.claims());
@@ -752,7 +752,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
     private AggregateResult hold(JdbcClient tx, TenantId tenant, Task task, TaskInput input, Aggregation aggregation,
             Hold hold, UUID reviewer) {
         AggregatedAnswer aggregated = aggregation.answer();
-        UUID draftId = insertResponse(tx, tenant, task, aggregated.kind(), withGaps(aggregated), "system", null,
+        UUID draftId = insertResponse(tx, tenant, task, aggregated.kind(), aggregated.text(), "system", null,
                 null, aggregation.model().orElse(null), true, gapsJson(aggregated.gaps()));
         aggregation.usage().ifPresent(usage -> recordCost(tx, draftId, usage));
         List<UUID> claimIds = insertClaims(tx, tenant, task.graphId(), draftId, aggregated.claims());
@@ -960,16 +960,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
         }
         String nodeTitle = graph.node(tx, task.assigneeNode()).map(GraphNode::title).orElseThrow();
         return new HeldDraft(draft.getKey(), draft.getValue(), claims, held, nodeTitle,
-                Gaps.render(Aggregator.gapsOf(childResults(tx, task.id()))));
+                GapQueries.of(tx, hold.draftId()));
     }
 
-    /**
-     * Bridge until unit 4 of ADR-0024 stores gaps in {@code responses.gaps}: the answer text with its gaps section,
-     * so stored answers keep showing what is missing.
-     */
-    private static String withGaps(AggregatedAnswer aggregated) {
-        return Gaps.render(aggregated.gaps()).map(gaps -> aggregated.text() + "\n\n" + gaps).orElse(aggregated.text());
-    }
 
     /** Stores what goes up as the next version of the node's response; the draft becomes superseded. */
     private static UUID supersede(JdbcClient tx, TenantId tenant, Task task, OpenHold hold, FinalAnswer answer,
@@ -977,12 +970,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
         // Responses keep submitted_at for every status but draft (V4): for a superseded draft it is when it left draft.
         tx.sql("update responses set status = 'superseded', submitted_at = now() where id = ?")
                 .param(hold.draftId()).update();
-        // What goes up keeps the held answer's gaps; withhold_all sends nothing up, so the node itself is the gap.
-        String gaps = answer.kind().equals("declined") ? "[]"
-                : tx.sql("select gaps::text from responses where id = ?").param(hold.draftId()).query(String.class)
-                        .single();
         UUID id = insertResponse(tx, tenant, task, answer.kind(), answer.text(), "system", approvedBy, null, null,
-                false, gaps);
+                false, gapsJson(answer.gaps()));
         insertClaims(tx, tenant, task.graphId(), id, answer.claims());
         return id;
     }
@@ -1064,13 +1053,17 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 return Optional.<CaseResultNotice>empty();   // asked through the API: read through the API
             }
             return tx.sql("""
-                            select c.asker_user_id, c.status, r.answer
+                            select c.asker_user_id, c.status, r.answer, r.id as response_id
                             from cases c left join responses r on r.id = c.final_response_id
                             where c.id = ? and c.status <> 'open'
                             """)
                     .param(caseId)
-                    .query((rs, row) -> new CaseResultNotice(tenantId, caseId, rs.getObject("asker_user_id", UUID.class),
-                            rs.getString("status"), Optional.ofNullable(rs.getString("answer")), channelRef))
+                    .query((rs, row) -> {
+                        UUID responseId = rs.getObject("response_id", UUID.class);
+                        return new CaseResultNotice(tenantId, caseId, rs.getObject("asker_user_id", UUID.class),
+                                rs.getString("status"), Optional.ofNullable(rs.getString("answer")), channelRef,
+                                responseId == null ? List.of() : GapQueries.of(tx, responseId));
+                    })
                     .optional();
         });
         notice.ifPresent(results::notify);   // outside the transaction: chat calls never hold a connection

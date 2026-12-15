@@ -116,7 +116,7 @@ public final class HumanTaskService {
                             rs.getString("kind"), rs.getString("status"), CaseService.instant(rs, "due_at"),
                             rs.getString("answer"),
                             rs.getBigDecimal("confidence") == null ? null : rs.getBigDecimal("confidence").doubleValue(),
-                            List.of()))
+                            List.of(), List.of()))
                     .optional();
             if (view.isEmpty()) {
                 throw new NotFoundException("request " + requestId + " has no draft");
@@ -130,8 +130,10 @@ public final class HumanTaskService {
                             List.of((String[]) rs.getArray("categories").getArray())))
                     .list();
             DraftView v = view.get();
+            UUID draftId = tx.sql("select draft_response_id from hitl_requests where id = ?").param(requestId)
+                    .query(UUID.class).single();
             return new DraftView(v.requestId(), v.caseId(), v.taskId(), v.nodeTitle(), v.question(), v.kind(),
-                    v.status(), v.dueAt(), v.text(), v.confidence(), claims);
+                    v.status(), v.dueAt(), v.text(), v.confidence(), claims, GapView.of(GapQueries.of(tx, draftId)));
         });
     }
 

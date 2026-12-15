@@ -2,6 +2,8 @@ package com.orgask.channel.slack;
 
 import com.orgask.core.TenantId;
 import com.orgask.core.UserId;
+import com.orgask.orchestration.GapQueries;
+import com.orgask.orchestration.Gaps;
 import com.orgask.orchestration.notify.HumanTaskNotice;
 import com.orgask.orchestration.notify.HumanTaskNotifier;
 import com.orgask.persistence.TenantTransactions;
@@ -12,6 +14,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
  * Sends a person their question as a Slack DM with Answer and Decline buttons (FR-C1, ADR-0020), a hybrid node's draft
@@ -79,7 +82,7 @@ public final class SlackHumanTaskNotifier implements HumanTaskNotifier {
     private SlackMessage question(TenantId tenant, HumanTaskNotice notice) {
         record Drafted(String kind, String draft, String couldNotDraft, Instant deadline) {}
         Drafted drafted = transactions.inTenant(tenant, tx -> tx.sql("""
-                        select h.kind, d.answer as draft, t.deadline,
+                        select h.kind, d.answer as draft, d.id as draft_id, t.deadline,
                                case when h.draft_response_id is null then
                                    (select x.answer from responses x
                                     where x.task_id = h.task_id and x.status = 'draft' and x.kind = 'declined'
@@ -91,7 +94,8 @@ public final class SlackHumanTaskNotifier implements HumanTaskNotifier {
                         left join responses d on d.id = h.draft_response_id
                         where h.id = ?""")
                 .param(notice.requestId())
-                .query((rs, row) -> new Drafted(rs.getString("kind"), rs.getString("draft"),
+                .query((rs, row) -> new Drafted(rs.getString("kind"),
+                        withGaps(tx, rs.getString("draft"), rs.getObject("draft_id", UUID.class)),
                         rs.getString("could_not_draft"), Optional.ofNullable(rs.getObject("deadline", OffsetDateTime.class))
                                 .map(OffsetDateTime::toInstant).orElse(null)))
                 .optional()
@@ -101,6 +105,14 @@ public final class SlackHumanTaskNotifier implements HumanTaskNotifier {
         }
         return SlackMessages.question(notice, Optional.ofNullable(drafted.draft()),
                 Optional.ofNullable(drafted.couldNotDraft()));
+    }
+
+    /** The draft or notes as the holder reads them: the text, then what it doesn't cover (ADR-0024). */
+    private static String withGaps(JdbcClient tx, String draft, UUID draftId) {
+        if (draft == null) {
+            return null;
+        }
+        return Gaps.render(GapQueries.of(tx, draftId)).map(gaps -> draft + "\n\n" + gaps).orElse(draft);
     }
 
     /** Counts and times of the request's open hold: what the review notice says, without any claim. */

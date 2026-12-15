@@ -125,6 +125,21 @@ class SlackHumanTaskNotifierIT {
     }
 
     @Test
+    void aPartialDraftSaysWhatItDoesNotCover() {   // ADR-0024
+        slack.member(org.member("U1"));
+        org.drafted("QA passed.", true,
+                "[{\"node\": \"Frontend lead\", \"reason\": \"not_covered\", \"text\": \"the accessibility review\"}]");
+
+        notifier.notify(questionNotice());
+
+        assertThat(slack.postsTo("D-U1")).singleElement().satisfies(posted -> {
+            String blocks = GsonFactory.createSnakeCase().toJson(posted.message().blocks());
+            assertThat(blocks).contains("QA passed.").contains("Not covered:")
+                    .contains("- Frontend lead: the accessibility review");
+        });
+    }
+
+    @Test
     void aQuestionWithNotesArrivesWithThem() {
         slack.member(org.member("U1"));
         org.drafted("The checkout UI is done.", false);

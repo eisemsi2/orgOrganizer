@@ -8,9 +8,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.orgask.core.SensitivityLabel;
 import com.orgask.orchestration.ClaimDraft;
+import com.orgask.orchestration.Gap;
+import com.orgask.orchestration.Gap.Reason;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -20,11 +21,14 @@ class FinalAnswerTest {
 
     private static final UUID PRIYA = UUID.fromString("00000000-0000-7000-8000-0000000000aa");
 
+    /** A child that declined: the draft is then partial (ADR-0024). */
+    private static final Gap SRE = new Gap("sre", Reason.DECLINED, "");
+
     /**
      * The fixture's answer as the aggregator stores it, with sources naming the child nodes. Claims 0, 1 and 3 are
      * held; QA's claim is confidential HR.
      */
-    private static HeldDraft draft(Optional<String> gaps) {
+    private static HeldDraft draft(List<Gap> gaps) {
         List<ClaimDraft> claims = List.of(
                 new ClaimDraft("The launch is on track.", SensitivityLabel.INTERNAL, List.of(), nodes("frontend_lead"),
                         List.of(FRONTEND)),
@@ -34,7 +38,8 @@ class FinalAnswerTest {
                         List.of(BACKEND)),
                 new ClaimDraft("Frontend says on track; QA says two blockers are open.", SensitivityLabel.CONFIDENTIAL,
                         List.of("hr"), nodes("frontend_lead", "qa_lead"), List.of(FRONTEND, QA)));
-        return new HeldDraft("answer", "(the aggregated text)", claims, Set.of(0, 1, 3), "vp_eng", gaps);
+        return new HeldDraft(gaps.isEmpty() ? "answer" : "partial", "(the aggregated text)", claims, Set.of(0, 1, 3),
+                "vp_eng", gaps);
     }
 
     private static List<Map<String, String>> nodes(String... titles) {
@@ -45,7 +50,7 @@ class FinalAnswerTest {
 
     @Test
     void theReviewersStatementReplacesTheHeldClaimsAndTheOthersStay() {
-        FinalAnswer answer = FinalAnswer.rewrite(draft(Optional.empty()), "Two blockers; launch slips a week.", PRIYA);
+        FinalAnswer answer = FinalAnswer.rewrite(draft(List.of()), "Two blockers; launch slips a week.", PRIYA);
 
         assertThat(answer.kind()).isEqualTo("answer");
         assertThat(answer.claims()).extracting(ClaimDraft::text)
@@ -57,7 +62,7 @@ class FinalAnswerTest {
 
     @Test
     void theReviewersStatementIsNeverLessSensitiveThanWhatItReplaces() {
-        ClaimDraft reviewed = FinalAnswer.rewrite(draft(Optional.empty()), "Two blockers; launch slips a week.", PRIYA)
+        ClaimDraft reviewed = FinalAnswer.rewrite(draft(List.of()), "Two blockers; launch slips a week.", PRIYA)
                 .claims().getLast();
 
         // It derives from every child claim the held claims cite, so the database checks it against them too.
@@ -70,23 +75,36 @@ class FinalAnswerTest {
 
     @Test
     void aKeptClaimGoesUpAsItWasWithItsProvenance() {
-        ClaimDraft kept = FinalAnswer.rewrite(draft(Optional.empty()), "Settled.", PRIYA).claims().getFirst();
+        ClaimDraft kept = FinalAnswer.rewrite(draft(List.of()), "Settled.", PRIYA).claims().getFirst();
 
-        assertThat(kept).isEqualTo(draft(Optional.empty()).claims().get(2));
+        assertThat(kept).isEqualTo(draft(List.of()).claims().get(2));
     }
 
     @Test
-    void childrenThatDidNotAnswerAreStillListed() {
-        FinalAnswer answer = FinalAnswer.rewrite(draft(Optional.of("No answer from:\n- sre (declined)")), "Settled.",
-                PRIYA);
+    void gapsStayGapsAndOutOfTheText() {
+        FinalAnswer answer = FinalAnswer.rewrite(draft(List.of(SRE)), "Settled.", PRIYA);
 
-        assertThat(answer.text()).endsWith("- Settled. (reviewed at vp_eng)\n\nNo answer from:\n- sre (declined)");
+        assertThat(answer.kind()).isEqualTo("partial");
+        assertThat(answer.gaps()).containsExactly(SRE);
+        assertThat(answer.text()).endsWith("- Settled. (reviewed at vp_eng)");
+    }
+
+    @Test
+    void everyEndingButWithholdAllKeepsTheGaps() {
+        assertThat(FinalAnswer.approve(draft(List.of(SRE)), QA_UNSEEN).gaps()).containsExactly(SRE);
+        assertThat(FinalAnswer.rewrite(draft(List.of(SRE)), "Settled.", PRIYA, QA_UNSEEN).gaps()).containsExactly(SRE);
+        for (TimeoutAction action : List.of(TimeoutAction.RELEASE_MARKED, TimeoutAction.WITHHOLD_HELD)) {
+            FinalAnswer answer = FinalAnswer.release(draft(List.of(SRE)), action);
+            assertThat(answer.gaps()).as(action.name()).containsExactly(SRE);
+            assertThat(answer.text()).as(action.name()).doesNotContain("sre");
+        }
+        assertThat(FinalAnswer.release(draft(List.of(SRE)), TimeoutAction.WITHHOLD_ALL).gaps()).isEmpty();
     }
 
     @Test
     void thereIsNothingToRewriteWhenNothingIsHeld() {
-        HeldDraft nothingHeld = new HeldDraft("answer", "t", draft(Optional.empty()).claims(), Set.of(), "vp_eng",
-                Optional.empty());
+        HeldDraft nothingHeld = new HeldDraft("answer", "t", draft(List.of()).claims(), Set.of(), "vp_eng",
+                List.of());
 
         assertThatThrownBy(() -> FinalAnswer.rewrite(nothingHeld, "Settled.", PRIYA))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -102,7 +120,7 @@ class FinalAnswerTest {
 
     @Test
     void theReviewersStatementReplacesOnlyTheHeldClaimsTheyCanSee() {
-        FinalAnswer answer = FinalAnswer.rewrite(draft(Optional.empty()), "Frontend is late.", PRIYA, QA_UNSEEN);
+        FinalAnswer answer = FinalAnswer.rewrite(draft(List.of()), "Frontend is late.", PRIYA, QA_UNSEEN);
 
         // The claims they can't see go up as they were, in place, followed by the statement and a note.
         assertThat(answer.claims()).extracting(ClaimDraft::text).containsExactly("Two blockers are open.",
@@ -119,7 +137,7 @@ class FinalAnswerTest {
 
     @Test
     void theReviewersStatementDerivesOnlyFromWhatTheyCouldSee() {
-        ClaimDraft reviewed = FinalAnswer.rewrite(draft(Optional.empty()), "Frontend is late.", PRIYA, QA_UNSEEN)
+        ClaimDraft reviewed = FinalAnswer.rewrite(draft(List.of()), "Frontend is late.", PRIYA, QA_UNSEEN)
                 .claims().get(3);
 
         assertThat(reviewed.derivedFrom()).containsExactly(FRONTEND);
@@ -129,17 +147,17 @@ class FinalAnswerTest {
 
     @Test
     void aReviewerWhoCanSeeNoneOfTheHeldClaimsCantRewriteThem() {
-        assertThatThrownBy(() -> FinalAnswer.rewrite(draft(Optional.empty()), "Settled.", PRIYA, Set.of(0, 1, 3)))
+        assertThatThrownBy(() -> FinalAnswer.rewrite(draft(List.of()), "Settled.", PRIYA, Set.of(0, 1, 3)))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void approvingWhatTheReviewerCouldSeeSendsEverythingUpAndSaysWhatWasNotReviewed() {
-        FinalAnswer answer = FinalAnswer.approve(draft(Optional.empty()), QA_UNSEEN);
+        FinalAnswer answer = FinalAnswer.approve(draft(List.of()), QA_UNSEEN);
 
         assertThat(answer.kind()).isEqualTo("answer");
         assertThat(answer.text()).isEqualTo("(the aggregated text)\n\n" + UNSEEN_NOTE);
-        assertThat(answer.claims().subList(0, 4)).isEqualTo(draft(Optional.empty()).claims());
+        assertThat(answer.claims().subList(0, 4)).isEqualTo(draft(List.of()).claims());
         assertThat(answer.claims().getLast()).satisfies(note -> {
             assertThat(note.text()).isEqualTo(UNSEEN_NOTE);
             assertThat(note.derivedFrom()).isEmpty();
@@ -149,13 +167,13 @@ class FinalAnswerTest {
 
     @Test
     void approvalWithNothingUnseenSendsTheDraftItselfSoThereIsNoNewVersion() {
-        assertThatThrownBy(() -> FinalAnswer.approve(draft(Optional.empty()), Set.of()))
+        assertThatThrownBy(() -> FinalAnswer.approve(draft(List.of()), Set.of()))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void onlyHeldClaimsCanBeUnseen() {
-        assertThatThrownBy(() -> FinalAnswer.rewrite(draft(Optional.empty()), "Settled.", PRIYA, Set.of(2)))
+        assertThatThrownBy(() -> FinalAnswer.rewrite(draft(List.of()), "Settled.", PRIYA, Set.of(2)))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -163,7 +181,7 @@ class FinalAnswerTest {
 
     @Test
     void releaseMarkedSendsTheAnswerUnchangedWithANote() {
-        FinalAnswer answer = FinalAnswer.release(draft(Optional.empty()), TimeoutAction.RELEASE_MARKED);
+        FinalAnswer answer = FinalAnswer.release(draft(List.of()), TimeoutAction.RELEASE_MARKED);
 
         String note = "Not reviewed: vp_eng held this answer for review, but nobody decided before the deadline.";
         assertThat(answer.kind()).isEqualTo("answer");
@@ -174,29 +192,27 @@ class FinalAnswerTest {
             assertThat(claim.derivedFrom()).isEmpty();
             assertThat(claim.sources()).containsExactly(Map.of("type", "node", "title", "vp_eng"));
         });
-        assertThat(answer.claims().subList(0, 4)).isEqualTo(draft(Optional.empty()).claims());
+        assertThat(answer.claims().subList(0, 4)).isEqualTo(draft(List.of()).claims());
     }
 
     @Test
     void withholdHeldSendsOnlyWhatWasNotHeldAndSaysHowMuchIsMissing() {
-        FinalAnswer answer = FinalAnswer.release(draft(Optional.of("No answer from:\n- sre (declined)")),
+        FinalAnswer answer = FinalAnswer.release(draft(List.of(SRE)),
                 TimeoutAction.WITHHOLD_HELD);
 
-        assertThat(answer.kind()).isEqualTo("answer");
+        assertThat(answer.kind()).isEqualTo("partial");
         assertThat(answer.claims()).extracting(ClaimDraft::text).containsExactly("Alice is on call this week.",
                 "3 statements withheld pending review at vp_eng.");
         assertThat(answer.text()).isEqualTo("""
                 - Alice is on call this week. (backend_bot)
 
-                3 statements withheld pending review at vp_eng.
-
-                No answer from:
-                - sre (declined)""");
+                3 statements withheld pending review at vp_eng.""");
+        assertThat(answer.gaps()).containsExactly(SRE);
     }
 
     @Test
     void withholdAllSendsNothingButTheNoteAndTheNodeBecomesAGap() {
-        FinalAnswer answer = FinalAnswer.release(draft(Optional.empty()), TimeoutAction.WITHHOLD_ALL);
+        FinalAnswer answer = FinalAnswer.release(draft(List.of()), TimeoutAction.WITHHOLD_ALL);
 
         assertThat(answer.kind()).isEqualTo("declined");
         assertThat(answer.text()).isEqualTo("Held for review at vp_eng, not released.");
@@ -206,7 +222,7 @@ class FinalAnswerTest {
     @Test
     void notesNeverQuoteAHeldClaim() {
         for (TimeoutAction action : TimeoutAction.values()) {
-            FinalAnswer answer = FinalAnswer.release(draft(Optional.empty()), action);
+            FinalAnswer answer = FinalAnswer.release(draft(List.of()), action);
             String notes = answer.claims().stream().filter(claim -> claim.derivedFrom().isEmpty())
                     .map(ClaimDraft::text).reduce("", String::concat);
             assertThat(notes).as(action.name()).doesNotContain("blockers").doesNotContain("on track");
