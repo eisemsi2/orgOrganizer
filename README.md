@@ -2,7 +2,7 @@
 
 > An org-structure-native framework for adding AI agents and humans-in-the-loop to every level of an organization.
 
-**Status:** early development. Design docs, the authorization schema (`authz/`), the Postgres schema (`db/`) and the Java application exist and are tested in CI. The first end-to-end flow works over a REST API: ask a question at a node, it is routed down the org chart, people answer from their inbox (with SLA reminders and escalation), and answers roll up with provenance. With a model configured, an LLM router picks which reports to ask and writes each a tailored sub-question, and agent nodes answer from their charter ([ADR-0019](docs/adr/0019-llm-routing-and-agents.md)). The same model merges each node's answers into cited claims, flags disagreements and names who didn't answer ([ADR-0021](docs/adr/0021-llm-aggregation.md)). When answers disagree, the merged answer waits for the holder of the node where they meet, who approves it or writes what goes up ([ADR-0022](docs/adr/0022-aggregation-holds.md); [try it](docs/try-it/aggregation-holds.md)). On a hybrid node the agent drafts and the holder approves, edits or declines before anything goes up ([ADR-0023](docs/adr/0023-hybrid-nodes-draft-and-approve.md); [try it](docs/try-it/hybrid-nodes.md)). With Slack turned on, people ask with `/orgask`, answer from a DM with buttons, and get the answer back in their DM thread ([ADR-0020](docs/adr/0020-slack-channel.md)). Not yet: login, a graph editor, Teams.
+**Status:** early development. Design docs, the authorization schema (`authz/`), the Postgres schema (`db/`) and the Java application exist and are tested in CI. The first end-to-end flow works over a REST API: ask a question at a node, it is routed down the org chart, people answer from their inbox (with SLA reminders and escalation), and answers roll up with provenance. With a model configured, an LLM router picks which reports to ask and writes each a tailored sub-question, and agent nodes answer from their charter ([ADR-0019](docs/adr/0019-llm-routing-and-agents.md)). The same model merges each node's answers into cited claims, flags disagreements and names who didn't answer ([ADR-0021](docs/adr/0021-llm-aggregation.md)). When answers disagree, the merged answer waits for the holder of the node where they meet, who approves it or writes what goes up ([ADR-0022](docs/adr/0022-aggregation-holds.md); [try it](docs/try-it/aggregation-holds.md)). On a hybrid node the agent drafts and the holder approves, edits or declines before anything goes up ([ADR-0023](docs/adr/0023-hybrid-nodes-draft-and-approve.md); [try it](docs/try-it/hybrid-nodes.md)). An agent answers the part of a question its charter covers and lists the rest as gaps, which travel up to the asker ([ADR-0024](docs/adr/0024-partial-answers-and-gaps.md); [try it](docs/try-it/partial-answers.md)). With Slack turned on, people ask with `/orgask`, answer from a DM with buttons, and get the answer back in their DM thread ([ADR-0020](docs/adr/0020-slack-channel.md)). Not yet: login, a graph editor, Teams.
 
 ## The idea
 
@@ -112,9 +112,14 @@ Both return 202. A request that isn't yours is 404; one that already ended (deci
 409. The review never shows the merged text, only the claims: a claim whose source answers you may not view is
 counted in `unseenClaims`, not shown. It goes up unreviewed, with a note saying so.
 
+**Gaps** ([ADR-0024](docs/adr/0024-partial-answers-and-gaps.md)): a case's `finalAnswer` is the answer body only.
+What it doesn't cover is in `gaps`, next to it: a list of `{"node", "reason", "text"}`, where `reason` is
+`not_covered` (an agent answered only part), `declined`, `timed_out` or `failed`. Any gap anywhere below makes the
+case `partially_answered`. A draft (below) shows its own `gaps` too.
+
 **Drafts** ([ADR-0023](docs/adr/0023-hybrid-nodes-draft-and-approve.md)): on a hybrid node at L2, the node's agent
 drafts first and the holder's inbox shows `"kind": "approve_draft"`. At L1 the draft is notes for a question
-(`"kind": "answer"`, `"hasNotes": true`). If the agent couldn't draft, `agentCouldNotDraft` says why.
+(`"kind": "answer"`, `"hasNotes": true`). If the agent couldn't draft any of it, `agentCouldNotDraft` says why.
 
 ```bash
 # the draft (or notes), with every claim and its label

@@ -190,8 +190,8 @@ Predict the outcome of each one before you run it.
    `PUT /api/v0/nodes/$VP_ENG/hold-policy` with
    `{"holdWhen":["conflict"],"onTimeout":"withhold_held","reserve":"PT4H"}` as Priya. Repeat experiment 1.
    *Prediction:* the held statements don't reach Maya. In their place: *"3 statements withheld pending review at
-   VP Engineering."* Then try `withhold_all`: VP Engineering appears under "No answer from:" with *"Held for
-   review at VP Engineering, not released."*
+   VP Engineering."* Then try `withhold_all`: VP Engineering appears in the case's `gaps` as declined, with *"Held
+   for review at VP Engineering, not released."*
 3. **Never hold.** Set `{"holdWhen":[]}`, then ask the case from step 3 again.
    *Prediction:*
    - Carol's deadline is only 1 minute before VP Engineering's: no reserve.
