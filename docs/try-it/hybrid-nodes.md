@@ -52,7 +52,7 @@ begin;
 select set_config('app.tenant_id', '01900000-0000-7000-8000-000000000001', true);
 insert into charter_versions (id, tenant_id, node_id, version, spec, summary) values
   ('01900000-0000-7000-8000-0000000000f6', '01900000-0000-7000-8000-000000000001', '01900000-0000-7000-8000-0000000000c4', 2, '{}',
-   'Owns the web app and design system; ships the checkout UI. Status 12 Dec: the checkout UI is code-complete and passed QA on 11 Dec; the accessibility review is booked for 15 Dec.');
+   'Owns the web app and design system; ships the checkout UI. Status 14 Dec: the checkout UI is ready for Friday''s launch. It is code-complete, passed QA on 11 Dec and passed the accessibility review on 14 Dec.');
 insert into node_bindings (node_id, tenant_id, kind, autonomy_level, llm_provider_id) values
   ('01900000-0000-7000-8000-0000000000c4', '01900000-0000-7000-8000-000000000001', 'hybrid', 2, '01900000-0000-7000-8000-0000000000e1');
 commit;
@@ -75,9 +75,14 @@ the draft:
 curl -s "${H[@]}" -H "X-OrgAsk-User: $CAROL" localhost:8080/api/v0/inbox/<requestId>/draft | jq
 ```
 
-**Expect** the agent's answer from the charter (code-complete, passed QA on 11 Dec, accessibility review on
-15 Dec). There's also a `confidence` and the claims with their labels. The model writes the text, so the wording
+**Expect** the agent's answer from the charter (ready: code-complete, passed QA and the accessibility review). There's also a `confidence` and the claims with their labels. The model writes the text, so the wording
 varies.
+
+If you see `"kind": "answer"` and `agentCouldNotDraft` instead, the agent decided its charter doesn't fully answer
+the question, and Carol got a plain question (that's experiment 2). An agent answers only what its charter states,
+and only the whole question. So a charter that lists the facts but never says "ready" isn't enough for "is it
+ready?". Check that step 1's charter is the latest version:
+`select version, summary from charter_versions where node_id = '…c4' order by version desc limit 1;`.
 
 What happened underneath:
 - **Routing** at Frontend lead chose "ask the holder". Because the node is hybrid at L2, the route activity recorded
@@ -96,7 +101,7 @@ Pick one. To try another, run step 2 again.
 curl -s "${H[@]}" -H "X-OrgAsk-User: $CAROL" -X POST localhost:8080/api/v0/inbox/<requestId>/approve
 # or edit it: your text goes up instead
 curl -s "${H[@]}" -H "X-OrgAsk-User: $CAROL" localhost:8080/api/v0/inbox/<requestId>/answer \
-     -d '{"answer":"Code-complete and through QA; ready for Friday, pending the accessibility review on the 15th."}'
+     -d '{"answer":"Code-complete and through QA; ready for Friday, with one minor accessibility fix going in on Thursday."}'
 # or decline
 curl -s "${H[@]}" -H "X-OrgAsk-User: $CAROL" localhost:8080/api/v0/inbox/<requestId>/answer \
      -d '{"answer":"Ask the release manager.","decline":true}'
