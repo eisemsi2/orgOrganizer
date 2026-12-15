@@ -108,6 +108,54 @@ class SlackHumanTaskNotifierIT {
         assertThat(fallback).isEmpty();
     }
 
+    // ------------------------------------------------------------------ hybrid drafts (ADR-0023)
+
+    @Test
+    void aDraftToApproveArrivesWithTheDraftAndApproveEditDecline() {
+        slack.member(org.member("U1"));
+        org.drafted("The checkout UI is done.", true);
+
+        notifier.notify(questionNotice());
+
+        assertThat(slack.postsTo("D-U1")).singleElement().satisfies(posted -> {
+            String blocks = GsonFactory.createSnakeCase().toJson(posted.message().blocks());
+            assertThat(blocks).contains("The checkout UI is done.").contains(SlackMessages.APPROVE_DRAFT_ACTION)
+                    .contains(SlackMessages.EDIT_ACTION).contains(SlackMessages.DECLINE_ACTION);
+        });
+    }
+
+    @Test
+    void aQuestionWithNotesArrivesWithThem() {
+        slack.member(org.member("U1"));
+        org.drafted("The checkout UI is done.", false);
+
+        notifier.notify(questionNotice());
+
+        assertThat(slack.postsTo("D-U1")).singleElement().satisfies(posted -> {
+            String blocks = GsonFactory.createSnakeCase().toJson(posted.message().blocks());
+            assertThat(blocks).contains("The checkout UI is done.").contains(SlackMessages.ANSWER_ACTION)
+                    .doesNotContain(SlackMessages.APPROVE_DRAFT_ACTION);
+        });
+    }
+
+    @Test
+    void aQuestionTheAgentCouldNotDraftSaysWhy() {
+        slack.member(org.member("U1"));
+        org.agentCouldNotDraft("My charter says nothing about checkout.");
+
+        notifier.notify(questionNotice());
+
+        assertThat(slack.postsTo("D-U1")).singleElement().satisfies(posted ->
+                // Gson writes the apostrophe as \u0027 (HTML-safe JSON); Slack reads it back as one.
+                assertThat(GsonFactory.createSnakeCase().toJson(posted.message().blocks()).replace("\\u0027", "'"))
+                        .contains("couldn't draft").contains("My charter says nothing about checkout."));
+    }
+
+    private HumanTaskNotice questionNotice() {
+        return new HumanTaskNotice(org.tenant.value(), org.request, org.user, org.caseId, "Frontend lead",
+                "Is the checkout UI ready?", Instant.now().plusSeconds(3600), false);
+    }
+
     private HumanTaskNotice reviewNotice() {
         return new HumanTaskNotice(org.tenant.value(), org.request, org.user, org.caseId, "Frontend lead",
                 "Is the checkout UI ready?", Instant.now().plusSeconds(3600), false, true);

@@ -48,6 +48,22 @@ class SlackViewsTest {
     }
 
     @Test
+    void theEditModalIsPrefilledWithTheDraftAndSubmitsAsAnAnswer() {   // ADR-0023
+        View view = SlackViews.edit("meta", "Frontend lead", "Is the checkout UI ready?", "The checkout UI is done.");
+
+        assertThat(view.getCallbackId()).isEqualTo(SlackViews.ANSWER_CALLBACK);
+        assertThat(json(view)).contains("\"initial_value\":\"The checkout UI is done.\"")
+                .contains("Is the checkout UI ready?");
+    }
+
+    @Test
+    void aDraftTooLongForSlackIsNotPrefilledAndTheModalSaysSo() {
+        View view = SlackViews.edit("meta", "Frontend lead", "Ready?", "x".repeat(SlackText.MAX_SECTION + 1));
+
+        assertThat(json(view)).doesNotContain("initial_value").contains("too long");
+    }
+
+    @Test
     void claimTextIsEscaped() {
         ReviewView hostile = new ReviewView(REQUEST, UUID.randomUUID(), UUID.randomUUID(), "<!here>", "<!channel>?",
                 "pending", Instant.now(), Instant.now(), List.of(new ReviewView.Claim(UUID.randomUUID(),

@@ -59,7 +59,7 @@ curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" localhost:8080/api/v0/nodes/$VP_ENG
 
 ```bash
 curl -s "${H[@]}" -H "X-OrgAsk-User: $MAYA" localhost:8080/api/v0/cases \
-     -d '{"originNodeId":"'$CEO'","question":"Is the checkout ready for Friday'\''s launch?","timeout":"P1D"}'
+     -d '{"originNodeId":"'$CEO'","question":"Did the payment API pass load testing, and is checkout ready for Friday'\''s launch?","timeout":"P1D"}'
 ```
 
 **The deadline budget (ADR-0022 §4).** Look at the deadlines before anyone answers:
@@ -101,8 +101,20 @@ curl -s "${H[@]}" -H "X-OrgAsk-User: $MAYA"  localhost:8080/api/v0/cases/<caseId
 - **Maya** sees the case as still open, and VP Engineering's task as `awaiting_approval`.
 - **The app log** has `New review … for user …` with ids only. Priya isn't in Slack, so her notice goes to the log.
 
-If the review never appears, the model didn't report a conflict, so nothing was held (AC5). Ask again with an
-even clearer contradiction.
+If the review never appears, nothing was held (AC5). First check that both children answered:
+
+```sql
+select n.title, t.state, left(r.answer, 120) as answer
+from tasks t join nodes n on n.id = t.assignee_node_id
+left join responses r on r.task_id = t.id and r.status = 'submitted'
+where t.case_id = '<caseId>' and t.depth = 2;
+```
+
+- **If the bot's task is `declined`,** its answer says why. VP Engineering's router may have tailored the bot a
+  question broader than its charter, for example adding "architecture readiness". With one answer there is
+  nothing to conflict. The question above names the payment API's load test, which keeps the bot's question within
+  its charter.
+- **If both answered,** the model didn't report a conflict. Ask again with an even clearer contradiction.
 
 Now decide. Pick one of these, or run the case twice and try both:
 
@@ -162,7 +174,7 @@ Predict the outcome of each one before you run it.
 
    ```bash
    curl -s "${H[@]}" -H "X-OrgAsk-User: $MAYA" localhost:8080/api/v0/cases \
-        -d '{"originNodeId":"'$CEO'","question":"Is the checkout ready for Friday'\''s launch?","timeout":"PT8M","humanSla":"PT1M"}'
+        -d '{"originNodeId":"'$CEO'","question":"Did the payment API pass load testing, and is checkout ready for Friday'\''s launch?","timeout":"PT8M","humanSla":"PT1M"}'
    ```
 
    Answer as Carol at once with the same contradiction, then don't decide.
@@ -238,7 +250,7 @@ update node_assignments set user_id = '01900000-0000-7000-8000-0000000000a1' whe
 commit;
 ```
 
-1. **As Maya,** run `/orgask Is the checkout ready for Friday's launch?`. The modal now has **Answer within**: pick
+1. **As Maya,** run `/orgask Did the payment API pass load testing, and is checkout ready for Friday's launch?`. The modal now has **Answer within**: pick
    *1 day*. Maya now holds two nodes, so it also asks where: pick **CEO**.
 2. **As Carol,** answer the DM with *"Not ready: the payment API is failing load tests."*
 3. **As Maya,** a new DM says *"New review for you at VP Engineering"*, with the question, "1 conflict, 3

@@ -122,6 +122,10 @@ stateDiagram-v2
 
 `CANCELLED` is reachable from any non-terminal state.
 
+Hybrid nodes ([ADR-0023](adr/0023-hybrid-nodes-draft-and-approve.md)), as in the sequence in section 3: at L1 and
+above, `ROUTING` goes to `ANSWERING_LOCAL` while the agent drafts, then to `AWAITING_HUMAN` with the draft attached.
+From there the usual SLA, escalation and deadline apply.
+
 Built so far for `AWAITING_APPROVAL`: **aggregation holds** ([ADR-0022](adr/0022-aggregation-holds.md)). A
 delegating node's merged answer waits there when its hold policy says so (today: the children's answers
 conflict). Its holder approves it or writes what goes up. If nobody decides, the timeout action applies at the

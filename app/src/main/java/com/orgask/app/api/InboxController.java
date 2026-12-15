@@ -1,5 +1,6 @@
 package com.orgask.app.api;
 
+import com.orgask.orchestration.DraftView;
 import com.orgask.orchestration.HumanTaskService;
 import com.orgask.orchestration.HumanTaskView;
 import com.orgask.orchestration.ReviewView;
@@ -45,13 +46,22 @@ class InboxController {
         return ResponseEntity.accepted().build();
     }
 
+    /** A hybrid node's draft (to approve) or notes (L1), with every claim and its label (ADR-0023 §5). */
+    @GetMapping("/{requestId}/draft")
+    DraftView draft(Caller caller, @PathVariable UUID requestId) {
+        return humans.draft(caller.tenant(), caller.user(), requestId);
+    }
+
     /** The held answer: the claims the caller may see, with the model's confidence per conflict. */
     @GetMapping("/{requestId}/review")
     ReviewView review(Caller caller, @PathVariable UUID requestId) {
         return humans.review(caller.tenant(), caller.user(), requestId);
     }
 
-    /** Accepted for processing: the held answer goes up as is once the workflow has recorded the decision. */
+    /**
+     * Accepted for processing: the held answer (a review) or the hybrid node's draft goes up as is once the workflow
+     * has recorded the decision.
+     */
     @PostMapping("/{requestId}/approve")
     ResponseEntity<Void> approve(Caller caller, @PathVariable UUID requestId) {
         humans.approve(caller.tenant(), caller.user(), requestId);

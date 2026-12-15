@@ -100,6 +100,34 @@ final class SlackFixture {
         });
     }
 
+    /**
+     * Turns the request into a hybrid node's request (ADR-0023): the node's agent drafted {@code draft}; at L2 the
+     * request asks to approve it, at L1 the draft is the question's notes. The task's deadline is in 8 hours.
+     */
+    void drafted(String draft, boolean approve) {
+        UUID response = Uuid7.generate();
+        TRANSACTIONS.runInTenant(tenant, tx -> {
+            tx.sql("""
+                            insert into responses (id, tenant_id, graph_id, task_id, author_node_id, version, status, kind,
+                                                   answer, produced_by, autonomy_level)
+                            values (?, ?, ?, ?, ?, 1, 'draft', 'answer', ?, 'hybrid', ?)""")
+                    .params(response, tenant.value(), graph, task, node, draft, approve ? 2 : 1).update();
+            tx.sql("update hitl_requests set kind = ?, draft_response_id = ? where id = ?")
+                    .params(approve ? "approve_draft" : "answer", response, request).update();
+            tx.sql("update tasks set state = 'awaiting_human', deadline = now() + interval '8 hours' where id = ?")
+                    .param(task).update();
+        });
+    }
+
+    /** The node's agent tried to draft but declined, saying {@code reason}; the request is a plain question. */
+    void agentCouldNotDraft(String reason) {
+        TRANSACTIONS.runInTenant(tenant, tx -> tx.sql("""
+                        insert into responses (id, tenant_id, graph_id, task_id, author_node_id, version, status, kind,
+                                               answer, produced_by, autonomy_level)
+                        values (?, ?, ?, ?, ?, 1, 'draft', 'declined', ?, 'hybrid', 2)""")
+                .params(Uuid7.generate(), tenant.value(), graph, task, node, reason).update());
+    }
+
     /** Another active user in the tenant. */
     UUID otherUser(String email) {
         UUID id = Uuid7.generate();

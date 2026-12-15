@@ -6,7 +6,8 @@ node is routed down the graph, answered, and rolled back up with provenance. We 
 and HITL plumbing, **not** the agents.
 
 Status: early development. Case flow v0 works end to end over REST (`/api/v0`), with LLM routing and agent answers
-(ADR-0019, Meta Muse via OpenAI-compatible Chat Completions), LLM aggregation into cited claims (ADR-0021), and in
+(ADR-0019, Meta Muse via OpenAI-compatible Chat Completions), LLM aggregation into cited claims (ADR-0021),
+aggregation holds (ADR-0022), hybrid nodes whose agent drafts for the holder to approve (ADR-0023), and in
 Slack over Socket Mode (ADR-0020, `channel-slack`, off unless `orgask.slack.enabled`). Not built yet: login, graph
 editor, Teams.
 

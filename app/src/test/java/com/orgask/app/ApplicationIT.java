@@ -194,6 +194,28 @@ class ApplicationIT {
     }
 
     @Test
+    void theDraftEndpointShowsADraftOnlyToItsRecipient() throws Exception {   // ADR-0023 AC10
+        Org org = Org.seed(jdbc, transactions);
+        awaitTrue(() -> authorizer.check(ObjectRef.of("node", org.salesNode), "ask", SubjectRef.user(org.maya),
+                Consistency.fullyConsistent()), "hierarchy synced");
+        assertThat(send(as(org, org.maya, HttpRequest.newBuilder(url("/api/v0/cases")))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"originNodeId": "%s", "question": "How is the Q3 pipeline?"}
+                        """.formatted(org.salesNode)))).statusCode()).isEqualTo(202);
+        JsonNode inbox = awaitJson(() -> getJson(org, org.sam, "/api/v0/inbox"), node -> !node.isEmpty(), "sam's inbox");
+        assertThat(inbox.get(0).get("hasNotes").asBoolean()).isFalse();
+        assertThat(inbox.get(0).get("agentCouldNotDraft").isNull()).isTrue();
+        String question = inbox.get(0).get("requestId").asString();
+
+        // A plain question has no draft; someone it wasn't sent to doesn't learn it exists.
+        assertThat(send(as(org, org.sam, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/draft"))))
+                .statusCode()).isEqualTo(404);
+        assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/draft"))))
+                .statusCode()).isEqualTo(404);
+    }
+
+    @Test
     void aNodesHoldPolicyIsSetByItsHolderOverHttp() throws Exception {   // ADR-0022 AC12
         Org org = Org.seed(jdbc, transactions);
         awaitTrue(() -> authorizer.check(ObjectRef.of("node", org.salesNode), "configure", SubjectRef.user(org.sam),

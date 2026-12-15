@@ -88,7 +88,8 @@ decline when the charter does not support an answer rather than guess.
   declines with "no model configured".
 
 Agents have no tools yet (MCP, FR-E3) and answer only from the charter. **Hybrid** nodes keep asking their holder;
-draft-and-approve is FR-C2, a later milestone.
+draft-and-approve is FR-C2, a later milestone. *Update: built in [ADR-0023](0023-hybrid-nodes-draft-and-approve.md):
+at L1 and above the agent drafts first.*
 
 **Simplifications.** The architecture's two-stage router (pgvector shortlist, then LLM) is cut to one stage: the
 model chooses among the node's direct reports. These are already limited by the cycle guard and the fan-out cap. The

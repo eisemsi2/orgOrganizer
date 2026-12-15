@@ -157,6 +157,67 @@ class SlackMessagesTest {
         assertThat(json(handled.blocks())).contains("Approved").contains("&lt;!here&gt;");
     }
 
+    // ------------------------------------------------------------------ hybrid drafts (ADR-0023)
+
+    private static final Instant DEADLINE = Instant.parse("2026-12-13T09:00:00Z");
+
+    @Test
+    void aDraftToApproveShowsTheDraftWithApproveEditAndDecline() {
+        SlackMessage message = SlackMessages.draft(notice("Frontend lead", "Is the checkout UI ready?", false),
+                "The checkout UI is done.", Optional.of(DEADLINE));
+
+        String json = json(message.blocks());
+        assertThat(json).contains("Frontend lead").contains("Is the checkout UI ready?").contains("The checkout UI is done.")
+                .contains("<!date^" + DUE.getEpochSecond() + "^").contains("<!date^" + DEADLINE.getEpochSecond() + "^")
+                .contains("goes up marked as not reviewed")
+                .contains("\"action_id\":\"" + SlackMessages.APPROVE_DRAFT_ACTION + "\"")
+                .contains("\"action_id\":\"" + SlackMessages.EDIT_ACTION + "\"")
+                .contains("\"action_id\":\"" + SlackMessages.DECLINE_ACTION + "\"")
+                .contains("\"value\":\"" + REQUEST + "\"");
+        assertThat(message.text()).containsIgnoringCase("draft").contains("Frontend lead");
+        assertThat(SlackMessages.draft(notice("Frontend lead", "Ready?", true), "Done.", Optional.of(DEADLINE)).text())
+                .containsIgnoringCase("reminder");
+    }
+
+    @Test
+    void approvingADraftFromTheDmAsksForConfirmationFirst() {
+        ActionsBlock actions = (ActionsBlock) SlackMessages.draft(notice("Frontend lead", "Ready?", false), "Done.",
+                Optional.of(DEADLINE)).blocks().getLast();
+        assertThat(json(List.of(actions))).contains("\"confirm\"").contains("as it is");
+    }
+
+    @Test
+    void aDraftIsEscapedAndALongOneIsCut() {
+        SlackMessage escaped = SlackMessages.draft(notice("Frontend lead", "Ready?", false), "<!here> done",
+                Optional.empty());
+        assertThat(json(escaped.blocks())).doesNotContain("<!here>").contains("&lt;!here&gt;");
+
+        List<LayoutBlock> blocks = SlackMessages.draft(notice("Frontend lead", "Ready?", false), "x".repeat(100_000),
+                Optional.empty()).blocks();
+        assertThat(blocks.size()).isLessThanOrEqualTo(50);
+        assertThat(json(blocks)).containsIgnoringCase("characters not shown");
+    }
+
+    @Test
+    void aQuestionWithNotesShowsThemAsContextThatDoesNotGoUp() {
+        SlackMessage message = SlackMessages.question(notice("Frontend lead", "Ready?", false),
+                Optional.of("The checkout UI is done."), Optional.empty());
+
+        String json = json(message.blocks());
+        assertThat(json).contains("The checkout UI is done.").contains("don't go up")
+                .contains("\"action_id\":\"" + SlackMessages.ANSWER_ACTION + "\"")
+                .doesNotContain(SlackMessages.APPROVE_DRAFT_ACTION);
+    }
+
+    @Test
+    void aQuestionTheAgentCouldNotDraftSaysWhy() {
+        SlackMessage message = SlackMessages.question(notice("Frontend lead", "Ready?", false), Optional.empty(),
+                Optional.of("My charter says nothing about <!here> checkout."));
+
+        assertThat(json(message.blocks())).contains("couldn't draft")
+                .contains("My charter says nothing about &lt;!here&gt; checkout.");
+    }
+
     private static HumanTaskNotice review(boolean reminder) {
         return new HumanTaskNotice(UUID.randomUUID(), REQUEST, UUID.randomUUID(), UUID.randomUUID(), "vp_eng",
                 "Is engineering ready?", DUE, reminder, true);

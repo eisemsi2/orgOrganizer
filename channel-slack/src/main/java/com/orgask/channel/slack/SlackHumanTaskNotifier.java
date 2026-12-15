@@ -5,6 +5,7 @@ import com.orgask.core.UserId;
 import com.orgask.orchestration.notify.HumanTaskNotice;
 import com.orgask.orchestration.notify.HumanTaskNotifier;
 import com.orgask.persistence.TenantTransactions;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.Objects;
 import java.util.Optional;
@@ -13,8 +14,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Sends a person their question as a Slack DM with Answer and Decline buttons (FR-C1, ADR-0020), or a held answer to
- * review with Review and Approve buttons (ADR-0022). People who can't
+ * Sends a person their question as a Slack DM with Answer and Decline buttons (FR-C1, ADR-0020), a hybrid node's draft
+ * with Approve, Edit and Decline (ADR-0023), or a held answer to review with Review and Approve buttons (ADR-0022).
+ * People who can't
  * be found in Slack, and permanent Slack errors, fall back to {@code fallback}; transient errors are thrown so the
  * activity retries. Delivery is at least once: a first notice whose DM is already recorded isn't posted again, but a
  * post whose recording failed can repeat.
@@ -51,7 +53,7 @@ public final class SlackHumanTaskNotifier implements HumanTaskNotifier {
             }
             message = SlackMessages.review(notice, summary.get());
         } else {
-            message = SlackMessages.question(notice);
+            message = question(tenant, notice);
         }
         try {
             Optional<String> member = identities.slackUser(tenant, new UserId(notice.recipientUserId()));
@@ -68,6 +70,37 @@ public final class SlackHumanTaskNotifier implements HumanTaskNotifier {
             log.warn("Slack could not deliver request {} ({}); falling back", notice.requestId(), e.getMessage());
             fallback.notify(notice);
         }
+    }
+
+    /**
+     * A question, or a hybrid node's draft to approve (ADR-0023): the draft, the notes, or why the agent couldn't
+     * draft. All come from the recipient's own node's agent.
+     */
+    private SlackMessage question(TenantId tenant, HumanTaskNotice notice) {
+        record Drafted(String kind, String draft, String couldNotDraft, Instant deadline) {}
+        Drafted drafted = transactions.inTenant(tenant, tx -> tx.sql("""
+                        select h.kind, d.answer as draft, t.deadline,
+                               case when h.draft_response_id is null then
+                                   (select x.answer from responses x
+                                    where x.task_id = h.task_id and x.status = 'draft' and x.kind = 'declined'
+                                      and x.produced_by = 'hybrid'
+                                    order by x.version desc limit 1)
+                               end as could_not_draft
+                        from hitl_requests h
+                        join tasks t on t.id = h.task_id
+                        left join responses d on d.id = h.draft_response_id
+                        where h.id = ?""")
+                .param(notice.requestId())
+                .query((rs, row) -> new Drafted(rs.getString("kind"), rs.getString("draft"),
+                        rs.getString("could_not_draft"), Optional.ofNullable(rs.getObject("deadline", OffsetDateTime.class))
+                                .map(OffsetDateTime::toInstant).orElse(null)))
+                .optional()
+                .orElse(new Drafted("answer", null, null, null)));
+        if (drafted.kind().equals("approve_draft") && drafted.draft() != null) {
+            return SlackMessages.draft(notice, drafted.draft(), Optional.ofNullable(drafted.deadline()));
+        }
+        return SlackMessages.question(notice, Optional.ofNullable(drafted.draft()),
+                Optional.ofNullable(drafted.couldNotDraft()));
     }
 
     /** Counts and times of the request's open hold: what the review notice says, without any claim. */

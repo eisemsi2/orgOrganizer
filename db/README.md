@@ -12,7 +12,8 @@ db/
 │   ├── V7__row_level_security.sql
 │   ├── V8__system_produced_responses.sql   # produced_by = 'system' for v0 aggregation
 │   ├── V9__llm_router_model.sql            # llm_providers.router_model: at most one routing model per tenant (ADR-0019)
-│   └── V10__aggregation_holds.sql          # hold_policies, holds, review requests, tenant default case timeout (ADR-0022)
+│   ├── V10__aggregation_holds.sql          # hold_policies, holds, review requests, tenant default case timeout (ADR-0022)
+│   └── V11__hybrid_drafts.sql              # a request's draft belongs to its own task (ADR-0023)
 └── tests/
     ├── 00_helpers.sql               # test schema: assertions, deterministic ids, fixture
     ├── 10_tenancy_and_rls.sql
@@ -21,6 +22,7 @@ db/
     ├── 40_archival_outbox_audit.sql
     ├── 50_llm_providers.sql         # one routing model per tenant, isolated by RLS
     ├── 60_aggregation_holds.sql     # hold policies, the hold state machine, review requests, tenant timeout
+    ├── 70_hybrid_drafts.sql         # a request's draft (to approve, notes, review) is a response of its own task
     └── mapping/                     # Postgres state -> SpiceDB relationships, compared with authz/validations
 ```
 
@@ -110,7 +112,7 @@ cases (tenant_id, graph_id, id)
             └─ claims FK (tenant_id, graph_id, response_id)
 ```
 
-So a canonical case can't assign work to a private node, and a private claim can't sit inside a public response. That holds even if the orchestrator has a bug. Other chain rules: the root task is assigned to the case's origin; a child task's `caller_node_id` **is** its parent task's assignee (composite FK); one submitted response per task; a case's final answer comes from its own scope.
+So a canonical case can't assign work to a private node, and a private claim can't sit inside a public response. That holds even if the orchestrator has a bug. The same pattern ties a human request's draft (to approve, notes, or a held answer to review) and a hold's draft and final response to their own task: FK `(tenant_id, task_id, draft_response_id) → responses (tenant_id, task_id, id)`. Other chain rules: the root task is assigned to the case's origin; a child task's `caller_node_id` **is** its parent task's assignee (composite FK); one submitted response per task; a case's final answer comes from its own scope.
 
 ### Information-flow control at the data layer
 `claims_check_derivation` checks every aggregated claim against the claims it was derived from (`derived_from_claim_ids`):

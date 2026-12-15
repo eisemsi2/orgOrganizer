@@ -1,6 +1,6 @@
 # ADR-0021: LLM aggregation with cited claims
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-12
 
 ## Context

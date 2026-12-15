@@ -94,10 +94,14 @@ class CaseFlowIT {
     /** What the routing model answers, once a test sets a router model on the tenant's provider. */
     private volatile Function<LlmRequest, Map<String, Object>> routing = request -> Map.of("action", "decline",
             "targets", List.of(), "reason", "unscripted");
-    /** What backend_bot's model answers. */
-    private volatile Function<LlmRequest, Map<String, Object>> agent = request -> Map.of("answered", true,
-            "answer", "3 services, 2 engineers on call.", "confidence", 0.8, "declineReason", "",
-            "claims", List.of(Map.of("text", "2 engineers on call", "label", "confidential", "categories", List.of("hr"))));
+    /** What backend_bot's model answers (and a hybrid node's agent, in the hybrid tests). */
+    private volatile Function<LlmRequest, Map<String, Object>> agent = request -> defaultAgentAnswer();
+
+    private static Map<String, Object> defaultAgentAnswer() {
+        return Map.of("answered", true, "answer", "3 services, 2 engineers on call.", "confidence", 0.8,
+                "declineReason", "", "claims", List.of(Map.of("text", "2 engineers on call", "label", "confidential",
+                        "categories", List.of("hr"))));
+    }
     /** What the aggregating model answers; by default nothing usable, so aggregation falls back to rules. */
     private volatile Function<LlmRequest, Map<String, Object>> aggregation = request -> Map.of("claims", List.of(),
             "conflicts", List.of());
@@ -1227,6 +1231,342 @@ class CaseFlowIT {
 
     private List<LlmRequest> aggregationRequests() {
         return model.requests().stream().filter(request -> request.output().name().equals("aggregated_answer")).toList();
+    }
+
+    // ------------------------------------------------------------------ hybrid nodes (ADR-0023)
+
+    /** What frontend_lead's agent drafts in the hybrid tests: one confidential HR claim. */
+    private static Map<String, Object> checkoutDraft() {
+        return Map.of("answered", true, "answer", "The checkout UI is done.", "confidence", 0.9, "declineReason", "",
+                "claims", List.of(Map.of("text", "The checkout UI is done", "label", "confidential",
+                        "categories", List.of("hr"))));
+    }
+
+    @Test
+    void aHybridNodeAtL2DraftsFirstAndAsksItsHolderToApprove() {
+        hybrid("frontend_lead", 2);
+        agent = request -> request.input().contains("frontend_lead") ? checkoutDraft() : defaultAgentAnswer();
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?",
+                CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("carol");
+
+        assertThat(request.kind()).isEqualTo("approve_draft");
+        Map<String, Object> draft = draftOf(request.requestId());
+        assertThat(draft).containsEntry("status", "draft").containsEntry("kind", "answer")
+                .containsEntry("produced_by", "hybrid").containsEntry("answer", "The checkout UI is done.");
+        assertThat(((Number) draft.get("autonomy_level")).intValue()).isEqualTo(2);
+        assertThat(org.query("select label, categories::text as categories from claims where response_id = ?",
+                draft.get("id"))).singleElement()
+                .satisfies(claim -> assertThat(claim).containsEntry("label", "confidential")
+                        .containsEntry("categories", "{hr}"));
+        assertThat(taskState(caseId, "frontend_lead")).isEqualTo("awaiting_human");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).status()).isEqualTo("open");
+        await(() -> notices.stream().anyMatch(n -> n.requestId().equals(request.requestId())), "carol's notice");
+    }
+
+    @Test
+    void aHybridNodeAtL1AttachesTheDraftToTheQuestionAsNotes() {
+        hybrid("frontend_lead", 1);
+        agent = request -> request.input().contains("frontend_lead") ? checkoutDraft() : defaultAgentAnswer();
+
+        cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?", CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("carol");
+
+        assertThat(request.kind()).isEqualTo("answer");
+        assertThat(request.hasNotes()).isTrue();
+        assertThat(humans.draft(org.tenant(), org.user("carol"), request.requestId()))
+                .satisfies(view -> {
+                    assertThat(view.kind()).isEqualTo("answer");
+                    assertThat(view.text()).isEqualTo("The checkout UI is done.");
+                });
+        Map<String, Object> notes = draftOf(request.requestId());
+        assertThat(notes).containsEntry("status", "draft").containsEntry("produced_by", "hybrid")
+                .containsEntry("answer", "The checkout UI is done.");
+        assertThat(((Number) notes.get("autonomy_level")).intValue()).isEqualTo(1);
+    }
+
+    @Test
+    void whenTheAgentCannotDraftTheHolderGetsAPlainQuestionAndAnswersIt() {
+        hybrid("frontend_lead", 2);
+        agent = request -> request.input().contains("frontend_lead")
+                ? Map.of("answered", false, "answer", "", "confidence", 0, "claims", List.of(),
+                        "declineReason", "My charter says nothing about checkout.")
+                : defaultAgentAnswer();
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?",
+                CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("carol");
+
+        assertThat(request.kind()).isEqualTo("answer");
+        assertThat(request.hasNotes()).isFalse();
+        assertThat(request.agentCouldNotDraft()).isEqualTo("My charter says nothing about checkout.");
+        assertThatThrownBy(() -> humans.draft(org.tenant(), org.user("carol"), request.requestId()))
+                .isInstanceOf(NotFoundException.class);
+        assertThat(org.query("select draft_response_id from hitl_requests where id = ?", request.requestId()))
+                .singleElement().satisfies(row -> assertThat(row.get("draft_response_id")).isNull());
+        // The agent's attempt is kept (cost, feedback), but never attached and never sent up.
+        assertThat(org.query("""
+                select r.kind, r.status, r.answer from responses r join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ?""", caseId, org.id("frontend_lead")))
+                .singleElement().satisfies(row -> assertThat(row).containsEntry("kind", "declined")
+                        .containsEntry("status", "draft").containsEntry("answer", "My charter says nothing about checkout."));
+
+        humans.answer(org.tenant(), org.user("carol"), request.requestId(), "Checkout is done.", false);
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
+        assertThat(view.finalAnswer()).contains("Checkout is done.");
+        assertThat(view.tasks()).filteredOn(t -> t.nodeTitle().equals("frontend_lead")).singleElement()
+                .satisfies(t -> assertThat(t.producedBy()).isEqualTo("human"));
+    }
+
+    @Test
+    void aHybridNodeAtL0IsAskedLikeAHumanNodeAndItsAgentIsNotCalled() {
+        hybrid("frontend_lead", 0);
+
+        cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?", CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("carol");
+
+        assertThat(request.kind()).isEqualTo("answer");
+        assertThat(org.query("select draft_response_id from hitl_requests where id = ?", request.requestId()))
+                .singleElement().satisfies(row -> assertThat(row.get("draft_response_id")).isNull());
+        assertThat(model.requests()).filteredOn(r -> r.output().name().equals("agent_answer"))
+                .noneMatch(r -> r.input().contains("frontend_lead"));
+    }
+
+    @Test
+    void aHybridNodeAboveL2DraftsForApprovalUntilHigherLevelsAreBuilt() {
+        hybrid("frontend_lead", 3);
+        agent = request -> request.input().contains("frontend_lead") ? checkoutDraft() : defaultAgentAnswer();
+
+        cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?", CaseLimits.defaults());
+
+        assertThat(awaitInbox("carol").kind()).isEqualTo("approve_draft");
+    }
+
+    @Test
+    void theHolderReadsTheDraftWithItsClaimsAndLabels() {
+        UUID caseId = checkoutDraftedAt(2, CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("carol");
+        assertThat(request.hasNotes()).isFalse();
+        assertThat(request.agentCouldNotDraft()).isNull();
+
+        DraftView view = humans.draft(org.tenant(), org.user("carol"), request.requestId());
+
+        assertThat(view.requestId()).isEqualTo(request.requestId());
+        assertThat(view.caseId()).isEqualTo(caseId);
+        assertThat(view.kind()).isEqualTo("approve_draft");
+        assertThat(view.nodeTitle()).isEqualTo("frontend_lead");
+        assertThat(view.question()).isEqualTo("Is checkout ready?");
+        assertThat(view.status()).isEqualTo("pending");
+        assertThat(view.dueAt()).isNotNull();
+        assertThat(view.text()).isEqualTo("The checkout UI is done.");
+        assertThat(view.confidence()).isEqualTo(0.9);
+        assertThat(view.claims()).extracting(DraftView.Claim::text, DraftView.Claim::label, DraftView.Claim::categories)
+                .containsExactly(tuple("The checkout UI is done", "confidential", List.of("hr")));
+    }
+
+    @Test
+    void theHolderApprovesTheDraftAndItGoesUpUnchanged() {
+        UUID caseId = checkoutDraftedAt(2, CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("carol");
+        Map<String, Object> draft = draftOf(request.requestId());
+
+        humans.approve(org.tenant(), org.user("carol"), request.requestId());
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        // AC2: the draft itself is submitted, with carol as approver; nothing new is written.
+        assertThat(frontendResponses(caseId)).singleElement().satisfies(r -> {
+            assertThat(r).containsEntry("id", draft.get("id")).containsEntry("status", "submitted")
+                    .containsEntry("produced_by", "hybrid").containsEntry("approved_by_user_id", org.id("carol"));
+            assertThat(((Number) r.get("autonomy_level")).intValue()).isEqualTo(2);
+        });
+        assertThat(org.query("select label from claims where response_id = ?", draft.get("id")))
+                .extracting(row -> row.get("label")).containsExactly("confidential");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).contains("The checkout UI is done");
+        assertThat(draftOutcome(caseId)).isEqualTo("approved");
+        assertThat(org.query("select status from hitl_requests where id = ?", request.requestId()))
+                .singleElement().satisfies(row -> assertThat(row).containsEntry("status", "completed"));
+    }
+
+    @Test
+    void theHolderEditsTheDraftAndTheirAnswerKeepsTheDraftsLabels() {
+        UUID caseId = checkoutDraftedAt(2, CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("carol");
+        Map<String, Object> draft = draftOf(request.requestId());
+
+        humans.answer(org.tenant(), org.user("carol"), request.requestId(), "Done, but we retest on Thursday.", false);
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        // AC3: a new version in carol's words; the draft stays, as the feedback record.
+        assertThat(frontendResponses(caseId)).extracting(r -> r.get("status"), r -> r.get("produced_by"),
+                        r -> r.get("approved_by_user_id"), r -> r.get("answer"))
+                .containsExactly(tuple("draft", "hybrid", null, "The checkout UI is done."),
+                        tuple("submitted", "hybrid", org.id("carol"), "Done, but we retest on Thursday."));
+        UUID draftClaim = (UUID) org.query("select id from claims where response_id = ?", draft.get("id"))
+                .getFirst().get("id");
+        assertThat(org.query("""
+                select c.label, c.categories::text as categories, c.derived_from_claim_ids::text as derived
+                from claims c join responses r on r.id = c.response_id join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ? and r.status = 'submitted'""",
+                caseId, org.id("frontend_lead"))).singleElement()
+                .satisfies(c -> assertThat(c).containsEntry("label", "confidential").containsEntry("categories", "{hr}")
+                        .containsEntry("derived", "{" + draftClaim + "}"));
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
+                .contains("Done, but we retest on Thursday.").doesNotContain("The checkout UI is done");
+        assertThat(draftOutcome(caseId)).isEqualTo("edited");
+    }
+
+    @Test
+    void theHolderDeclinesTheDraft() {
+        UUID caseId = checkoutDraftedAt(2, CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("carol");
+
+        humans.answer(org.tenant(), org.user("carol"), request.requestId(), "Not mine to answer.", true);
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        assertThat(taskState(caseId, "frontend_lead")).isEqualTo("declined");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
+                .contains("Not mine to answer.").doesNotContain("The checkout UI is done");
+        assertThat(draftOutcome(caseId)).isEqualTo("declined");
+    }
+
+    @Test
+    void atL1TheHolderWritesTheAnswerAndCannotApproveTheNotes() {
+        UUID caseId = checkoutDraftedAt(1, CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("carol");
+
+        // AC5: notes are context, not an answer to approve.
+        assertThatThrownBy(() -> humans.approve(org.tenant(), org.user("carol"), request.requestId()))
+                .isInstanceOf(ConflictException.class);
+        humans.answer(org.tenant(), org.user("carol"), request.requestId(), "Done.", false);
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(org.query("""
+                select c.label from claims c join responses r on r.id = c.response_id join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ? and r.status = 'submitted'""",
+                caseId, org.id("frontend_lead"))).singleElement()
+                .satisfies(c -> assertThat(c).containsEntry("label", "confidential"));
+        assertThat(draftOutcome(caseId)).isEqualTo("written");
+    }
+
+    @Test
+    void aDraftNobodyApprovesIsEscalatedWithItsDraftAndTheManagerCanApproveIt() {
+        UUID caseId = checkoutDraftedAt(2, new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        HumanTaskView first = awaitInbox("carol");
+        UUID draftId = (UUID) draftOf(first.requestId()).get("id");
+
+        temporal.sleep(HOUR.plusMinutes(1));
+        await(() -> notices.stream().anyMatch(n -> n.requestId().equals(first.requestId()) && n.reminder()),
+                "reminder sent");
+        temporal.sleep(HOUR.plusMinutes(1));
+        HumanTaskView escalated = awaitInbox("priya");
+
+        // AC7: the manager gets the same kind of request, with the same draft.
+        assertThat(escalated.kind()).isEqualTo("approve_draft");
+        assertThat(draftOf(escalated.requestId())).containsEntry("id", draftId);
+        humans.approve(org.tenant(), org.user("priya"), escalated.requestId());
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(frontendResponses(caseId)).singleElement()
+                .satisfies(r -> assertThat(r).containsEntry("approved_by_user_id", org.id("priya")));
+    }
+
+    @Test
+    void anL2DraftNobodyApprovesGoesUpMarkedAtTheDeadline() {
+        UUID caseId = checkoutDraftedAt(2, new CaseLimits(4, 8, Duration.ofHours(6).toMillis(), HOUR.toMillis()));
+        HumanTaskView request = awaitInbox("carol");
+
+        // AC8: nobody acts; at the node's deadline the draft goes up as it is, marked, with no approver.
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(frontendResponses(caseId)).extracting(r -> r.get("status"), r -> r.get("produced_by"),
+                        r -> r.get("approved_by_user_id"))
+                .containsExactly(tuple("draft", "hybrid", null), tuple("submitted", "agent", null));
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
+                .contains("The checkout UI is done")
+                .contains("Not reviewed: drafted by the agent at frontend_lead; nobody approved it before the deadline.");
+        assertThat(taskState(caseId, "frontend_lead")).isEqualTo("submitted");
+        assertThat(draftOutcome(caseId)).isEqualTo("released");
+
+        // AC10: too late to approve now.
+        assertThatThrownBy(() -> humans.approve(org.tenant(), org.user("carol"), request.requestId()))
+                .isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void anL1QuestionNobodyAnswersTimesOutAndItsNotesNeverGoUp() {
+        UUID caseId = checkoutDraftedAt(1, new CaseLimits(4, 8, Duration.ofHours(6).toMillis(), HOUR.toMillis()));
+        awaitInbox("carol");
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        assertThat(taskState(caseId, "frontend_lead")).isEqualTo("timed_out");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
+                .doesNotContain("The checkout UI is done");
+    }
+
+    @Test
+    void onlyTheRecipientActsOnADraftAndOnlyOnce() {
+        UUID caseId = checkoutDraftedAt(2, CaseLimits.defaults());
+        HumanTaskView request = awaitInbox("carol");
+
+        assertThatThrownBy(() -> humans.approve(org.tenant(), org.user("sam"), request.requestId()))
+                .isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> humans.draft(org.tenant(), org.user("sam"), request.requestId()))
+                .isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> humans.answer(org.tenant(), org.user("priya"), request.requestId(), "Mine now.", false))
+                .isInstanceOf(NotFoundException.class);
+
+        humans.approve(org.tenant(), org.user("carol"), request.requestId());
+        result(caseId);
+        assertThatThrownBy(() -> humans.approve(org.tenant(), org.user("carol"), request.requestId()))
+                .isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> humans.answer(org.tenant(), org.user("carol"), request.requestId(), "Again.", false))
+                .isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> humans.draft(org.tenant(), org.user("carol"), request.requestId()))
+                .isInstanceOf(ConflictException.class);
+    }
+
+    /** Priya asks at vp_eng; frontend_lead is hybrid at {@code level} and its agent drafts {@link #checkoutDraft}. */
+    private UUID checkoutDraftedAt(int level, CaseLimits limits) {
+        hybrid("frontend_lead", level);
+        agent = request -> request.input().contains("frontend_lead") ? checkoutDraft() : defaultAgentAnswer();
+        return cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?", limits);
+    }
+
+    private List<Map<String, Object>> frontendResponses(UUID caseId) {
+        return org.query("""
+                select r.id, r.status, r.produced_by, r.approved_by_user_id, r.autonomy_level, r.answer
+                from responses r join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ? order by r.version""", caseId, org.id("frontend_lead"));
+    }
+
+    /** How the person handled frontend_lead's draft, as audited (FR-C5). */
+    private String draftOutcome(UUID caseId) {
+        return (String) org.query("""
+                select a.details ->> 'draftOutcome' as outcome from audit_events a
+                join tasks t on t.assignee_node_id = a.actor_node_id
+                where t.case_id = ? and t.assignee_node_id = ? and a.action = 'response.submitted'""",
+                caseId, org.id("frontend_lead")).getFirst().get("outcome");
+    }
+
+    private void hybrid(String node, int level) {
+        org.run(jdbc -> jdbc.sql("""
+                        insert into node_bindings (node_id, tenant_id, kind, autonomy_level, llm_provider_id)
+                        values (?, ?, 'hybrid', ?, ?)""")
+                .params(org.id(node), org.tenant().value(), level, org.id("llm")).update());
+    }
+
+    /** The response a human request shows: the draft to approve, or the notes. */
+    private Map<String, Object> draftOf(UUID requestId) {
+        return org.query("""
+                select r.id, r.kind, r.status, r.produced_by, r.autonomy_level, r.answer, r.approved_by_user_id
+                from hitl_requests h join responses r on r.id = h.draft_response_id where h.id = ?""", requestId)
+                .getFirst();
+    }
+
+    private String taskState(UUID caseId, String node) {
+        return (String) org.query("select state from tasks where case_id = ? and assignee_node_id = ?", caseId,
+                org.id(node)).getFirst().get("state");
     }
 
     /** The alias (c1, c2, ...) the aggregation request gives the claim with this text. */

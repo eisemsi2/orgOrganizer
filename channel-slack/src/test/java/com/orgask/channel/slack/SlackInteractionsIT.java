@@ -410,6 +410,55 @@ class SlackInteractionsIT {
         assertThat(decisions).isEmpty();
     }
 
+    // ------------------------------------------------------------------ hybrid drafts (ADR-0023)
+
+    @Test
+    void editOpensTheAnswerModalWithTheDraftAndSubmittingRecordsTheAnswer() {
+        slack.member(org.member("U1"));
+        org.drafted("The checkout UI is done.", true);
+        open.add(org.request);
+
+        slackUi.onEditButton(press("U1"));
+        View modal = slack.modals.getFirst();
+        assertThat(modal.getCallbackId()).isEqualTo(SlackViews.ANSWER_CALLBACK);
+        assertThat(json(modal)).contains("\"initial_value\":\"The checkout UI is done.\"");
+
+        assertThat(slackUi.onReplySubmitted(new ModalSubmission(org.workspace, "U1", SlackViews.ANSWER_CALLBACK,
+                modal.getPrivateMetadata(), Map.of(SlackViews.ANSWER, "Done; retest Thursday.")))).isEmpty();
+        assertThat(answers).containsExactly(new Answered(new UserId(org.user), org.request, "Done; retest Thursday.", false));
+        assertThat(slack.updates.get(new MessageRef("D-U1", "1700000000.000100")).blocks())
+                .noneMatch(ActionsBlock.class::isInstance);
+    }
+
+    @Test
+    void approvingADraftFromTheDmRecordsItAndClosesTheDm() {
+        slack.member(org.member("U1"));
+        org.drafted("The checkout UI is done.", true);
+        openReviews.add(org.request);   // the fake's approve accepts open requests, as HumanTaskService does
+
+        slackUi.onApproveDraftButton(press("U1"));
+
+        assertThat(decisions).containsExactly("approve");
+        assertThat(slack.modals).isEmpty();
+        SlackMessage closed = slack.updates.get(new MessageRef("D-U1", "1700000000.000100"));
+        assertThat(closed.text()).contains("Approved");
+        assertThat(closed.blocks()).noneMatch(ActionsBlock.class::isInstance);
+    }
+
+    @Test
+    void aDraftThatIsNoLongerOpenCannotBeEditedOrApproved() {
+        slack.member(org.member("U1"));
+        org.drafted("The checkout UI is done.", true);
+
+        slackUi.onEditButton(press("U1"));
+        slackUi.onApproveDraftButton(press("U1"));
+
+        assertThat(slack.modals).hasSize(2).allSatisfy(modal ->
+                assertThat(json(modal)).contains(SlackInteractions.NO_LONGER_OPEN));
+        assertThat(decisions).isEmpty();
+        assertThat(slack.updates).isEmpty();
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private AskCommand command(String text) {

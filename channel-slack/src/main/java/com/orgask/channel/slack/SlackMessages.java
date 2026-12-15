@@ -28,6 +28,12 @@ public final class SlackMessages {
     public static final String REVIEW_ACTION = "orgask_review";
     /** The action id of the button that approves a held answer as it is; its value is the request id. */
     public static final String APPROVE_ACTION = "orgask_approve";
+    /** The action id of the button that approves a hybrid node's draft as it is (ADR-0023); its value is the request id. */
+    public static final String APPROVE_DRAFT_ACTION = "orgask_approve_draft";
+    /** The action id of the button that opens the answer modal prefilled with the draft; its value is the request id. */
+    public static final String EDIT_ACTION = "orgask_edit";
+    /** At most this many sections of a draft or notes in a DM; the rest is counted, not shown. */
+    static final int MAX_DRAFT_SECTIONS = 10;
     /** At most this many sections of answer text, leaving room under Slack's 50 blocks per message. */
     static final int MAX_ANSWER_SECTIONS = 45;
 
@@ -35,12 +41,26 @@ public final class SlackMessages {
 
     /** A question for the person who must answer it, with Answer and Decline buttons. */
     public static SlackMessage question(HumanTaskNotice notice) {
+        return question(notice, Optional.empty(), Optional.empty());
+    }
+
+    /**
+     * A question at a hybrid node (ADR-0023): with the agent's notes (L1), or saying why the agent couldn't draft.
+     * The notes come from the person's own node's agent, so they are shown; they are context and never go up.
+     */
+    public static SlackMessage question(HumanTaskNotice notice, Optional<String> notes, Optional<String> agentCouldNotDraft) {
         String node = escape(notice.nodeTitle());
         List<LayoutBlock> blocks = new ArrayList<>();
         blocks.add(section(notice.reminder()
                 ? "*Reminder:* a question at *" + node + "* is still waiting for your answer."
                 : "*New question* for you at *" + node + "*:"));
         quoted(notice.question()).forEach(blocks::add);
+        notes.ifPresent(text -> {
+            blocks.add(section("*Notes from your node's agent* (for you; they don't go up):"));
+            blocks.addAll(cut(text, "notes"));
+        });
+        agentCouldNotDraft.ifPresent(reason -> blocks.add(context("_Your node's agent couldn't draft an answer: "
+                + escape(reason) + "_")));
         blocks.add(context("Please answer by " + date(notice.dueAt()) + "."));
         blocks.add(ActionsBlock.builder()
                 .elements(List.of(
@@ -50,6 +70,55 @@ public final class SlackMessages {
         String text = (notice.reminder() ? "Reminder: question at " : "New question at ") + node + ": "
                 + SlackText.chunks(notice.question(), 2000).stream().findFirst().orElse("");
         return new SlackMessage(text, blocks);
+    }
+
+    /**
+     * A hybrid node's draft for its holder to approve (ADR-0023 §5): the question and the draft, with Approve (after a
+     * confirmation), Edit and Decline. The draft comes from the person's own node's agent, so it is quoted.
+     *
+     * @param deadline when the draft goes up unreviewed if nobody acts; empty if the task has none
+     */
+    public static SlackMessage draft(HumanTaskNotice notice, String draft, Optional<Instant> deadline) {
+        String node = escape(notice.nodeTitle());
+        List<LayoutBlock> blocks = new ArrayList<>();
+        blocks.add(section(notice.reminder()
+                ? "*Reminder:* a draft at *" + node + "* is still waiting for you."
+                : "*New draft* for you at *" + node + "*: your node's agent drafted the answer to this question."));
+        quoted(notice.question()).forEach(blocks::add);
+        blocks.add(section("*Draft:*"));
+        blocks.addAll(cut(draft, "draft"));
+        blocks.add(context("Please approve, edit or decline by " + date(notice.dueAt()) + "."
+                + deadline.map(at -> " If nobody approves it by " + date(at)
+                        + ", it goes up marked as not reviewed.").orElse("")));
+        String request = notice.requestId().toString();
+        ButtonElement approve = button(APPROVE_DRAFT_ACTION, "Approve", request, "primary");
+        approve.setConfirm(ConfirmationDialogObject.builder()
+                .title(plain("Approve the draft?"))
+                .text(plain("The draft goes up as it is, with you as its approver."))
+                .confirm(plain("Approve"))
+                .deny(plain("Cancel"))
+                .build());
+        blocks.add(ActionsBlock.builder()
+                .elements(List.of(approve, button(EDIT_ACTION, "Edit", request, null),
+                        button(DECLINE_ACTION, "Decline", request, null)))
+                .build());
+        String text = (notice.reminder() ? "Reminder: draft at " : "New draft at ") + node + ": "
+                + SlackText.chunks(notice.question(), 2000).stream().findFirst().orElse("");
+        return new SlackMessage(text, blocks);
+    }
+
+    /** A draft or notes as sections, at most {@link #MAX_DRAFT_SECTIONS}, then how much was left out. */
+    private static List<LayoutBlock> cut(String text, String what) {
+        List<String> chunks = SlackText.chunks(text, MAX_SECTION);
+        List<LayoutBlock> blocks = new ArrayList<>();
+        chunks.stream().limit(MAX_DRAFT_SECTIONS).map(SlackMessages::section).forEach(blocks::add);
+        if (chunks.size() > MAX_DRAFT_SECTIONS) {
+            int omitted = chunks.subList(MAX_DRAFT_SECTIONS, chunks.size()).stream()
+                    .mapToInt(SlackText::unescapedLength).sum();
+            blocks.add(context("_The " + what + " was cut: " + omitted + " characters not shown; the web inbox shows "
+                    + "all of it._"));
+        }
+        return blocks;
     }
 
     /**
