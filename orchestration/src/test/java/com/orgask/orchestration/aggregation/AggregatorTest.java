@@ -93,6 +93,19 @@ class AggregatorTest {
     }
 
     @Test
+    void onlyADeclineKeepsItsReasonAsTheGapText() {
+        // For a child without a response, answer holds whatever reason its task recorded, e.g. its routing reason:
+        // that is why it declined, but says nothing about a timeout or a failure.
+        AggregatedAnswer result = aggregator.aggregate(List.of(
+                answered("Backend", "Ready."),
+                new ChildResult("Sales", "timed_out", Optional.of("asks the node's holder"), List.of()),
+                new ChildResult("Billing", "failed", Optional.of("asks the node's holder"), List.of())));
+
+        assertThat(result.gaps()).containsExactly(new Gap("Sales", Reason.TIMED_OUT, ""),
+                new Gap("Billing", Reason.FAILED, ""));
+    }
+
+    @Test
     void aLongDeclineReasonIsCutToTheGapLimit() {
         AggregatedAnswer result = aggregator.aggregate(List.of(
                 answered("Backend", "Ready."),

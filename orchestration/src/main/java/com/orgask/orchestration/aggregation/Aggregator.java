@@ -59,7 +59,9 @@ public final class Aggregator {
                     case "failed" -> Gap.Reason.FAILED;
                     default -> Gap.Reason.FAILED;
                 };
-                gaps.add(Gap.of(child.nodeTitle(), reason, child.answer().orElse("")));
+                // Only a decline's answer is its reason; for the others it may be an unrelated routing reason.
+                String text = reason == Gap.Reason.DECLINED ? child.answer().orElse("") : "";
+                gaps.add(Gap.of(child.nodeTitle(), reason, text));
             }
         }
         return gaps;
