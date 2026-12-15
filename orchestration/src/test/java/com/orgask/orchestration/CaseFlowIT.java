@@ -301,6 +301,14 @@ class CaseFlowIT {
         assertThat(view.status()).isEqualTo("partially_answered");
         assertThat(view.finalAnswer()).contains("On track.").contains("Not covered:")
                 .contains("- vp_sales: no answer before the deadline");
+        // ADR-0024: the gaps are data, stored with each partial answer on the way up (V12)
+        assertThat(org.query("""
+                select n.title, r.kind, r.gaps::text as gaps from responses r join tasks t on t.id = r.task_id
+                join nodes n on n.id = t.assignee_node_id where t.case_id = ? and r.status = 'submitted'
+                order by t.depth""", caseId))
+                .extracting(row -> row.get("title"), row -> row.get("kind"), row -> row.get("gaps"))
+                .startsWith(tuple("ceo", "partial",
+                        "[{\"node\": \"vp_sales\", \"text\": \"\", \"reason\": \"timed_out\"}]"));
         assertThat(humans.inbox(org.tenant(), org.user("sam"))).isEmpty();
     }
 

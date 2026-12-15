@@ -13,7 +13,8 @@ db/
 │   ├── V8__system_produced_responses.sql   # produced_by = 'system' for v0 aggregation
 │   ├── V9__llm_router_model.sql            # llm_providers.router_model: at most one routing model per tenant (ADR-0019)
 │   ├── V10__aggregation_holds.sql          # hold_policies, holds, review requests, tenant default case timeout (ADR-0022)
-│   └── V11__hybrid_drafts.sql              # a request's draft belongs to its own task (ADR-0023)
+│   ├── V11__hybrid_drafts.sql              # a request's draft belongs to its own task (ADR-0023)
+│   └── V12__response_gaps.sql              # responses.gaps: what an answer doesn't cover (ADR-0024)
 └── tests/
     ├── 00_helpers.sql               # test schema: assertions, deterministic ids, fixture
     ├── 10_tenancy_and_rls.sql
@@ -23,6 +24,7 @@ db/
     ├── 50_llm_providers.sql         # one routing model per tenant, isolated by RLS
     ├── 60_aggregation_holds.sql     # hold policies, the hold state machine, review requests, tenant timeout
     ├── 70_hybrid_drafts.sql         # a request's draft (to approve, notes, review) is a response of its own task
+    ├── 80_partial_answers.sql       # gaps are well-formed and agree with the kind (answer: none; partial: some)
     └── mapping/                     # Postgres state -> SpiceDB relationships, compared with authz/validations
 ```
 
@@ -147,6 +149,15 @@ The only legal way across scopes. `declassifications_check` requires:
 | A review request names the draft it reviews | CHECK `hitl_requests_review_has_draft` |
 
 `tasks.hold_policy` is the policy copied onto the task when it routed, so the reserved time and the hold decision use the same values. `tenants.default_case_timeout` (1 minute to 30 days, null = 3 days) applies to cases asked without a timeout.
+
+### Partial answers (ADR-0024)
+| Rule | Mechanism |
+|---|---|
+| `responses.gaps` is a list of `{node, reason, text}`: a known reason, a non-blank node, text ≤ 300 characters | CHECK `responses_gaps_valid` (function `response_gaps_valid`) |
+| A full answer has no gaps; a partial answer has at least one | CHECK `responses_gaps_match_kind` |
+
+Gaps restate the question, never the charter, and are visible wherever the answer is. Aggregation carries them up;
+the answer text doesn't contain them. Partial rows from before V12 have one gap pointing at their text.
 
 ### Audit log
 `audit_events` is append-only: triggers reject UPDATE, DELETE and TRUNCATE. Object references are plain ids (no FKs), so purges never break it. `details` must contain ids, reasons and decisions only, **never private content**.
