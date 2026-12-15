@@ -41,4 +41,5 @@ Decisions are recorded as ADRs in [adr/](adr/) using [the template](adr/0000-tem
 | [0020](adr/0020-slack-channel.md) | Slack channel over Socket Mode | Accepted |
 | [0021](adr/0021-llm-aggregation.md) | LLM aggregation with cited claims | Accepted |
 | [0022](adr/0022-aggregation-holds.md) | Aggregation holds: review before an answer goes up | Accepted |
-| [0023](adr/0023-hybrid-nodes-draft-and-approve.md) | Hybrid nodes: the agent drafts, the holder approves (L1/L2) | Proposed |
+| [0023](adr/0023-hybrid-nodes-draft-and-approve.md) | Hybrid nodes: the agent drafts, the holder approves (L1/L2) | Accepted |
+| [0024](adr/0024-partial-answers-and-gaps.md) | Partial answers: agents answer what they can and report gaps | Proposed |

@@ -1,6 +1,6 @@
 # ADR-0023: Hybrid nodes: the agent drafts, the holder approves (L1/L2)
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-14
 
 ## Context

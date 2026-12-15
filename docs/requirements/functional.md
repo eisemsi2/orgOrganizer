@@ -25,7 +25,7 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 | FR-B1 | Any node owner can ask a question at their node via Slack/Teams (primary), web or API. | P0 |
 | FR-B2 | At each node the router decides: **answer locally**, **decompose & delegate** (children / consulted nodes / project members), **escalate to human**, or **decline & redirect**. Every decision records a reason. | P0 |
 | FR-B3 | Sub-questions are tailored to each recipient's charter, not broadcast verbatim. | P0 |
-| FR-B4 | Aggregation merges child responses, detects contradictions and reports gaps (non-responders). Every statement in a merged answer cites the child answers it comes from, and no child answer is silently dropped ([ADR-0021](../adr/0021-llm-aggregation.md)). | P0 |
+| FR-B4 | Aggregation merges child responses, detects contradictions and reports gaps (non-responders). Every statement in a merged answer cites the child answers it comes from, and no child answer is silently dropped ([ADR-0021](../adr/0021-llm-aggregation.md)). Gaps are structured and carried up every level; any gap below makes the answer partial ([ADR-0024](../adr/0024-partial-answers-and-gaps.md)). | P0 |
 | FR-B5 | **Provenance:** every claim in a final answer traces to node → source → approver; drill-down available from chat. | P0 |
 | FR-B6 | Per-case limits: max depth, fan-out, wall-clock time, cost. The wall-clock time can be chosen per case (API, Slack) and defaults to a tenant setting, else 3 days ([ADR-0022](../adr/0022-aggregation-holds.md)). | P0 |
 | FR-B7 | Cycle detection across `CONSULTS` edges. | P0 |
@@ -73,6 +73,7 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 | FR-E4 | **On-behalf-of access:** a node's agent never has broader scopes than its holder. | P0 |
 | FR-E5 | **Bring-your-own keys**; per-node model choice; OpenAI-compatible endpoints including local models. | P0 |
 | FR-E6 | Agent evaluation: run a node's agent against sample questions before enabling. | P1 |
+| FR-E7 | **Partial agent answers:** an agent answers the part of a question its charter supports and lists the rest as gaps, instead of declining the whole question ([ADR-0024](../adr/0024-partial-answers-and-gaps.md)). | P1 |
 
 ## FR-F: Scheduled flows
 
