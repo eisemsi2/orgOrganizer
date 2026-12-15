@@ -153,6 +153,8 @@ class ApplicationIT {
         JsonNode closed = awaitJson(() -> getJson(org, org.maya, "/api/v0/cases/" + caseId),
                 node -> node.get("status").asString().equals("answered"), "case answered");
         assertThat(closed.get("finalAnswer").asString()).isEqualTo("Strong: 12 deals in late stage.");
+        assertThat(closed.get("gaps").isArray()).as("ADR-0024: gaps sit next to the answer").isTrue();
+        assertThat(closed.get("gaps").size()).isZero();
         assertThat(closed.get("tasks").get(0).get("routingReason").asString()).contains("asks the node's holder");
 
         assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/cases/" + caseId)))).statusCode())
