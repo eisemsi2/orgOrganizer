@@ -26,6 +26,9 @@
 | **Shadow mode** | The agent drafts silently while the human answers. Agreement is measured to justify raising autonomy. |
 | **Knowledge source** | Documents, databases or SaaS data attached to a node, accessed with the node owner's scopes. |
 | **Tool** | An action or data access exposed to an agent, normally via an MCP server. |
+| **Tool grant** | What a node's **holder** switches on for its agent on one server: the allowed tools, the allowed argument scopes (e.g. one repository) and a sensitivity label. The agent calls tools with that holder's own token, so a grant by a former holder does nothing ([ADR-0025](adr/0025-agent-tools-over-mcp.md)). |
+| **Tool-data hold** | Every statement an agent based on tool data waits at the agent's node until the holder whose token fetched it approves, rewrites or withholds it, claim by claim. Never escalated; undecided statements are withheld at the deadline and show up as a `withheld` gap ([ADR-0025](adr/0025-agent-tools-over-mcp.md)). |
+| **Evidence** | The tool call and the quoted passage of its output a tool-derived claim rests on. Checked by the database to appear in that output; shown only to the holder who decides on the claim. |
 | **Node Protocol** | The request/response contract every binding implements. See [architecture](architecture.md#node-protocol). |
 | **Flow guard** | Component that checks every claim's label against the destination before a response crosses a scope boundary. |
 

@@ -90,6 +90,12 @@ Claims without labels inherit the most restrictive label among their sources.
 - An agent invocation is assembled from `(node, scope)`: charter, memory, knowledge sources and tool credentials for **that scope only**.
 - Memory (vector store rows, past cases) is partitioned by `graph_id`, and every retrieval query filters by it. RLS policies enforce it at the database level too.
 - Long-lived agent sessions are never shared across scopes.
+- **Agent tools** ([ADR-0025](adr/0025-agent-tools-over-mcp.md)) run with the node holder's own token, so the agent
+  can't fetch anything the holder couldn't, and only the holder may switch them on (`grant_tools = holder &
+  in_tenant`, not managers, admins or delegates). Calls must also fit the grant's tool and scope allowlists. What
+  comes back is labelled at least as the grant says, and **nothing based on it goes up until that holder decides,
+  claim by claim**. The text going up is rebuilt from the decided claims, never the agent's prose. Sources name the
+  server, never the repository, issue or link. Evidence (the quoted passage) is shown only to the deciding holder.
 
 ## 7. Operational concerns
 

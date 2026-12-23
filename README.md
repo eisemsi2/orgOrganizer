@@ -2,7 +2,7 @@
 
 > An org-structure-native framework for adding AI agents and humans-in-the-loop to every level of an organization.
 
-**Status:** early development. Design docs, the authorization schema (`authz/`), the Postgres schema (`db/`) and the Java application exist and are tested in CI. The first end-to-end flow works over a REST API: ask a question at a node, it is routed down the org chart, people answer from their inbox (with SLA reminders and escalation), and answers roll up with provenance. With a model configured, an LLM router picks which reports to ask and writes each a tailored sub-question, and agent nodes answer from their charter ([ADR-0019](docs/adr/0019-llm-routing-and-agents.md)). The same model merges each node's answers into cited claims, flags disagreements and names who didn't answer ([ADR-0021](docs/adr/0021-llm-aggregation.md)). When answers disagree, the merged answer waits for the holder of the node where they meet, who approves it or writes what goes up ([ADR-0022](docs/adr/0022-aggregation-holds.md); [try it](docs/try-it/aggregation-holds.md)). On a hybrid node the agent drafts and the holder approves, edits or declines before anything goes up ([ADR-0023](docs/adr/0023-hybrid-nodes-draft-and-approve.md); [try it](docs/try-it/hybrid-nodes.md)). An agent answers the part of a question its charter covers and lists the rest as gaps, which travel up to the asker ([ADR-0024](docs/adr/0024-partial-answers-and-gaps.md); [try it](docs/try-it/partial-answers.md)). With Slack turned on, people ask with `/orgask`, answer from a DM with buttons, and get the answer back in their DM thread ([ADR-0020](docs/adr/0020-slack-channel.md)). Not yet: login, a graph editor, Teams.
+**Status:** early development. Design docs, the authorization schema (`authz/`), the Postgres schema (`db/`) and the Java application exist and are tested in CI. The first end-to-end flow works over a REST API: ask a question at a node, it is routed down the org chart, people answer from their inbox (with SLA reminders and escalation), and answers roll up with provenance. With a model configured, an LLM router picks which reports to ask and writes each a tailored sub-question, and agent nodes answer from their charter ([ADR-0019](docs/adr/0019-llm-routing-and-agents.md)). The same model merges each node's answers into cited claims, flags disagreements and names who didn't answer ([ADR-0021](docs/adr/0021-llm-aggregation.md)). When answers disagree, the merged answer waits for the holder of the node where they meet, who approves it or writes what goes up ([ADR-0022](docs/adr/0022-aggregation-holds.md); [try it](docs/try-it/aggregation-holds.md)). On a hybrid node the agent drafts and the holder approves, edits or declines before anything goes up ([ADR-0023](docs/adr/0023-hybrid-nodes-draft-and-approve.md); [try it](docs/try-it/hybrid-nodes.md)). An agent answers the part of a question its charter covers and lists the rest as gaps, which travel up to the asker ([ADR-0024](docs/adr/0024-partial-answers-and-gaps.md); [try it](docs/try-it/partial-answers.md)). Agents can call tools on MCP servers (GitHub tested) with their node holder's own token, and every statement based on what they fetch waits for that holder to approve, rewrite or withhold it before going up ([ADR-0025](docs/adr/0025-agent-tools-over-mcp.md); [try it](docs/try-it/agent-tools.md)). With Slack turned on, people ask with `/orgask`, answer from a DM with buttons, and get the answer back in their DM thread ([ADR-0020](docs/adr/0020-slack-channel.md)). Not yet: login, a graph editor, Teams.
 
 ## The idea
 
@@ -114,7 +114,8 @@ counted in `unseenClaims`, not shown. It goes up unreviewed, with a note saying 
 
 **Gaps** ([ADR-0024](docs/adr/0024-partial-answers-and-gaps.md)): a case's `finalAnswer` is the answer body only.
 What it doesn't cover is in `gaps`, next to it: a list of `{"node", "reason", "text"}`, where `reason` is
-`not_covered` (an agent answered only part), `declined`, `timed_out` or `failed`. Any gap anywhere below makes the
+`not_covered` (an agent answered only part), `declined`, `timed_out`, `failed` or `withheld` (statements from tool
+data their holder didn't release, ADR-0025). Any gap anywhere below makes the
 case `partially_answered`. A draft (below) shows its own `gaps` too.
 
 **Drafts** ([ADR-0023](docs/adr/0023-hybrid-nodes-draft-and-approve.md)): on a hybrid node at L2, the node's agent
@@ -155,6 +156,40 @@ curl -s "${H[@]}" -H "X-OrgAsk-User: $ADMIN" -X PUT localhost:8080/api/v0/tenant
 `holdWhen` is required (`[]` means never hold); only `conflict` exists so far. `onTimeout` is `release_marked`,
 `withhold_held` or `withhold_all` (omit it for each condition's default), and `reserve` runs from 1 minute to 30
 days (default `PT4H`).
+
+**Agent tools** ([ADR-0025](docs/adr/0025-agent-tools-over-mcp.md); step by step: [try it](docs/try-it/agent-tools.md)).
+A tenant admin registers a server and binds each user's token **reference** (`env:NAME`, never a token). A node's
+holder, and only the holder, switches tools on for its agent; the holder and the managers above can see and remove
+them. Anyone else gets 404. Nothing returned ever contains a secret.
+
+```bash
+curl -s "${H[@]}" -H "X-OrgAsk-User: $ADMIN" localhost:8080/api/v0/mcp-servers \
+     -d '{"name": "GitHub", "endpoint": "https://api.githubcopilot.com/mcp/", "headers": {"X-MCP-Readonly": "true"}}'
+curl -s "${H[@]}" -H "X-OrgAsk-User: $ADMIN" -X PUT localhost:8080/api/v0/mcp-servers/$SERVER/credentials/$PRIYA \
+     -d '{"secretRef": "env:GITHUB_MCP_TOKEN"}'                                   # 204
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" -X PUT localhost:8080/api/v0/nodes/$BOT/tools/$SERVER \
+     -d '{"allowedTools": ["list_issues"], "allowedScopes": [{"owner": "acme", "repo": "payments-api"}], "label": "confidential"}'
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" localhost:8080/api/v0/nodes/$BOT/tools   # active, holderHasCredential
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" -X DELETE localhost:8080/api/v0/nodes/$BOT/tools/$SERVER
+```
+
+Endpoints must be `https` (or `http` on loopback) without credentials in the URL. Header names that look like
+secrets (`Authorization`, `*token*`, `*key*`, `*cookie*`, …) are refused. A reference already bound to someone else
+is 409.
+
+Statements an agent based on tool data are held for the holder whose token fetched them. The review has
+`"perClaim": true` and shows each held claim's `evidence` (`server`, `tool`, `arguments`, `quote`). It is decided
+statement by statement; held statements left out are withheld:
+
+```bash
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" localhost:8080/api/v0/inbox/$REQUEST/claims -d '{"claims": [
+  {"claimId": "'$A'", "action": "approve"},
+  {"claimId": "'$B'", "action": "rewrite", "text": "One issue needs attention this week."},
+  {"claimId": "'$C'", "action": "withhold"}]}'                                   # 202
+```
+
+`approve` and `rewrite` on such a review are 409, and so is `/claims` on any other review. A hybrid draft's claims
+carry their `evidence` too. Withheld statements reach the asker as a gap with reason `withheld`.
 
 How a case runs (routing rules, escalation, deadlines, aggregation) is described in [ADR-0018](docs/adr/0018-case-flow-v0.md).
 

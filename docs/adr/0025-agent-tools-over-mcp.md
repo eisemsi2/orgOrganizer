@@ -174,6 +174,22 @@ Excerpts are shown only to the holder whose credentials fetched them. The decisi
 per claim. Slack shows a notice and two buttons, "Approve all" and "Withhold all". Per-claim choices in Slack
 come in the second milestone.
 
+As built:
+- The review has `perClaim: true`, and each held claim carries `evidence` entries (`server`, `tool`, `arguments`,
+  `quote`). The hybrid draft view shows the same evidence.
+- `POST /api/v0/inbox/{requestId}/claims` takes `{"claims": [{"claimId", "action", "text"}]}`. It is checked up
+  front, so a mistake is a 400 rather than a decision the workflow ignores:
+  - only held claims, each once;
+  - `approve`, `rewrite` or `withhold`;
+  - a rewrite needs text within the rewrite limit, and the others take none.
+
+  The workflow checks again when it applies the decision (still the holder, hold still open).
+- `approve` and `rewrite` on a tool review are 409, and so is `/claims` on any other review.
+- Slack's buttons call `decideAllClaims`, which approves or withholds every held claim. Its notice quotes nothing,
+  like every review notice.
+- The `hold.resolved` audit event of a per-claim decision counts how many claims were approved, rewritten and
+  withheld, never the text.
+
 **Second milestone** (agreed 2026-12-22; its own PR, this ADR amended):
 - grouping held claims by source, with one decision per source that can be overridden per claim;
 - an agent-written safe summary per claim, offered as "Send summary";
@@ -191,6 +207,19 @@ come in the second milestone.
 | `GET /api/v0/nodes/{id}/tools` | `configure` | see the setup; never a secret |
 
 Anyone without the permission gets 404, as for anything they can't see. Every change writes an audit event.
+
+As built (`ToolSetupService`):
+- **Endpoints:** `https`, or `http` on loopback only, with no credentials in the URL. The URL is never echoed in
+  errors.
+- **Headers:** reserved headers are refused, and so are names that look like they carry a secret (`auth`,
+  `token`, `secret`, `key`, `cookie`, `password`, `session`, `credential`).
+- **Names:** server names are unique per tenant (409).
+- **References:** a reference must be `env:NAME` and bound to an active user of the tenant. One that already
+  belongs to someone else is 409. It is never resolved by the setup API, and only admins see references.
+- **Grants:** checked like `ToolGrant` (at least one tool, scopes naming the same arguments, a known label). A
+  grant is an upsert per node and server, with `granted_by` set to the caller.
+- **The node view** says whether each grant is `active` (made by the current holder) and whether that holder has a
+  token bound (`holderHasCredential`). It never shows a reference.
 
 ### 7. Code shape
 
@@ -233,6 +262,10 @@ Anyone without the permission gets 404, as for anything they can't see. Every ch
   (FR-H) must cover it.
 - **The model provider sees tool data,** as it sees charters today. It's the tenant's own key and contract; the
   docs say so.
+- **Open question (Q18):** a model could restate tool data in a claim that cites no call, or in an answer whose
+  claims cite nothing. When any claim is held, the text going up is rebuilt from the claims, so prose can't carry
+  it. But an answer with tool calls and no citing claims goes up unreviewed. The leaning is to hold every claim
+  whenever a call returned data.
 - **Not covered:**
   - tools for human nodes (L1 context from tools);
   - write tools;

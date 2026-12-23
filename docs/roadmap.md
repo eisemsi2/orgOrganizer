@@ -12,7 +12,9 @@
 - [x] Aggregation holds ([ADR-0022](adr/0022-aggregation-holds.md)): a conflict waits for the holder of the node where it appears; approve or rewrite over REST and Slack, reserved review time, timeout actions, per-node policies; try it: [guide](try-it/aggregation-holds.md)
 - [x] Hybrid nodes, L1/L2 ([ADR-0023](adr/0023-hybrid-nodes-draft-and-approve.md)): the agent drafts, the holder approves, edits or declines over REST and Slack; escalation keeps the draft; an unapproved L2 draft goes up marked; try it: [guide](try-it/hybrid-nodes.md)
 - [x] Partial answers ([ADR-0024](adr/0024-partial-answers-and-gaps.md)): agents answer what their charter covers and list the rest as gaps; gaps are stored, carried up every level and shown next to the answer; try it: [guide](try-it/partial-answers.md)
-- [ ] Spikes: Slack Bolt interactive approval (L1/L2 draft-and-approve); MCP Java client against a Jira/GitHub MCP server
+- [x] Agents with tools over MCP, first PR ([ADR-0025](adr/0025-agent-tools-over-mcp.md)): the agent uses its holder's own token (GitHub's MCP server tested), within tool and scope allowlists; every statement based on tool data waits at the agent's node for its holder, who approves, rewrites or withholds it, with the quoted evidence checked by the database; never escalated, withheld at the deadline; setup and per-claim review over REST, Approve all / Withhold all in Slack; try it: [guide](try-it/agent-tools.md)
+- [ ] Agent tools, second PR: held statements grouped by source, suggested safe summaries, the "goes up to" path, per-claim review in Slack
+- [ ] Spikes: Slack Bolt interactive approval (L1/L2 draft-and-approve)
 
 ## Phase 1: MVP (P0 requirements)
 Goal: a manager asks a project question in Slack and gets a sourced answer from a mix of agent and human nodes.
