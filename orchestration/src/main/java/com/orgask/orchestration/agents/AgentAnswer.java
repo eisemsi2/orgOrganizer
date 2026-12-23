@@ -14,9 +14,10 @@ import java.util.Optional;
  * @param confidence between 0 and 1, if the agent reports one
  * @param usage      tokens the answer cost, recorded on the response (FR-B6 cost, open question Q14)
  * @param gaps       the parts of the question its charter doesn't cover (ADR-0024); none when declined
+ * @param toolCalls  every tool call made or refused for this answer, in order (ADR-0025 §3); kept even when declined
  */
 public record AgentAnswer(boolean declined, String text, Optional<BigDecimal> confidence, Optional<String> model,
-        List<ClaimDraft> claims, TokenUsage usage, List<Gap> gaps) {
+        List<ClaimDraft> claims, TokenUsage usage, List<Gap> gaps, List<ToolCallRecord> toolCalls) {
 
     public AgentAnswer {
         Objects.requireNonNull(text, "text");
@@ -25,9 +26,16 @@ public record AgentAnswer(boolean declined, String text, Optional<BigDecimal> co
         claims = List.copyOf(claims);
         Objects.requireNonNull(usage, "usage");
         gaps = List.copyOf(gaps);
+        toolCalls = List.copyOf(toolCalls);
         if (declined && !gaps.isEmpty()) {
             throw new IllegalArgumentException("a declined answer has no gaps: the whole question is the gap");
         }
+    }
+
+    /** An answer that used no tools. */
+    public AgentAnswer(boolean declined, String text, Optional<BigDecimal> confidence, Optional<String> model,
+            List<ClaimDraft> claims, TokenUsage usage, List<Gap> gaps) {
+        this(declined, text, confidence, model, claims, usage, gaps, List.of());
     }
 
     public static AgentAnswer declined(String reason) {
