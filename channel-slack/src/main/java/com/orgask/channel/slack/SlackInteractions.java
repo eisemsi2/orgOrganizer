@@ -71,6 +71,8 @@ public final class SlackInteractions {
         void approve(TenantId tenant, UserId user, UUID requestId);
 
         void rewrite(TenantId tenant, UserId user, UUID requestId, String text);
+
+        void decideAllClaims(TenantId tenant, UserId user, UUID requestId, String action);
     }
 
     private final WorkspaceTenants tenants;
@@ -361,6 +363,32 @@ public final class SlackInteractions {
             return;
         }
         closeDm(tenant.get(), request.get(), press.channelId(), press.messageTs(), "Approved: it goes up as it is", true);
+    }
+
+    /**
+     * Approve all or Withhold all was pressed, and confirmed, on a tool-data review DM (ADR-0025 §5). The service
+     * checks the request is theirs, open, and holds tool data.
+     *
+     * @param action {@code approve} or {@code withhold}
+     */
+    public void onDecideAllButton(ButtonPress press, String action) {
+        Optional<TenantId> tenant = tenants.tenantFor(press.teamId());
+        Optional<UUID> request = Optional.ofNullable(press.value()).flatMap(SlackInteractions::uuid);
+        if (tenant.isEmpty() || request.isEmpty()) {
+            return;
+        }
+        Optional<UserId> user = identities.user(tenant.get(), press.userId());
+        try {
+            if (user.isEmpty()) {
+                throw new NotFoundException("no request " + request.get());
+            }
+            reviewing.decideAllClaims(tenant.get(), user.get(), request.get(), action);
+        } catch (NotFoundException | ConflictException | IllegalArgumentException e) {
+            slack.openModal(press.triggerId(), SlackViews.noLongerOpen(REVIEW_NO_LONGER_OPEN));
+            return;
+        }
+        closeDm(tenant.get(), request.get(), press.channelId(), press.messageTs(), action.equals("approve")
+                ? "Approved: every statement goes up as it is" : "Withheld: none of these statements go up", true);
     }
 
     /** The review modal was submitted with the reviewer's answer: field errors by block id, empty when recorded. */

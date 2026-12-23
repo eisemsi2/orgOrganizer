@@ -119,13 +119,14 @@ public final class SlackHumanTaskNotifier implements HumanTaskNotifier {
     private Optional<ReviewSummary> summary(TenantId tenant, UUID requestId) {
         return transactions.inTenant(tenant, tx -> tx.sql("""
                         select cardinality(h.held_claim_ids) as held, jsonb_array_length(h.conflicts) as conflicts,
-                               h.on_timeout, h.window_ends_at
+                               h.on_timeout, h.window_ends_at, 'tool_data' = any (h.triggered) as tool_data
                         from hitl_requests r join holds h on h.task_id = r.task_id
                         where r.id = ? and h.state in ('held', 'awaiting_review', 'escalated')
                         """)
                 .param(requestId)
                 .query((rs, row) -> new ReviewSummary(rs.getInt("held"), rs.getInt("conflicts"),
-                        rs.getString("on_timeout"), rs.getObject("window_ends_at", OffsetDateTime.class).toInstant()))
+                        rs.getString("on_timeout"), rs.getObject("window_ends_at", OffsetDateTime.class).toInstant(),
+                        rs.getBoolean("tool_data")))
                 .optional());
     }
 

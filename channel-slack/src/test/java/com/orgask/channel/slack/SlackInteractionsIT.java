@@ -106,6 +106,12 @@ class SlackInteractionsIT {
                     decisions.add("rewrite: " + text);
                 }
 
+                @Override
+                public void decideAllClaims(TenantId tenant, UserId user, UUID requestId, String action) {
+                    requireOpenReview(user, requestId);
+                    decisions.add("all: " + action);
+                }
+
                 /** As HumanTaskService does: someone else's request doesn't exist, a decided one is a conflict. */
                 private void requireOpenReview(UserId user, UUID requestId) {
                     if (!user.value().equals(org.user)) {
@@ -368,6 +374,38 @@ class SlackInteractionsIT {
         assertThat(decisions).containsExactly("approve");
         assertThat(slack.modals).isEmpty();
         assertThat(slack.updates.get(new MessageRef("D-U1", "1700000000.000100")).text()).contains("Approved");
+    }
+
+    @Test
+    void approveAllAndWithholdAllOnAToolReviewRecordItAndCloseTheDm() {   // ADR-0025 §5
+        slack.member(org.member("U1"));
+        openReviews.add(org.request);
+
+        slackUi.onDecideAllButton(press("U1"), "approve");
+
+        assertThat(decisions).containsExactly("all: approve");
+        assertThat(slack.modals).isEmpty();
+        assertThat(slack.updates.get(new MessageRef("D-U1", "1700000000.000100")).text()).contains("Approved");
+
+        slackUi.onDecideAllButton(press("U1"), "withhold");
+        assertThat(decisions).containsExactly("all: approve", "all: withhold");
+        assertThat(slack.updates.get(new MessageRef("D-U1", "1700000000.000100")).text()).contains("Withheld");
+    }
+
+    @Test
+    void decidingAllOfAToolReviewThatIsNotYoursOrNotOpenRecordsNothing() {
+        org.otherUser("dana@acme.test");
+        slack.member(org.member("U1"));
+        slack.member(new SlackUser("U2", org.workspace, Optional.of("dana@acme.test"), false, false, false));
+
+        slackUi.onDecideAllButton(press("U1"), "approve");    // not open
+        openReviews.add(org.request);
+        slackUi.onDecideAllButton(press("U2"), "approve");    // someone else's
+
+        assertThat(slack.modals).hasSize(2).allSatisfy(modal ->
+                assertThat(json(modal)).contains(SlackInteractions.REVIEW_NO_LONGER_OPEN));
+        assertThat(decisions).isEmpty();
+        assertThat(slack.updates).isEmpty();
     }
 
     @Test

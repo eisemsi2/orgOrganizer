@@ -32,6 +32,8 @@ public final class SlackMessages {
     public static final String APPROVE_DRAFT_ACTION = "orgask_approve_draft";
     /** The action id of the button that opens the answer modal prefilled with the draft; its value is the request id. */
     public static final String EDIT_ACTION = "orgask_edit";
+    public static final String APPROVE_ALL_ACTION = "orgask_approve_all";
+    public static final String WITHHOLD_ALL_ACTION = "orgask_withhold_all";
     /** At most this many sections of a draft or notes in a DM; the rest is counted, not shown. */
     static final int MAX_DRAFT_SECTIONS = 10;
     /** At most this many sections of answer text, leaving room under Slack's 50 blocks per message. */
@@ -127,6 +129,9 @@ public final class SlackMessages {
      * stays in Slack after access is gone.
      */
     public static SlackMessage review(HumanTaskNotice notice, ReviewSummary summary) {
+        if (summary.toolData()) {
+            return toolReview(notice, summary);
+        }
         String node = escape(notice.nodeTitle());
         List<LayoutBlock> blocks = new ArrayList<>();
         blocks.add(section(notice.reminder()
@@ -148,6 +153,45 @@ public final class SlackMessages {
         blocks.add(ActionsBlock.builder()
                 .elements(List.of(button(REVIEW_ACTION, "Review", request, "primary"), approve))
                 .build());
+        String text = (notice.reminder() ? "Reminder: review at " : "New review at ") + node + ": "
+                + SlackText.chunks(notice.question(), 2000).stream().findFirst().orElse("");
+        return new SlackMessage(text, blocks);
+    }
+
+    /**
+     * Statements the person's own agent based on data it fetched with their access (ADR-0025 §5): Approve all and
+     * Withhold all, each after a confirmation. Deciding one by one, or rewriting, is in the web inbox until the Slack
+     * review modal exists. Like any review notice it quotes nothing: the data stays where it was fetched.
+     */
+    private static SlackMessage toolReview(HumanTaskNotice notice, ReviewSummary summary) {
+        String node = escape(notice.nodeTitle());
+        List<LayoutBlock> blocks = new ArrayList<>();
+        blocks.add(section(notice.reminder()
+                ? "*Reminder:* your agent at *" + node + "* is still waiting for your decision."
+                : "*New review* for you at *" + node + "*: your agent answered with data it fetched using your access."));
+        quoted(notice.question()).forEach(blocks::add);
+        blocks.add(section(count(summary.heldClaims(), "statement") + " based on that data "
+                + (summary.heldClaims() == 1 ? "waits" : "wait") + " for you before going up."));
+        blocks.add(context("Please decide by " + date(notice.dueAt()) + ". If you don't decide by "
+                + date(summary.windowEndsAt()) + ", they are withheld and the rest goes up. To see the data each "
+                + "statement rests on, decide them one by one or rewrite them, use the web inbox."));
+        String request = notice.requestId().toString();
+        ButtonElement approve = button(APPROVE_ALL_ACTION, "Approve all", request, null);
+        approve.setConfirm(ConfirmationDialogObject.builder()
+                .title(plain("Approve all?"))
+                .text(plain("Every statement goes up as it is, with you as its approver, and can be seen by "
+                        + "whoever sees the answer."))
+                .confirm(plain("Approve all"))
+                .deny(plain("Cancel"))
+                .build());
+        ButtonElement withhold = button(WITHHOLD_ALL_ACTION, "Withhold all", request, null);
+        withhold.setConfirm(ConfirmationDialogObject.builder()
+                .title(plain("Withhold all?"))
+                .text(plain("None of these statements go up; the asker sees that some were withheld."))
+                .confirm(plain("Withhold all"))
+                .deny(plain("Cancel"))
+                .build());
+        blocks.add(ActionsBlock.builder().elements(List.of(approve, withhold)).build());
         String text = (notice.reminder() ? "Reminder: review at " : "New review at ") + node + ": "
                 + SlackText.chunks(notice.question(), 2000).stream().findFirst().orElse("");
         return new SlackMessage(text, blocks);

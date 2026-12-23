@@ -272,13 +272,7 @@ public final class HumanTaskService {
      */
     public void decideClaims(TenantId tenant, UserId user, UUID requestId, List<ClaimAction> actions) {
         Request request = openReview(tenant, user, requestId);
-        Set<UUID> held = transactions.inTenant(tenant, tx -> tx.sql("""
-                        select held_claim_ids from holds
-                        where task_id = ? and state not in ('resolved', 'released') and 'tool_data' = any (triggered)""")
-                .param(request.taskId())
-                .query((rs, n) -> Set.of((UUID[]) rs.getArray("held_claim_ids").getArray()))
-                .optional()
-                .orElseThrow(() -> new ConflictException("this review is decided as a whole: approve or rewrite")));
+        Set<UUID> held = heldToolClaims(tenant, request);
         if (actions == null || actions.isEmpty()) {
             throw new IllegalArgumentException("decide at least one statement; the ones you leave out are withheld");
         }
@@ -318,6 +312,29 @@ public final class HumanTaskService {
         } catch (WorkflowNotFoundException e) {
             throw new ConflictException("request " + requestId + " is no longer open");
         }
+    }
+
+    /**
+     * Approves or withholds every held statement of a tool-data review at once, as Slack's buttons do. A rewrite needs
+     * a summary per statement, so it is decided one by one.
+     */
+    public void decideAllClaims(TenantId tenant, UserId user, UUID requestId, String action) {
+        if (!"approve".equals(action) && !"withhold".equals(action)) {
+            throw new IllegalArgumentException("approve or withhold; a rewrite needs a summary per statement");
+        }
+        Set<UUID> held = heldToolClaims(tenant, openReview(tenant, user, requestId));
+        decideClaims(tenant, user, requestId, held.stream().sorted().map(id -> new ClaimAction(id, action, null)).toList());
+    }
+
+    /** The claims an open tool-data hold keeps for this review's task; a conflict for any other review. */
+    private Set<UUID> heldToolClaims(TenantId tenant, Request request) {
+        return transactions.inTenant(tenant, tx -> tx.sql("""
+                        select held_claim_ids from holds
+                        where task_id = ? and state not in ('resolved', 'released') and 'tool_data' = any (triggered)""")
+                .param(request.taskId())
+                .query((rs, n) -> Set.of((UUID[]) rs.getArray("held_claim_ids").getArray()))
+                .optional()
+                .orElseThrow(() -> new ConflictException("this review is decided as a whole: approve or rewrite")));
     }
 
     /** Tool data is decided claim by claim, never as a whole (ADR-0025 §5). */

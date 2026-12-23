@@ -882,6 +882,19 @@ class CaseFlowIT {
     }
 
     @Test
+    void everyHeldClaimCanBeDecidedAtOnceAsSlackDoes() {
+        UUID caseId = askWithAToolClaim();
+        UUID review = awaitReview(caseId, "zoe");
+
+        assertThatThrownBy(() -> humans.decideAllClaims(org.tenant(), org.user("zoe"), review, "rewrite"))
+                .as("a rewrite needs a text per statement").isInstanceOf(IllegalArgumentException.class);
+        humans.decideAllClaims(org.tenant(), org.user("zoe"), review, "approve");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).contains("#42");
+    }
+
+    @Test
     void anOrdinaryHoldIsNotDecidedClaimByClaim() {
         UUID caseId = conflictAtVpEng(new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
         UUID review = awaitReview(caseId, "priya");
