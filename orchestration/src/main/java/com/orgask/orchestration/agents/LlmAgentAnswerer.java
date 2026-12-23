@@ -153,9 +153,11 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
                 tools.run(client, model.get(), input(request));
                 LlmResult result = client.complete(new LlmRequest(model.get(), ReasoningEffort.MEDIUM,
                         TOOL_INSTRUCTIONS, input(request) + tools.results(), TOOL_SCHEMA, MAX_OUTPUT_TOKENS));
-                AgentAnswer answer = parse(request, result, tools.records());
+                List<AgentAnswer.Evidence> evidence = new ArrayList<>();
+                AgentAnswer answer = parse(request, result, tools.records(), evidence);
                 return new AgentAnswer(answer.declined(), answer.text(), answer.confidence(), answer.model(),
-                        answer.claims(), tools.usage().plus(answer.usage()), answer.gaps(), tools.records());
+                        answer.claims(), tools.usage().plus(answer.usage()), answer.gaps(), tools.records(),
+                        answer.declined() ? List.of() : evidence);
             } catch (LlmException e) {
                 if (e.retryable()) {
                     throw e;
@@ -169,7 +171,7 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
         try {
             LlmResult result = client.complete(new LlmRequest(model, ReasoningEffort.MEDIUM, INSTRUCTIONS,
                     input(request), SCHEMA, MAX_OUTPUT_TOKENS));
-            return parse(request, result, List.of());
+            return parse(request, result, List.of(), new ArrayList<>());
         } catch (LlmException e) {
             if (e.retryable()) {
                 throw e;
@@ -181,7 +183,7 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
     /** The agent couldn't answer; the calls it made are still recorded, for the audit and the cost. */
     private static AgentAnswer unavailable(LlmException e, List<ToolCallRecord> calls) {
         return new AgentAnswer(true, "agent unavailable (%s)".formatted(e.kind().name().toLowerCase(Locale.ROOT)),
-                Optional.empty(), Optional.empty(), List.of(), TokenUsage.NONE, List.of(), calls);
+                Optional.empty(), Optional.empty(), List.of(), TokenUsage.NONE, List.of(), calls, List.of());
     }
 
     private static String input(AgentRequest request) {
@@ -193,7 +195,9 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
 
     // ------------------------------------------------------------------ validating the answer
 
-    private static AgentAnswer parse(AgentRequest request, LlmResult result, List<ToolCallRecord> calls) {
+    /** @param evidence receives the quotes the claims cite, by claim index */
+    private static AgentAnswer parse(AgentRequest request, LlmResult result, List<ToolCallRecord> calls,
+            List<AgentAnswer.Evidence> evidence) {
         Map<String, Object> json = result.json();
         if (!(json.get("answered") instanceof Boolean answered)) {
             throw invalid();
@@ -211,7 +215,7 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
         Map<String, String> source = Map.of("type", "agent", "nodeId", request.nodeId().toString(),
                 "model", result.model());
         return new AgentAnswer(false, answer.strip(), confidence(json.get("confidence")), Optional.of(result.model()),
-                claims(json.get("claims"), source, calls), result.usage(), gaps(json.get("gaps"), request.nodeTitle()));
+                claims(json.get("claims"), source, calls, evidence), result.usage(), gaps(json.get("gaps"), request.nodeTitle()));
     }
 
     /**
@@ -242,7 +246,8 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
      * found in that call's output (whitespace normalised). A claim citing tools is at least as strict as the label of
      * every call it cites, and is sourced to them. Any bad citation makes the whole answer invalid.
      */
-    private static List<ClaimDraft> claims(Object raw, Map<String, String> source, List<ToolCallRecord> calls) {
+    private static List<ClaimDraft> claims(Object raw, Map<String, String> source, List<ToolCallRecord> calls,
+            List<AgentAnswer.Evidence> evidence) {
         if (raw == null) {
             return List.of();
         }
@@ -257,7 +262,10 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
             if (text.isBlank()) {
                 continue;
             }
-            List<ToolCallRecord> cited = calls.isEmpty() ? List.of() : evidence(claim.get("evidence"), calls);
+            List<AgentAnswer.Evidence> quotes = new ArrayList<>();
+            List<ToolCallRecord> cited = calls.isEmpty() ? List.of()
+                    : evidence(claim.get("evidence"), calls, claims.size(), quotes);
+            evidence.addAll(quotes);
             List<SensitivityLabel> labels = new ArrayList<>(List.of(label(claim.get("label"))));
             List<Map<String, String>> sources = new ArrayList<>(List.of(source));
             for (ToolCallRecord call : cited) {
@@ -270,8 +278,14 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
         return claims;
     }
 
-    /** The calls a claim's evidence cites, each once; invalid output unless every item checks out. */
-    private static List<ToolCallRecord> evidence(Object raw, List<ToolCallRecord> calls) {
+    /**
+     * The calls a claim's evidence cites, each once; invalid output unless every item checks out.
+     *
+     * @param claimIndex the index the claim will have, for {@code quotes}
+     * @param quotes     receives each distinct checked quote, normalised
+     */
+    private static List<ToolCallRecord> evidence(Object raw, List<ToolCallRecord> calls, int claimIndex,
+            List<AgentAnswer.Evidence> quotes) {
         if (raw == null) {
             return List.of();
         }
@@ -294,6 +308,10 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
             }
             if (!cited.contains(call)) {
                 cited.add(call);
+            }
+            AgentAnswer.Evidence quoted = new AgentAnswer.Evidence(claimIndex, call.id(), needle);
+            if (!quotes.contains(quoted)) {
+                quotes.add(quoted);
             }
         }
         return cited;

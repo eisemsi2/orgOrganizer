@@ -724,6 +724,9 @@ class CaseFlowIT {
                 .containsEntry("state", "awaiting_review");
         assertThat(heldClaims(caseId)).extracting(row -> row.get("text"))
                 .containsExactly("A security issue is open (#42).");
+        assertThat(org.query("select ordinal, quote from claim_evidence where claim_id = ?", heldClaimId(caseId)))
+                .as("the quote the review shows").singleElement()
+                .satisfies(row -> assertThat(row).containsEntry("ordinal", 1).containsEntry("quote", "Card numbers logged"));
         assertThat(org.query("select status from cases where id = ?", caseId).getFirst()).containsEntry("status", "open");
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).toString()).as("nothing held shows above")
                 .doesNotContain("#42").doesNotContain("card numbers").doesNotContain("Alice is on call");

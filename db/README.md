@@ -70,7 +70,7 @@ erDiagram
     responses ||--o{ holds : "draft / final"
 ```
 
-Tables: `tenants`, `users`, `chat_identities`, `graphs`, `graph_shares`, `nodes`, `node_assignments`, `consult_links`, `charter_versions`, `llm_providers`, `mcp_servers`, `user_credentials`, `node_bindings`, `node_tools`, `projects`, `project_nodes`, `cases`, `case_shares`, `tasks`, `responses`, `response_shares`, `claims`, `declassifications`, `hitl_requests`, `hold_policies`, `holds`, `hold_claim_decisions`, `tool_calls`, `audit_events`, `authz_outbox`. View: `authz_relationships`.
+Tables: `tenants`, `users`, `chat_identities`, `graphs`, `graph_shares`, `nodes`, `node_assignments`, `consult_links`, `charter_versions`, `llm_providers`, `mcp_servers`, `user_credentials`, `node_bindings`, `node_tools`, `projects`, `project_nodes`, `cases`, `case_shares`, `tasks`, `responses`, `response_shares`, `claims`, `declassifications`, `hitl_requests`, `hold_policies`, `holds`, `hold_claim_decisions`, `tool_calls`, `claim_evidence`, `audit_events`, `authz_outbox`. View: `authz_relationships`.
 
 ## 2. Conventions
 
@@ -173,7 +173,8 @@ gap's reason can also be `withheld`: tool-based statements their reviewer didn't
 | A refused call reached no server: no credentials, no output | CHECKs on `tool_calls` |
 | A hold can be triggered by `tool_data` and resolved `per_claim` | CHECKs `holds_triggered_check`, `holds_decision_check` |
 | Only a held claim can be decided, once, with text exactly for a rewrite; decisions are final once the hold closes | PK, CHECKs, trigger `hold_claim_decisions_check` |
-| `tool_calls` and `hold_claim_decisions` are tenant-isolated | FORCE RLS |
+| Evidence quotes a call that ran for the claim's own task, and appears in its output (whitespace normalised); kept apart from `claims.sources` so it never goes up | trigger `claim_evidence_check`, CHECK (1–300 characters) |
+| `tool_calls`, `claim_evidence` and `hold_claim_decisions` are tenant-isolated | FORCE RLS |
 
 Whether a grant is still valid (its `granted_by` still holds the node) is checked by code at each answer, because it
 changes with time; V13 deleted `node_tools` rows written before it, which had no grantor.

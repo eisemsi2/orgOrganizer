@@ -580,6 +580,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 answer.confidence().orElse(null), answer.model().orElse(null), true, gapsJson(answer.gaps()));
         recordCost(tx, draftId, answer.usage());
         List<UUID> claimIds = insertClaims(tx, tenant, task.graphId(), draftId, claims);
+        insertEvidence(tx, tenant, claimIds, answer.evidence());
 
         Set<UUID> fetchedBy = answer.toolCalls().stream()
                 .map(ToolCallRecord::fetchedAsUserId)
@@ -760,6 +761,18 @@ public final class CaseActivitiesImpl implements CaseActivities {
                         .put(rs.getString("key"), rs.getString("value")))
                 .list();
         return List.copyOf(scopes.values());
+    }
+
+    /** Stores the quotes the claims cite (ADR-0025 §3), for the review; the database re-checks each against its call. */
+    private static void insertEvidence(JdbcClient tx, TenantId tenant, List<UUID> claimIds,
+            List<AgentAnswer.Evidence> evidence) {
+        Map<Integer, Integer> ordinals = new HashMap<>();
+        for (AgentAnswer.Evidence quote : evidence) {
+            int ordinal = ordinals.merge(quote.claimIndex(), 1, Integer::sum);
+            tx.sql("insert into claim_evidence (tenant_id, claim_id, ordinal, tool_call_id, quote) values (?, ?, ?, ?, ?)")
+                    .params(tenant.value(), claimIds.get(quote.claimIndex()), ordinal, quote.toolCallId(), quote.quote())
+                    .update();
+        }
     }
 
     /**

@@ -175,6 +175,42 @@ select test.assert_fails(format($q$
     '23514', 'conditions that aren''t built still can''t trigger a hold');
 
 ------------------------------------------------------------------------------
+-- Evidence: the quotes a review shows (ADR-0025 §3)
+------------------------------------------------------------------------------
+
+-- Records quote number p_ordinal of a claim.
+create function pg_temp.evidence(p_claim text, p_ordinal int, p_call text, p_quote text) returns void
+    language sql
+as $$
+    insert into claim_evidence (tenant_id, claim_id, ordinal, tool_call_id, quote)
+    values (test.id('acme'), test.id(p_claim), p_ordinal, test.id(p_call), p_quote)
+$$;
+
+select pg_temp.evidence('k_tool1', 1, 'call1', 'card numbers in debug logs');
+select pg_temp.evidence('k_tool1', 2, 'call1', E'"number":\n   42');
+select pg_temp.evidence('k_tool2', 1, 'call2', 'repository not found');
+select test.assert((select count(*) = 3 from claim_evidence), 'quotes from calls that ran are kept, whitespace aside');
+
+select test.assert_fails(format($q$select pg_temp.evidence(%L, %s, %L, %L)$q$, bad.claim, bad.ordinal, bad.call, bad.quote),
+                         '23514', 'rejects evidence: ' || bad.label)
+from (values
+    ('a quote not in the output', 'k_tool2', 2, 'call1', 'the payment API passed load testing'),
+    ('a quote from a refused call', 'k_tool2', 3, 'call3', ''),
+    ('a blank quote', 'k_tool2', 4, 'call1', '   '),
+    ('a quote over 300 characters', 'k_tool2', 5, 'call4', repeat('x', 301))
+) as bad (label, claim, ordinal, call, quote);
+
+insert into tasks (id, tenant_id, graph_id, case_id, parent_task_id, caller_node_id, assignee_node_id, question, depth)
+values (test.id('t_other'), test.id('acme'), test.id('acme_org'), test.id('c1'), test.id('t_bl'),
+        test.id('backend_lead'), test.id('backend_lead'), 'Is the payment API ready?', 1);
+insert into tool_calls (id, tenant_id, task_id, ordinal, mcp_server_id, tool, arguments, outcome, fetched_as_user_id,
+                        output, output_chars, label)
+values (test.id('call_other'), test.id('acme'), test.id('t_other'), 1, test.id('github'), 'list_issues', '{}', 'ok',
+        test.id('carol'), 'card numbers in debug logs', 26, 'confidential');
+select test.assert_fails($q$select pg_temp.evidence('k_tool2', 6, 'call_other', 'card numbers')$q$, '23514',
+                         'rejects evidence from another task''s call');
+
+------------------------------------------------------------------------------
 -- 'withheld' gaps (ADR-0025 §4)
 ------------------------------------------------------------------------------
 
@@ -192,6 +228,7 @@ insert into tenants (id, slug, name) values (test.id('globex'), 'globex', 'Globe
 select set_config('app.tenant_id', test.id('globex')::text, true);
 select test.assert((select count(*) from tool_calls) = 0, 'globex sees no acme tool calls (RLS)');
 select test.assert((select count(*) from hold_claim_decisions) = 0, 'globex sees no acme claim decisions (RLS)');
+select test.assert((select count(*) from claim_evidence) = 0, 'globex sees no acme evidence (RLS)');
 select test.assert((select count(*) from user_credentials) = 0, 'globex sees no acme credentials (RLS)');
 insert into users (id, tenant_id, email, display_name) values (test.id('gus'), test.id('globex'), 'gus@globex.test', 'Gus');
 insert into mcp_servers (id, tenant_id, name, transport, endpoint, auth_kind)

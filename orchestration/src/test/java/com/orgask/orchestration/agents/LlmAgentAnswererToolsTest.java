@@ -244,6 +244,19 @@ class LlmAgentAnswererToolsTest {
     }
 
     @Test
+    void theQuotesAreReturnedPerClaimNormalisedForTheReview() {
+        FakeLlmClient model = FakeLlmClient.answering(answer(List.of(
+                claim("Alice is on call.", "internal", List.of()),
+                cited("Card numbers are logged.", "confidential", 1, "  Card numbers\n logged  "))));
+        model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+        AgentAnswer answer = answerer(model).answer(request(List.of(ACCESS)));
+
+        assertThat(answer.evidence()).containsExactly(
+                new AgentAnswer.Evidence(1, answer.toolCalls().getFirst().id(), "Card numbers logged"));
+    }
+
+    @Test
     void quotesMatchDespiteWhitespaceDifferences() {
         FakeLlmClient model = FakeLlmClient.answering(answer(List.of(
                 cited("Card numbers are logged.", "confidential", 1, "Card numbers\n logged  in debug"))));

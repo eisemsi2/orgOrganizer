@@ -115,6 +115,9 @@ admin who lists one on `allowed_tools` is relying on the server's read-only mode
     declines with "agent unavailable (invalid_output)" (ADR-0019 §Failures). The calls it made are still recorded.
     A quote is at most 300 characters and must cite a call that ran (not a refused or timed-out one).
   - **Agent claims cite tool data or nothing.** A claim that cites nothing is a charter claim, as today.
+- **The quotes are stored apart from the claim,** in `claim_evidence`, for the review only. A claim's sources go up
+  with it when approved or rewritten, and a rewrite exists to leave details behind, so a quote never goes in them.
+  The database re-checks that each quote appears in its call's output.
 - **A tool-based claim's label is at least its evidence's label,** and its sources record the calls:
   `{"type": "tool", "toolCallId": "…", "server": "GitHub"}`.
 

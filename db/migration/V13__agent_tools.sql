@@ -4,6 +4,7 @@
 --   user_credentials       a token reference belongs to exactly one user, across tenants
 --   node_tools             explicit tool list, resource scopes, a label, and who granted them
 --   tool_calls             every call an agent made or was refused: the evidence for review, and the audit record
+--   claim_evidence         the quote each tool-based claim cites, kept apart from the claim so it never goes up
 --   holds                  new trigger 'tool_data', resolved by decisions per claim
 --   hold_claim_decisions   the holder's action on each held claim: approve, rewrite or withhold
 --   responses.gaps         new reason 'withheld'
@@ -14,6 +15,7 @@
 --
 -- Reverse (loses every tool call, claim decision and tool grant):
 --   drop table hold_claim_decisions; drop function hold_claim_decisions_check();
+--   drop table claim_evidence; drop function claim_evidence_check();
 --   drop table tool_calls;
 --   delete from holds where 'tool_data' = any (triggered) or decision = 'per_claim';
 --   alter table holds drop constraint holds_triggered_check, drop constraint holds_decision_check;
@@ -133,6 +135,50 @@ comment on table tool_calls is
     'hold confidential data: only the holder who fetched it sees it in a review.';
 
 ------------------------------------------------------------------------------
+-- Evidence: what each tool-based claim quotes
+------------------------------------------------------------------------------
+
+-- Not in claims.sources: sources go up with an approved or rewritten claim, and a rewrite exists to leave details
+-- behind. Evidence is shown only in the review, to the holder whose token fetched it.
+create table claim_evidence (
+    tenant_id     uuid not null,
+    claim_id      uuid not null,
+    ordinal       smallint not null check (ordinal > 0),
+    tool_call_id  uuid not null,
+    quote         text not null check (btrim(quote) <> '' and char_length(quote) <= 300),
+    primary key (claim_id, ordinal),
+    foreign key (tenant_id, claim_id) references claims (tenant_id, id) on delete cascade,
+    foreign key (tenant_id, tool_call_id) references tool_calls (tenant_id, id) on delete cascade
+);
+
+-- A quote comes from a call that ran for the claim's own task, and appears in its output (whitespace normalised,
+-- as the agent's check does).
+create function claim_evidence_check() returns trigger
+    language plpgsql
+as $$
+begin
+    if not exists (
+        select 1
+        from claims c
+        join responses r on r.id = c.response_id
+        join tool_calls tc on tc.id = new.tool_call_id
+        where c.id = new.claim_id
+          and tc.task_id = r.task_id
+          and tc.outcome in ('ok', 'error')
+          and position(regexp_replace(btrim(new.quote), '\s+', ' ', 'g')
+                       in regexp_replace(tc.output, '\s+', ' ', 'g')) > 0
+    ) then
+        perform raise_check_violation('evidence must quote the output of a call that ran for the claim''s task');
+    end if;
+    return new;
+end
+$$;
+
+create trigger claim_evidence_check
+    before insert or update on claim_evidence
+    for each row execute function claim_evidence_check();
+
+------------------------------------------------------------------------------
 -- Tool-data holds, decided per claim
 ------------------------------------------------------------------------------
 
@@ -213,7 +259,7 @@ do $$
 declare
     t text;
 begin
-    foreach t in array array['tool_calls', 'hold_claim_decisions']
+    foreach t in array array['tool_calls', 'claim_evidence', 'hold_claim_decisions']
     loop
         execute format('alter table %I enable row level security', t);
         execute format('alter table %I force row level security', t);
