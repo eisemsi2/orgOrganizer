@@ -101,12 +101,19 @@ admin who lists one on `allowed_tools` is relying on the server's read-only mode
   - whether it failed, and the output (as capped) with its full size;
   - the label from `node_tools`.
 
-  It's the evidence for review and the audit record. It's written once, after the loop, in one transaction; no
-  transaction stays open during calls. A retried activity records only its last attempt's calls.
+  It's the evidence for review and the audit record. It's written once, after the loop, in the transaction that
+  stores the answer; no transaction stays open during calls. So a retried activity records only the calls of the
+  attempt whose answer was stored.
+- **Which tools an answer gets** is resolved in the activity: grants on the node made by its current holder (a
+  delegate isn't one), on `user_token` servers, with that holder's unexpired credential. A server whose secret can't
+  be resolved or whose setup is invalid is left out with a warning (the reference, never a value), and a server
+  that can't be reached is skipped; with nothing left the agent answers from its charter, as today.
 - **A claim built on tool data cites it.** The agent's output schema gains, per claim, `evidence`: a list of
   `{call, quote}` items, where `call` is the call's number and `quote` a short excerpt of its output. Code checks
   every quote really appears in that call's output, with whitespace normalised:
-  - **An invalid citation makes the claim invalid,** and the answer is retried like any malformed output (ADR-0019).
+  - **An invalid citation makes the whole answer invalid output,** handled like any malformed output: the agent
+    declines with "agent unavailable (invalid_output)" (ADR-0019 §Failures). The calls it made are still recorded.
+    A quote is at most 300 characters and must cite a call that ran (not a refused or timed-out one).
   - **Agent claims cite tool data or nothing.** A claim that cites nothing is a charter claim, as today.
 - **A tool-based claim's label is at least its evidence's label,** and its sources record the calls:
   `{"type": "tool", "toolCallId": "…", "server": "GitHub"}`.

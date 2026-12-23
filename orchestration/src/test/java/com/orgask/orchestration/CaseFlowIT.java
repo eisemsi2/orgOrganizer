@@ -18,6 +18,7 @@ import com.orgask.orchestration.notify.HumanTaskNotice;
 import com.orgask.llm.EnvSecretResolver;
 import com.orgask.llm.LlmException;
 import com.orgask.llm.LlmRequest;
+import com.orgask.llm.LlmToolCall;
 import com.orgask.orchestration.models.Aggregators;
 import com.orgask.orchestration.models.ModelClients;
 import com.orgask.orchestration.models.Routers;
@@ -39,8 +40,10 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Queue;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -107,10 +110,21 @@ class CaseFlowIT {
             "conflicts", List.of());
     /** The tenant's model: one fake for every use, told apart by the output schema the request asks for. */
     private final FakeLlmClient model = new FakeLlmClient(request -> switch (request.output().name()) {
-        case "agent_answer" -> agent.apply(request);
+        case "agent_answer", "agent_answer_with_tools" -> agent.apply(request);
         case "aggregated_answer" -> aggregation.apply(request);
         default -> routing.apply(request);
     });
+
+    /** The tool servers backend_bot may reach (ADR-0025); GitHub answers every call with {@link #ISSUES}. */
+    private final FakeToolGateway tools = new FakeToolGateway().server("GitHub",
+            List.of(FakeToolGateway.tool("list_issues", "owner", "repo", "state"), FakeToolGateway.tool("search_code", "query")),
+            (name, arguments) -> FakeToolGateway.ok(ISSUES));
+    private static final String ISSUES = "[{\"number\": 42, \"title\": \"Card numbers logged in debug mode\"}]";
+    /**
+     * The secrets references point at. A reference belongs to one user across tenants (V13), and test tenants share
+     * a database, so each test's GitHub token gets its own name ({@link #tokenOf("zoe")}).
+     */
+    private final Map<String, String> secrets = new ConcurrentHashMap<>(Map.of("TEST_LLM_KEY", "sk-test"));
 
     @BeforeAll
     static void connect() {
@@ -135,11 +149,11 @@ class CaseFlowIT {
         syncAuthz();
 
         temporal = TestWorkflowEnvironment.newInstance();
-        ModelClients modelClients = new ModelClients(new EnvSecretResolver(Map.of("TEST_LLM_KEY", "sk-test")::get),
-                endpoint -> model);
+        EnvSecretResolver resolver = new EnvSecretResolver(secrets::get);
+        ModelClients modelClients = new ModelClients(resolver, endpoint -> model);
         OrchestrationWorker.register(temporal.getWorkerFactory(), new CaseActivitiesImpl(transactions, spiceDb,
                 new Routers(modelClients, new RuleBasedRouter()), new Aggregators(modelClients, new Aggregator()),
-                new LlmAgentAnswerer(modelClients::client),
+                new LlmAgentAnswerer(modelClients::client, tools), resolver,
                 notice -> {
                     if (failNotices) {
                         throw new IllegalStateException("chat is down");   // not retried: fails the activity at once
@@ -609,6 +623,134 @@ class CaseFlowIT {
         assertThat(model.requests()).isEmpty();
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).gaps()).containsExactly(
                 new GapView("backend_bot", "declined", "agent unavailable: no model configured"));
+    }
+
+    // ------------------------------------------------------------------ agents with tools (ADR-0025 §1-3)
+
+    @Test
+    void anAgentUsesItsHoldersGrantWithTheirTokenAndEveryCallIsRecorded() {
+        givenGitHubGrantedBy("zoe", "zoe", tokenOf("zoe"));
+        model.toolTurns(conversation -> conversation.exchanges().isEmpty()
+                ? FakeLlmClient.calling(
+                        new LlmToolCall("c1", "list_issues", "{}", Optional.of(Map.of("owner", "acme", "repo", "payments-api"))),
+                        new LlmToolCall("c2", "list_issues", "{}", Optional.of(Map.of("owner", "acme", "repo", "hr-data"))))
+                : FakeLlmClient.done());
+        agent = request -> Map.of("answered", true, "answer", "A security issue is open.", "confidence", 0.7,
+                "declineReason", "", "gaps", List.of(), "claims", List.of(Map.of("text", "A security issue is open (#42).",
+                        "label", "internal", "categories", List.of(),
+                        "evidence", List.of(Map.of("call", 1, "quote", "Card numbers logged")))));
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+        result(caseId);
+
+        assertThat(tools.calls()).singleElement().satisfies(call -> {
+            assertThat(call.token()).isEqualTo("github_pat_zoe");
+            assertThat(call.arguments()).containsEntry("repo", "payments-api");
+        });
+        assertThat(tools.openSessions()).isZero();
+        assertThat(org.query("""
+                select tc.ordinal, tc.tool, tc.arguments ->> 'repo' as repo, tc.outcome, tc.fetched_as_user_id,
+                       tc.output, tc.label from tool_calls tc join tasks t on t.id = tc.task_id
+                where t.case_id = ? order by tc.ordinal""", caseId))
+                .extracting(row -> List.of(row.get("ordinal"), row.get("tool"), row.get("repo"), row.get("outcome"),
+                        String.valueOf(row.get("fetched_as_user_id")), row.get("output"), row.get("label")))
+                .containsExactly(
+                        List.of(1, "list_issues", "payments-api", "ok", org.id("zoe").toString(), ISSUES,
+                                "confidential"),
+                        List.of(2, "list_issues", "hr-data", "refused", "null", "", "confidential"));
+        UUID callId = (UUID) org.query("select tc.id from tool_calls tc join tasks t on t.id = tc.task_id"
+                + " where t.case_id = ? and tc.ordinal = 1", caseId).getFirst().get("id");
+        assertThat(org.query("""
+                select cl.label, cl.sources::text as sources from claims cl join responses r on r.id = cl.response_id
+                join tasks t on t.id = r.task_id where t.case_id = ? and t.assignee_node_id = ?""",
+                caseId, org.id("backend_bot"))).singleElement().satisfies(row -> {
+                    assertThat(row.get("label")).isEqualTo("confidential");
+                    assertThat((String) row.get("sources")).contains("\"toolCallId\": \"" + callId + "\"")
+                            .contains("\"server\": \"GitHub\"");
+                });
+    }
+
+    @Test
+    void anAgentNodeWithoutAHolderGetsNoTools() {
+        givenGitHubGrantedBy("zoe", "zoe", tokenOf("zoe"));
+        org.run(jdbc -> jdbc.sql("update node_assignments set ends_at = now() where node_id = ?")
+                .param(org.id("backend_bot")).update());
+
+        assertAnsweredFromTheCharterOnly();
+    }
+
+    @Test
+    void aGrantMadeByAnyoneButTheCurrentHolderIsIgnoredEvenWithTheirOwnToken() {
+        givenGitHubGrantedBy("sam", "sam", tokenOf("sam"));   // sam isn't backend_bot's holder; zoe is
+
+        assertAnsweredFromTheCharterOnly();
+    }
+
+    @Test
+    void aHolderWithoutACredentialOrWhoseSecretIsMissingGetsNoTools() {
+        givenGitHubGrantedBy("zoe", "zoe", "env:NOT_SET_" + org.tenant().value().toString().replace("-", "").toUpperCase(java.util.Locale.ROOT));
+
+        assertAnsweredFromTheCharterOnly();
+    }
+
+    @Test
+    void aDelegateOfTheNodeIsNotItsHolderForTools() {
+        givenGitHubGrantedBy("zoe", "zoe", tokenOf("zoe"));
+        org.run(jdbc -> {
+            jdbc.sql("update node_assignments set ends_at = now() where node_id = ?").param(org.id("backend_bot")).update();
+            jdbc.sql("""
+                            insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at, ends_at)
+                            values (?, ?, ?, ?, 'delegate', now() - interval '1 day', now() + interval '7 days')""")
+                    .params(Uuid7.generate(), org.tenant().value(), org.id("backend_bot"), org.id("zoe")).update();
+        });
+
+        assertAnsweredFromTheCharterOnly();
+    }
+
+    /** {@code user}'s GitHub token's reference in this test; the secret is set. */
+    private String tokenOf(String user) {
+        String name = user.toUpperCase(java.util.Locale.ROOT) + "_GITHUB_"
+                + org.tenant().value().toString().replace("-", "").toUpperCase(java.util.Locale.ROOT);
+        secrets.put(name, "github_pat_" + user);
+        return "env:" + name;
+    }
+
+    /** zoe holds backend_bot; GitHub is registered, {@code owner}'s credential points at {@code secretRef}. */
+    private void givenGitHubGrantedBy(String owner, String grantor, String secretRef) {
+        org.run(jdbc -> {
+            jdbc.sql("""
+                            insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at)
+                            values (?, ?, ?, ?, 'holder', now() - interval '1 day')""")
+                    .params(Uuid7.generate(), org.tenant().value(), org.id("backend_bot"), org.id("zoe")).update();
+            jdbc.sql("""
+                            insert into mcp_servers (id, tenant_id, name, transport, endpoint, auth_kind, config)
+                            values (?, ?, 'GitHub', 'streamable_http', 'https://mcp.github.test/mcp/', 'user_token',
+                                    '{"headers": {"X-MCP-Readonly": "true"}}')""")
+                    .params(org.id("github"), org.tenant().value()).update();
+            jdbc.sql("insert into user_credentials (tenant_id, user_id, mcp_server_id, secret_ref) values (?, ?, ?, ?)")
+                    .params(org.tenant().value(), org.id(owner), org.id("github"), secretRef).update();
+            jdbc.sql("""
+                            insert into node_tools (tenant_id, node_id, mcp_server_id, allowed_tools, allowed_scopes,
+                                                    label, granted_by)
+                            values (?, ?, ?, '{list_issues,search_code}',
+                                    '[{"owner": "acme", "repo": "payments-api"}]', 'confidential', ?)""")
+                    .params(org.tenant().value(), org.id("backend_bot"), org.id("github"), org.id(grantor)).update();
+        });
+    }
+
+    private void assertAnsweredFromTheCharterOnly() {
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Release blockers?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(tools.sessionsOpened()).isZero();
+        assertThat(model.conversations()).isEmpty();
+        assertThat(org.query("select count(*) as n from tool_calls tc join tasks t on t.id = tc.task_id where t.case_id = ?",
+                caseId).getFirst().get("n")).isEqualTo(0L);
+        assertThat(model.requests()).extracting(request -> request.output().name()).contains("agent_answer");
     }
 
     // ------------------------------------------------------------------ LLM aggregation (ADR-0021)
