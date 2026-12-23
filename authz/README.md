@@ -47,6 +47,7 @@ Background reading: [docs/authorization-and-privacy.md](../docs/authorization-an
 | `edit` | Change charter, binding, children | `manage` + tenant admins (canonical only) |
 | `ask` | A user may send a question directly here | `manage` + operators of nodes that may consult it |
 | `configure` | Change how the node works in a case: its hold policy ([ADR-0022](../docs/adr/0022-aggregation-holds.md)) | `manage` (no admins: when answers wait for review is authority, not structure) |
+| `grant_tools` | Switch on agent tools at the node ([ADR-0025](../docs/adr/0025-agent-tools-over-mcp.md)); switching them off is `configure` | `holder` only: the agent acts with the holder's own token, so no manager, delegate or admin |
 | `accept_task_from` | **Node→node**: a node may hand this node a task during a case | any ancestor node; nodes that may consult it |
 
 ### case / task / response

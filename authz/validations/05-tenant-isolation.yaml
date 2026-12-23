@@ -45,6 +45,7 @@ assertions:
     # A user removed from the tenant loses everything, even if holder tuples linger
     - "node:vp_ops#manage@user:ex_employee"
     - "node:vp_ops#view_content@user:ex_employee"
+    - "node:vp_ops#grant_tools@user:ex_employee"
     # Lingering asker / share tuples for removed or foreign users grant nothing
     - "case:c1#view@user:ex_employee"
     - "case:c1#view@user:mallory"
