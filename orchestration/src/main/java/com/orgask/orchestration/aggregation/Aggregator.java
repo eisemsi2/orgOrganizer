@@ -52,7 +52,10 @@ public final class Aggregator {
             gaps.addAll(child.gaps());
         }
         for (ChildResult child : children) {
-            if (!child.answered()) {
+            // A child that went up as nothing but withheld statements (ADR-0025 §4) already says so in its own gap.
+            boolean reportedAsWithheld = child.gaps().stream()
+                    .anyMatch(gap -> gap.reason() == Gap.Reason.WITHHELD && gap.node().equals(child.nodeTitle()));
+            if (!child.answered() && !reportedAsWithheld) {
                 Gap.Reason reason = switch (child.outcome()) {
                     case "declined" -> Gap.Reason.DECLINED;
                     case "timed_out" -> Gap.Reason.TIMED_OUT;

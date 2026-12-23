@@ -35,6 +35,7 @@ public final class Gaps {
                 case DECLINED -> gap.text().isBlank() ? " declined" : " declined: " + gap.text();
                 case TIMED_OUT -> ": no answer before the deadline";
                 case FAILED -> ": failed";
+                case WITHHELD -> ": " + gap.text();
             };
             return "- " + gap.node() + line + "\n";
         }).forEach(sb::append);

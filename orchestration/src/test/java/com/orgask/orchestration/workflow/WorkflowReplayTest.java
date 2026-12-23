@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
  *   <li>{@code task-held-v1.json}: a task whose answer was held (ADR-0022): reviewer reminded, then a rewrite.
  *   <li>{@code task-hybrid-v1.json}: a hybrid node at L2 (ADR-0023): the agent drafted, the holder was reminded,
  *       then approved the draft.
+ *   <li>{@code task-agent-v0.json}: an agent node's answer before ADR-0025 could hold tool data for review.
  * </ul>
  */
 class WorkflowReplayTest {
@@ -48,7 +49,12 @@ class WorkflowReplayTest {
         WorkflowReplayer.replayWorkflowExecution(history("task-hybrid-v1.json"), TaskWorkflowImpl.class);
     }
 
-    private static WorkflowExecutionHistory history(String name) throws IOException {
+    @Test
+    void anAgentTaskFromBeforeToolHoldsStillReplays() throws Exception {
+        WorkflowReplayer.replayWorkflowExecution(history("task-agent-v0.json"), TaskWorkflowImpl.class);
+    }
+
+        private static WorkflowExecutionHistory history(String name) throws IOException {
         try (InputStream in = WorkflowReplayTest.class.getResourceAsStream("/histories/" + name)) {
             if (in == null) {
                 throw new IllegalStateException("missing history " + name);

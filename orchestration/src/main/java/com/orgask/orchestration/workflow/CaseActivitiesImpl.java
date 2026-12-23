@@ -960,6 +960,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     finalId = hold.get().draftId();
                     kind = tx.sql("select kind from responses where id = ?").param(finalId).query(String.class).single();
                 }
+                case HoldDecision.PerClaim perClaim -> {
+                    return null;   // stub
+                }
                 case HoldDecision.Rewrite rewrite -> {
                     if (unseen.containsAll(hold.get().heldClaimIds())) {
                         return null;   // nothing they may see to rewrite; HumanTaskService refuses this up front
