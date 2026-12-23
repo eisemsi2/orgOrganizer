@@ -26,7 +26,9 @@ import com.orgask.orchestration.routing.RuleBasedRouter;
 import com.orgask.orchestration.workflow.CaseActivitiesImpl;
 import com.orgask.orchestration.workflow.CaseLimits;
 import com.orgask.orchestration.workflow.OrchestrationWorker;
+import com.orgask.orchestration.workflow.ReviewDecision;
 import com.orgask.orchestration.workflow.TaskOutcome;
+import com.orgask.orchestration.workflow.TaskWorkflow;
 import com.orgask.orchestration.workflow.WorkflowIds;
 import com.orgask.persistence.TenantTransactions;
 import com.orgask.testsupport.TestInfrastructure;
@@ -664,8 +666,9 @@ class CaseFlowIT {
                 + " where t.case_id = ? and tc.ordinal = 1", caseId).getFirst().get("id");
         assertThat(org.query("""
                 select cl.label, cl.sources::text as sources from claims cl join responses r on r.id = cl.response_id
-                join tasks t on t.id = r.task_id where t.case_id = ? and t.assignee_node_id = ?""",
-                caseId, org.id("backend_bot"))).singleElement().satisfies(row -> {
+                join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ? and r.status = 'superseded'""",
+                caseId, org.id("backend_bot"))).as("on the held draft").singleElement().satisfies(row -> {
                     assertThat(row.get("label")).isEqualTo("confidential");
                     assertThat((String) row.get("sources")).contains("\"toolCallId\": \"" + callId + "\"")
                             .contains("\"server\": \"GitHub\"");
@@ -707,6 +710,177 @@ class CaseFlowIT {
         });
 
         assertAnsweredFromTheCharterOnly();
+    }
+
+    // ------------------------------------------------------------------ tool data held for its holder (ADR-0025 §4)
+
+    @Test
+    void aToolBasedClaimWaitsForItsHolderWhoApprovesItClaimByClaim() {
+        UUID caseId = askWithAToolClaim();
+        UUID review = awaitReview(caseId, "zoe");
+
+        Map<String, Object> hold = backendHold(caseId);
+        assertThat(hold).containsEntry("triggered", "{tool_data}").containsEntry("on_timeout", "withhold_held")
+                .containsEntry("state", "awaiting_review");
+        assertThat(heldClaims(caseId)).extracting(row -> row.get("text"))
+                .containsExactly("A security issue is open (#42).");
+        assertThat(org.query("select status from cases where id = ?", caseId).getFirst()).containsEntry("status", "open");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).toString()).as("nothing held shows above")
+                .doesNotContain("#42").doesNotContain("card numbers").doesNotContain("Alice is on call");
+
+        decide(caseId, "zoe", review, Map.of(heldClaimId(caseId), new String[] {"approve", null}));
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
+                .contains("A security issue is open (#42). (backend_bot, via GitHub)")
+                .contains("Alice is on call this week. (backend_bot)")
+                .doesNotContain("card numbers in acme/payments-api");
+        assertThat(backendHold(caseId)).containsEntry("state", "resolved").containsEntry("decision", "per_claim")
+                .containsEntry("decided_by", org.id("zoe"));
+        assertThat(org.query("select action, text from hold_claim_decisions where hold_id = ?", backendHold(caseId).get("id")))
+                .singleElement().satisfies(row -> assertThat(row).containsEntry("action", "approve"));
+    }
+
+    @Test
+    void aRewriteGoesUpInsteadOfTheClaimAndTheDetailsStayBehind() {
+        UUID caseId = askWithAToolClaim();
+        UUID review = awaitReview(caseId, "zoe");
+
+        decide(caseId, "zoe", review, Map.of(heldClaimId(caseId), new String[] {"rewrite", "Not ready: one security fix is open."}));
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
+                .contains("Not ready: one security fix is open. (backend_bot, via GitHub)")
+                .doesNotContain("#42").doesNotContain("payments-api");
+        assertThat(org.query("""
+                select cl.label from claims cl join responses r on r.id = cl.response_id join tasks t on t.id = r.task_id
+                where t.case_id = ? and t.assignee_node_id = ? and r.status = 'submitted' and cl.text like 'Not ready%'""",
+                caseId, org.id("backend_bot"))).singleElement().satisfies(row ->
+                        assertThat(row).as("the label is kept").containsEntry("label", "confidential"));
+    }
+
+    @Test
+    void withNoDecisionTheHolderIsRemindedNobodyElseIsAskedAndTheClaimIsWithheld() {
+        UUID caseId = askWithAToolClaim();
+        UUID review = awaitReview(caseId, "zoe");
+
+        temporal.sleep(HOUR.plusMinutes(1));
+        await(() -> notices.stream().anyMatch(n -> n.requestId().equals(review) && n.reminder()), "reminder sent");
+        temporal.sleep(HOUR.plusMinutes(1));
+
+        assertThat(org.query("""
+                select h.recipient_user_id from hitl_requests h join tasks t on t.id = h.task_id
+                where t.case_id = ? and t.assignee_node_id = ?""", caseId, org.id("backend_bot")))
+                .as("never escalated: nobody else may see what zoe's token read")
+                .extracting(row -> row.get("recipient_user_id")).containsExactly(org.id("zoe"));
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
+        assertThat(view.finalAnswer()).contains("Alice is on call this week.").doesNotContain("#42")
+                .doesNotContain("card numbers");
+        assertThat(view.gaps()).contains(new GapView("backend_bot", "withheld", "1 statement withheld by their reviewer"));
+        assertThat(backendHold(caseId)).containsEntry("state", "released");
+    }
+
+    @Test
+    void onlyTheHolderWhoseTokenFetchedTheDataMayDecideAndOnlyClaimByClaim() {
+        UUID caseId = askWithAToolClaim();
+        UUID review = awaitReview(caseId, "zoe");
+        UUID claim = heldClaimId(caseId);
+
+        decide(caseId, "priya", review, Map.of(claim, new String[] {"approve", null}));        // not the recipient
+        signal(caseId, new ReviewDecision(review, org.id("zoe"), ReviewDecision.APPROVE, null)); // whole-answer
+        decide(caseId, "zoe", review, Map.of(UUID.randomUUID(), new String[] {"approve", null})); // not held
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).doesNotContain("#42");
+        assertThat(backendHold(caseId)).containsEntry("state", "released").containsEntry("decided_by", null);
+    }
+
+    @Test
+    void aHolderWhoLeftTheNodeMidHoldCanNoLongerDecideAndTheClaimIsWithheld() {
+        UUID caseId = askWithAToolClaim();
+        UUID review = awaitReview(caseId, "zoe");
+        org.run(jdbc -> jdbc.sql("update node_assignments set ends_at = now() where node_id = ? and user_id = ?")
+                .params(org.id("backend_bot"), org.id("zoe")).update());
+
+        decide(caseId, "zoe", review, Map.of(heldClaimId(caseId), new String[] {"approve", null}));
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).doesNotContain("#42");
+        assertThat(backendHold(caseId)).containsEntry("state", "released");
+    }
+
+    @Test
+    void anAnswerWhoseClaimsCiteNoToolGoesUpAtOnce() {
+        givenGitHubGrantedBy("zoe", "zoe", tokenOf("zoe"));
+        model.toolTurns(conversation -> conversation.exchanges().isEmpty()
+                ? FakeLlmClient.calling(new LlmToolCall("c1", "list_issues", "{}",
+                        Optional.of(Map.of("owner", "acme", "repo", "payments-api"))))
+                : FakeLlmClient.done());
+        agent = request -> Map.of("answered", true, "answer", "Alice is on call.", "confidence", 0.7,
+                "declineReason", "", "gaps", List.of(), "claims", List.of(Map.of("text", "Alice is on call this week.",
+                        "label", "internal", "categories", List.of(), "evidence", List.of())));
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Who is on call?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(org.query("select count(*) as n from holds h join tasks t on t.id = h.task_id where t.case_id = ?",
+                caseId).getFirst().get("n")).isEqualTo(0L);
+    }
+
+    /** backend_bot (held by zoe, GitHub granted) answers with a charter claim and a claim citing call 1. */
+    private UUID askWithAToolClaim() {
+        givenGitHubGrantedBy("zoe", "zoe", tokenOf("zoe"));
+        model.toolTurns(conversation -> conversation.exchanges().isEmpty()
+                ? FakeLlmClient.calling(new LlmToolCall("c1", "list_issues", "{}",
+                        Optional.of(Map.of("owner", "acme", "repo", "payments-api"))))
+                : FakeLlmClient.done());
+        agent = request -> Map.of("answered", true,
+                "answer", "Alice is on call. Issue #42: card numbers in acme/payments-api logs.", "confidence", 0.7,
+                "declineReason", "", "gaps", List.of(), "claims", List.of(
+                        Map.of("text", "Alice is on call this week.", "label", "internal", "categories", List.of(),
+                                "evidence", List.of()),
+                        Map.of("text", "A security issue is open (#42).", "label", "internal", "categories", List.of(),
+                                "evidence", List.of(Map.of("call", 1, "quote", "Card numbers logged")))));
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?",
+                new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        answer("carol", "None on frontend.");
+        return caseId;
+    }
+
+    private Map<String, Object> backendHold(UUID caseId) {
+        return org.query("""
+                select h.id, h.triggered::text as triggered, h.on_timeout, h.state, h.decision, h.decided_by
+                from holds h join tasks t on t.id = h.task_id where t.case_id = ? and t.assignee_node_id = ?""",
+                caseId, org.id("backend_bot")).getFirst();
+    }
+
+    private List<Map<String, Object>> heldClaims(UUID caseId) {
+        return org.query("""
+                select c.id, c.text from holds h join tasks t on t.id = h.task_id
+                join claims c on c.id = any (h.held_claim_ids)
+                where t.case_id = ? and t.assignee_node_id = ? order by c.ordinal""", caseId, org.id("backend_bot"));
+    }
+
+    private UUID heldClaimId(UUID caseId) {
+        return (UUID) heldClaims(caseId).getFirst().get("id");
+    }
+
+    /** Signals a per-claim decision to backend_bot's task, as the review API will (unit 8). */
+    private void decide(UUID caseId, String person, UUID requestId, Map<UUID, String[]> actions) {
+        signal(caseId, new ReviewDecision(requestId, org.id(person), ReviewDecision.PER_CLAIM, null,
+                actions.entrySet().stream()
+                        .map(e -> new ReviewDecision.ClaimDecision(e.getKey(), e.getValue()[0], e.getValue()[1]))
+                        .toList()));
+    }
+
+    private void signal(UUID caseId, ReviewDecision decision) {
+        UUID taskId = (UUID) org.query("select id from tasks where case_id = ? and assignee_node_id = ?", caseId,
+                org.id("backend_bot")).getFirst().get("id");
+        temporal.getWorkflowClient().newWorkflowStub(TaskWorkflow.class, WorkflowIds.forTask(taskId)).decide(decision);
     }
 
     /** {@code user}'s GitHub token's reference in this test; the secret is set. */
