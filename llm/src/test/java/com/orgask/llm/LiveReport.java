@@ -1,21 +1,21 @@
-package com.orgask.llm.spike;
+package com.orgask.llm;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * The only way the spike tests print anything. Lines are prefixed with {@code MCP spike} so they can be grepped, and
+ * The only way the live tests print anything. Lines are prefixed with {@code MCP spike} so they can be grepped, and
  * every line is checked against the secrets in play first: if a secret would be printed, nothing is printed and the
  * test fails. Lines should hold names, counts and sizes only, never tool output or model text.
  */
-final class SpikeReport {
+final class LiveReport {
 
     private final String section;
     private final List<String> secrets;
     private final List<String> lines = new ArrayList<>();
 
-    SpikeReport(String section, String... secrets) {
+    LiveReport(String section, String... secrets) {
         this.section = section;
         this.secrets = List.of(secrets).stream().filter(Objects::nonNull).filter(s -> !s.isBlank()).toList();
     }

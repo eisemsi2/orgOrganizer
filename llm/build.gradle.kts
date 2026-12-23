@@ -9,7 +9,5 @@ dependencies {
     implementation(libs.jackson2.databind)
     implementation(libs.slf4j.api)
 
-    // Spike (spike/mcp-tools): opt-in live tests against GitHub's MCP server. Test scope only.
-    testImplementation(libs.mcp.sdk)
     testRuntimeOnly(libs.logback.classic)
 }

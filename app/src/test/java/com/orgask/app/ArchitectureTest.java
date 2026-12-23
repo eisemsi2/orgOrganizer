@@ -68,6 +68,25 @@ class ArchitectureTest {
             .because("Slack types stay in the channel-slack module behind our own seams (ADR-0020)");
 
     @ArchTest
+    static final ArchRule onlyTheToolsModuleUsesTheMcpSdk = noClasses()
+            .that().resideOutsideOfPackage("..orgask.tools.mcp..")
+            .should().dependOnClassesThat().resideInAPackage("io.modelcontextprotocol..")
+            .because("MCP types stay in the tools-mcp module behind the ToolGateway seam (ADR-0025)");
+
+    @ArchTest
+    static final ArchRule theToolsModuleUsesOnlyTheAgentSeam = noClasses()
+            .that().resideInAPackage("..orgask.tools.mcp..")
+            .should().dependOnClassesThat().resideInAnyPackage("..orgask.persistence..", "..orgask.authz..",
+                    "..orgask.graph..", "..orgask.llm..", "..orgask.app..", "..orchestration.workflow..", "io.temporal..")
+            .because("tools-mcp only reaches tool servers: who may call what, as whom, is decided by orchestration (ADR-0025)");
+
+    @ArchTest
+    static final ArchRule onlyTheAppDependsOnTheToolsModule = noClasses()
+            .that().resideOutsideOfPackages("..orgask.tools.mcp..", "..orgask.app..")
+            .should().dependOnClassesThat().resideInAPackage("..orgask.tools.mcp..")
+            .because("the core reaches tools only through ToolGateway; the app wires the MCP implementation");
+
+    @ArchTest
     static final ArchRule onlyTheAppDependsOnChannels = noClasses()
             .that().resideOutsideOfPackages("..orgask.channel..", "..orgask.app..")
             .should().dependOnClassesThat().resideInAPackage("..orgask.channel..")
