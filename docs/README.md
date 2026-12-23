@@ -43,3 +43,4 @@ Decisions are recorded as ADRs in [adr/](adr/) using [the template](adr/0000-tem
 | [0022](adr/0022-aggregation-holds.md) | Aggregation holds: review before an answer goes up | Accepted |
 | [0023](adr/0023-hybrid-nodes-draft-and-approve.md) | Hybrid nodes: the agent drafts, the holder approves (L1/L2) | Accepted |
 | [0024](adr/0024-partial-answers-and-gaps.md) | Partial answers: agents answer what they can and report gaps | Proposed |
+| [0025](adr/0025-agent-tools-over-mcp.md) | Agents with tools over MCP; tool data held for its holder | Proposed |

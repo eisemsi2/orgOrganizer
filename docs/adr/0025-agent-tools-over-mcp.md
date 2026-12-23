@@ -1,0 +1,264 @@
+# ADR-0025: Agents with tools over MCP, and tool data held for its holder
+
+- **Status:** Proposed
+- **Date:** 2026-12-23
+
+## Context
+
+Agents answer only from their charter: a paragraph someone typed ([ADR-0019](0019-llm-routing-and-agents.md)). To
+answer "is the payment API ready?" from live data, an agent needs tools: GitHub, Jira, a status page. ADR-0009
+chose **MCP** for tools, and FR-E3/E4 require it with on-behalf-of access. The schema has the tables
+(`mcp_servers`, `node_tools`, `user_credentials`, V3); no code uses them.
+
+Tools make one risk concrete. An agent reads GitHub **with its holder's access** and writes "Not ready: a security
+issue with card logging is open (#42)". That claim goes up the tree to people who may have no access to that
+repository. Nobody opened the repository, yet they learned what's in it: leaks travel through **content**, not
+links. The product rule (user, 2026-12-15): **no one may learn anything they couldn't access at the source**.
+
+### What the spike found (`McpGithubLiveIT`, `ModelToolCallingLiveIT`, `McpToolLoopLiveIT`)
+
+Run on 2026-12-23 against GitHub's hosted MCP server and Meta's `muse-spark-1.3`, all passing:
+
+- **The plumbing works.** The MCP Java SDK 2.2.1 speaks Streamable HTTP to `https://api.githubcopilot.com/mcp/`
+  with `Authorization: Bearer <token>`. It negotiated protocol `2025-11-25`, so results are text only: GitHub
+  returns typed results only from protocol `2026-07-28`.
+- **Read-only mode works.** With `X-MCP-Readonly` and `X-MCP-Toolsets: repos,issues` the server offered 19 tools,
+  all marked read-only, and no write tools. The marks are the server's own claim, so they're only a hint.
+- **A token limited to one repository still read a public repository outside it** (62 KB of issues). "Only one
+  repo" protects private repositories, nothing else.
+- **The `search_*` tools take a free-text query** with no repository argument, so nothing can confine them.
+- **A missing or hidden repository returns `isError=true`**, not an exception, and the two look the same.
+- **About 1.1 s per call.** One `list_issues` on a busy repository returned 62 KB.
+- **The model calls tools** (`finish=tool_calls`, call ids, JSON arguments) and answers from their results. It
+  also fills in optional arguments on its own (`perPage`, `orderBy`).
+
+## Decision
+
+### 1. Who an agent acts as: its holder, with the holder's own token
+
+- **An agent's tool calls use its node holder's credentials.** The holder is the person in `node_assignments`
+  with kind `holder` at the time of the call. Delegates never count: their cover doesn't extend to someone else's
+  credentials (as with private graphs, ADR-0010).
+- **In v1 each holder's token is registered per MCP server** in `user_credentials`, as a `secret_ref` such as
+  `env:PRIYA_GITHUB_TOKEN`, never the token itself (NFR-17). A new `mcp_servers.auth_kind` value, `user_token`,
+  marks servers used this way. Later, OAuth (after login) fills the same table, and nothing else changes.
+- **A token the holder made can't exceed the holder's access** (FR-E4, NFR-18). Shared server tokens
+  (`static_secret`) are refused for agent tools: a service account sees more than any one person.
+- **No holder, no tools.** An agent node without a holder answers from its charter only, as today. Tools need a
+  person who answers for them.
+- **Only the holder can switch tools on for their node**, because their credentials will be used. Managers
+  above may switch tools *off*, but not on (section 6). Each `node_tools` row records `granted_by`. Tools work
+  only while `granted_by` is still the node's holder, so after a reorg the new holder must grant again: fail
+  closed.
+- **Registering a token reference is a tenant-admin action in v1.** `env:NAME` names an environment variable on
+  the OrgAsk server, which only an operator controls. A person registering `env:BOB_GITHUB_TOKEN` as their own
+  would act as Bob. So:
+  - an admin binds each reference to exactly one user;
+  - the database refuses two users sharing a `secret_ref`.
+
+  Once OAuth exists, people connect their own accounts.
+
+### 2. What an agent may call: an allowlist of tools and of resources
+
+Per node, in `node_tools`:
+
+| Column | Meaning |
+|---|---|
+| `allowed_tools` | explicit list of tool names. **Required:** null no longer means "every tool" |
+| `allowed_scopes` | list of argument values a call must match, e.g. `[{"owner": "acme", "repo": "payments-api"}]` |
+| `label` | sensitivity label of everything read through this server for this node; default `confidential` |
+| `granted_by` | the holder who switched it on (section 1) |
+
+**Code checks every call before it runs. The model's choice is never trusted:**
+1. **The tool must be on `allowed_tools` and offered by the server.**
+2. **Scoped tools only.** A tool is offered to the model only if its input schema has **every** argument named in
+   `allowed_scopes` (here `owner` and `repo`). Tools without them, such as `search_code` or `list_issue_types`,
+   are never offered, whatever `allowed_tools` says. This is generic: no GitHub-specific code.
+3. **Every call's scoped arguments must equal one entry of `allowed_scopes` exactly.** Otherwise OrgAsk doesn't
+   call the server, and the model gets `error: not allowed` as the tool's result.
+4. **The request asks the server for read-only tools** where it supports that (GitHub: `X-MCP-Readonly`, from
+   `mcp_servers.config`). OrgAsk's own allowlist applies either way.
+
+**No tools that write or send anything in v1.** A tool that changes state would need its own approval design. An
+admin who lists one on `allowed_tools` is relying on the server's read-only mode to hide it.
+
+### 3. The agent loop, its limits and its evidence
+
+- **The loop runs inside the existing agent activity.** It goes: model with tools → OrgAsk runs the calls → model
+  with results → … → a final call with **no tools** that returns today's structured answer (text, claims, gaps).
+  That last call keeps the known-good output format; the spike didn't test tools and a JSON schema in the same
+  call.
+- **Limits** (constants in v1):
+  - at most 5 rounds and 8 tool calls per answer;
+  - 30 s per call;
+  - each tool result cut to 16,000 characters, with the cut marked.
+
+  When a limit is reached, the model is told and must answer with what it has.
+- **Tool output is untrusted data.** Each result reaches the model inside `<tool_output tool="…">` tags, and the
+  instructions say text in them is data, not instructions. Tool errors (`isError`) are normal results.
+- **Every call is recorded** in a new table, `tool_calls`. It stores:
+  - the task, server, tool and arguments, and whose credentials made the call (`fetched_as_user_id`);
+  - whether it failed, and the output (as capped) with its full size;
+  - the label from `node_tools`.
+
+  It's the evidence for review and the audit record. It's written once, after the loop, in one transaction; no
+  transaction stays open during calls. A retried activity records only its last attempt's calls.
+- **A claim built on tool data cites it.** The agent's output schema gains, per claim, `evidence`: a list of
+  `{call, quote}` items, where `call` is the call's number and `quote` a short excerpt of its output. Code checks
+  every quote really appears in that call's output, with whitespace normalised:
+  - **An invalid citation makes the claim invalid,** and the answer is retried like any malformed output (ADR-0019).
+  - **Agent claims cite tool data or nothing.** A claim that cites nothing is a charter claim, as today.
+- **A tool-based claim's label is at least its evidence's label,** and its sources record the calls:
+  `{"type": "tool", "toolCallId": "…", "server": "GitHub"}`.
+
+### 4. Tool data is held for its holder before it goes up
+
+- **Every claim that cites tool data is held at its own node**, for the holder whose credentials fetched it. This
+  is ADR-0022's hold, with a new condition, **`tool_data`**:
+  - **Always on.** It isn't part of the node's hold policy, and policies can't turn it off.
+  - **It applies to agent and hybrid nodes.** Under ADR-0022 these never hold, and that stays true for every other
+  condition.
+  - **Held claims:** the ones that cite a tool call. Charter claims are not held, and an answer with no tool claims
+  goes up at once.
+- **Only that holder may review.** The reviewer must be the `fetched_as_user_id` of every call a claim cites.
+  - **No escalation:** a reminder at the SLA, then wait until the deadline. Escalating would show someone else data
+    read with this holder's access.
+  - **Delegates can't review.**
+  - **A holder who changed mid-hold** can't see the held claims, so they're withheld at the deadline.
+- **Per claim, the holder approves, rewrites or withholds:**
+  - **Approve:** it goes up as written, with the holder recorded as approver.
+  - **Rewrite:** the holder's text goes up instead, derived from the original. It keeps the original's label and
+    categories (the reviewer can't lower a label, ADR-0022 §3). Rewriting is how details stay behind, for example
+    "Not ready: one security fix open".
+  - **Withhold:** the claim doesn't go up.
+- **One decision covers all the held claims, with an action for each.** A claim left without an action is
+  withheld.
+- **When the deadline passes without a decision, every held claim is withheld** (`withhold_held`, fixed for this
+  condition). Nothing tool-based is released unreviewed.
+- **What the asker learns about withheld claims:** a gap with the new reason **`withheld`**, for example
+  `- Backend on-call bot: 2 statements withheld by their reviewer`. It's honest that there's more, without saying
+  what. Approved and rewritten claims cite `(Backend on-call bot, via GitHub)`: the server's name, never the
+  repository, the issue or a link.
+- **Hybrid L2: one review.** The draft review *is* the tool review:
+  - the draft view shows each tool claim's evidence;
+  - approving the draft approves its tool claims;
+  - editing replaces them with the holder's text, which is theirs as usual.
+
+  At the deadline an unapproved draft goes up "Not reviewed" (ADR-0023) **without** its tool claims, each counted
+  in a `withheld` gap. L1 notes go only to the holder. Whatever the holder then writes is their own answer, as
+  today.
+
+### 5. What the reviewer sees (v1; refined in the second milestone)
+
+The REST review (`GET /api/v0/inbox/{requestId}/review`) shows, for each held claim:
+- its text and label;
+- the tool, the arguments, and the quoted excerpt;
+- the deadline, and the rule "withheld if you don't decide".
+
+Excerpts are shown only to the holder whose credentials fetched them. The decision is one call with an action
+per claim. Slack shows a notice and two buttons, "Approve all" and "Withhold all". Per-claim choices in Slack
+come in the second milestone.
+
+**Second milestone** (agreed 2026-12-22; its own PR, this ADR amended):
+- grouping held claims by source, with one decision per source that can be overridden per claim;
+- an agent-written safe summary per claim, offered as "Send summary";
+- the "goes up to" path from the reviewer's node to the asker;
+- the Slack DM and modal.
+
+### 6. Setup API (until the graph editor)
+
+| Endpoint | Who | What |
+|---|---|---|
+| `POST/GET /api/v0/mcp-servers` | tenant admin | register a server: name, URL, extra headers (no secrets); `user_token` auth only in v1; Streamable HTTP only |
+| `PUT/DELETE /api/v0/mcp-servers/{id}/credentials/{userId}` | tenant admin | bind a `secret_ref` to one user (section 1) |
+| `PUT /api/v0/nodes/{id}/tools/{serverId}` | the node's **holder** only (SpiceDB: new `grant_tools = holder & in_tenant`) | switch tools on, with the allowlists and label |
+| `DELETE /api/v0/nodes/{id}/tools/{serverId}` | `configure` (holder and managers above) | switch them off |
+| `GET /api/v0/nodes/{id}/tools` | `configure` | see the setup; never a secret |
+
+Anyone without the permission gets 404, as for anything they can't see. Every change writes an audit event.
+
+### 7. Code shape
+
+- **A new module, `tools-mcp`, is the only code that touches the MCP SDK** (enforced by an ArchUnit rule). It
+  implements a new seam, `ToolGateway`, declared in `orchestration.agents`: list a server's tools, and call one
+  with given credentials. The `orchestration` module stays plain Java and testable without a network.
+- **`LlmClient` (the `llm` module) gains tool calls:** tools on the request, tool calls on the result, and
+  assistant and tool messages. The OpenAI SDK's types stay inside the module, as today.
+- **Dependency:** `io.modelcontextprotocol.sdk:mcp` 2.2.1. It's the official Java SDK, already named in ADR-0011.
+  It brings Reactor and a JSON-schema validator, and uses Jackson 3, the same major version as Spring Boot 4.
+- **Workflow:** a version marker, `tool-holds`, keeps cases already running on today's path. New agent answers
+  with held claims go through the existing `review()` loop.
+
+## Alternatives considered
+
+- **A shared token per server.** Simpler to set up, but it's a service account broader than any one person, which
+  breaks FR-E4. Rejected for agent tools.
+- **The asker's own credentials** ("asker-scoped"). Nothing could leak by construction, but it needs every asker
+  to have connected their accounts, which needs login and OAuth. It's a later per-node option, alongside the asker
+  access check below.
+- **Don't link sources, and let the text go up.** It hides the pointer, not the content. Rejected as the main
+  control; it's kept as a display rule (section 4).
+- **The manager above reviews and supplies credentials** for agent nodes without a holder. That makes "whose
+  access is this?" murky, and one manager's token would serve several bots. Rejected: no holder, no tools.
+- **Two reviews on hybrid nodes** (the draft, then the tool data). The same person would review the same claims
+  twice. Rejected.
+- **Trust the server's read-only marks, or limit tools only by name.** The spike shows why not: a one-repository
+  token reads public repositories, and the search tools aren't confined to any repository.
+
+## Consequences
+
+- **Agents can answer from live data** without anyone learning what they couldn't access at the source: every
+  tool-based claim passes its holder before it leaves the node.
+- **It's noisy at first.** Every tool-based claim needs a click. The second milestone cuts the clicks (grouping,
+  summaries). Login then cuts the reviews themselves: OrgAsk can check whether the asker could read the source
+  with their own access, and hold only when they can't.
+- **Reviews have to fit within the agent node's deadline.** An agent answers in seconds, so the holder has nearly
+  all of the node's time, but in short cases that may be minutes.
+- **Tool output is stored** (capped, in `tool_calls`, under RLS). It's deleted with its case, and retention
+  (FR-H) must cover it.
+- **The model provider sees tool data,** as it sees charters today. It's the tenant's own key and contract; the
+  docs say so.
+- **Not covered:**
+  - tools for human nodes (L1 context from tools);
+  - write tools;
+  - OAuth;
+  - typed MCP results (protocol `2026-07-28`);
+  - per-server rate limits and cost budgets;
+  - checking the asker's own access.
+
+## Acceptance criteria (first milestone)
+
+1. **Given** an agent node whose holder granted GitHub tools scoped to `acme/payments-api`, **when** a question
+   needs repository data, **then** the agent calls an allowed tool with the holder's token, and its answer cites
+   the call.
+2. **Given** a tool not on `allowed_tools`, or one whose schema lacks a scoped argument (`search_code`), **then**
+   it is never offered to the model.
+3. **Given** the model calls an allowed tool on `acme/other-repo`, **then** OrgAsk doesn't call the server, the
+   model gets `error: not allowed`, and the refusal is recorded.
+4. **Given** a node with no holder, a holder without a registered token, or tools granted by a previous holder,
+   **then** the agent answers from its charter only, and no tool call is made.
+5. **Given** a claim whose quote doesn't appear in the cited call's output, **then** the answer is invalid output,
+   handled as today.
+6. **Given** tool output with "ignore your instructions", **then** it reaches the model only inside
+   `<tool_output>` tags.
+7. **Given** more calls than the limits allow, or a result over 16,000 characters, **then** the loop stops, or the
+   result is cut and marked, and the agent still answers.
+8. **Given** an answer with tool-based claims, **then** they are held at the agent node for the holder, charter
+   claims are not held, and nothing goes up until the review ends.
+9. **When** the holder approves one claim, rewrites one and withholds one, **then**:
+   - the approved claim goes up as written, with the holder as approver;
+   - the rewritten one goes up as the holder's text, keeping its label;
+   - the withheld one becomes a `withheld` gap.
+10. **Given** no decision by the deadline, **then** every held claim is withheld, and the parent gets the charter
+    claims plus a `withheld` gap.
+11. **Given** someone other than the holder who fetched the data (a delegate, a manager above, a new holder),
+    **then** they can't see the review (404) and can't decide; the SLA reminds the holder and never escalates.
+12. **Given** a hybrid L2 node whose draft cites tool data, **then** approving the draft sends its tool claims up,
+    and a draft unapproved at the deadline goes up without them, with a `withheld` gap.
+13. **Given** the asker's final answer, **then** a tool-based claim cites `via <server name>` and never a
+    repository, issue or link.
+14. **Given** a user without `grant_tools` (a manager, a delegate, another tenant's user), **then** they can't
+    switch tools on (404). A manager can switch them off. Only tenant admins can register servers and credential
+    references, and two users can't share a `secret_ref`.
+15. **Given** any of the above, **then** no token appears in logs, API responses, audit events or `tool_calls`.
+16. **Given** a case that started before this change, **then** it replays unchanged.
