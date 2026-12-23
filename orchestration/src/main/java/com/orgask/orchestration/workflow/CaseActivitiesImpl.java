@@ -370,6 +370,14 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 if (!open.get().kind().equals("approve_draft") || draftId.isEmpty()) {
                     return null;
                 }
+                // Approving sends tool-based claims up as written: only the holder whose token read them may, while
+                // they still hold the node (ADR-0025 §4).
+                boolean citesTools = tx.sql("""
+                                select count(*) > 0 from claims where response_id = ? and sources @> '[{"type": "tool"}]'""")
+                        .param(draftId.get()).query(Boolean.class).single();
+                if (citesTools && !mayApproveToolData(tx, task, answer.userId())) {
+                    return null;
+                }
                 tx.sql("""
                                 update responses set status = 'submitted', submitted_at = now(), approved_by_user_id = ?
                                 where id = ? and status = 'draft'""")
@@ -419,6 +427,15 @@ public final class CaseActivitiesImpl implements CaseActivities {
         });
     }
 
+    /** Whether {@code user} may let tool data up from this task: they made every call and still hold the node. */
+    private boolean mayApproveToolData(JdbcClient tx, Task task, UUID user) {
+        boolean fetchedByThem = tx.sql("""
+                        select count(*) = 0 from tool_calls
+                        where task_id = ? and outcome <> 'refused' and fetched_as_user_id <> ?""")
+                .params(task.id(), user).query(Boolean.class).single();
+        return fetchedByThem && graph.currentHolder(tx, task.assigneeNode()).filter(user::equals).isPresent();
+    }
+
     /** A hybrid node's stored draft, as {@link DraftAnswer} reads it. */
     private Draft draft(JdbcClient tx, Task task, UUID draftId) {
         String title = graph.node(tx, task.assigneeNode()).orElseThrow().title();
@@ -456,8 +473,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
             // A held answer's review (ADR-0022): the task delegated, so its routing SLA is 0; use the node's.
             Optional<UUID> draft = tx.sql("select draft_response_id from holds where task_id = ?")
                     .param(task.id()).query(UUID.class).optional();
-            // A tool-data hold is only ever its holder's (ADR-0025 §4): remind them, never hand it to anyone else.
-            boolean toolHold = tx.sql("select count(*) > 0 from holds where task_id = ? and 'tool_data' = any (triggered)")
+            // A task that read tool data is only ever its holder's (ADR-0025 §4): a tool-data hold, or a hybrid draft
+            // or notes built on it. Remind them; never hand it to anyone else, who would see what their token read.
+            boolean toolHold = tx.sql("select count(*) > 0 from tool_calls where task_id = ? and outcome <> 'refused'")
                     .param(task.id()).query(Boolean.class).single();
             long sla = draft.isPresent() ? humanSla(tx, task.assigneeNode(), input) : task.slaMillis();
             if (draft.isPresent()) {
@@ -659,12 +677,23 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     answer.confidence().orElse(null), answer.model().orElse(null), true, gapsJson(answer.gaps()));
             tx.sql("update responses set autonomy_level = ? where id = ?").params(routed.level(), draftId).update();
             recordCost(tx, draftId, answer.usage());
-            if (!answer.declined()) {
-                insertClaims(tx, tenant, task.graphId(), draftId, agentClaims(task, answer));
+            boolean usable = !answer.declined();
+            if (usable) {
+                List<ClaimDraft> claims = agentClaims(task, answer);
+                List<UUID> claimIds = insertClaims(tx, tenant, task.graphId(), draftId, claims);
+                insertEvidence(tx, tenant, claimIds, answer.evidence());
+                // Tool data is shown only to the holder whose token read it (ADR-0025 §4). If that isn't who the
+                // request goes to, the draft isn't shown: they get the plain question.
+                if (!toolClaims(claims).isEmpty()) {
+                    Set<UUID> fetchedBy = answer.toolCalls().stream().map(ToolCallRecord::fetchedAsUserId)
+                            .filter(Objects::nonNull).collect(Collectors.toSet());
+                    usable = fetchedBy.equals(Set.of(routed.recipient()))
+                            && graph.currentHolder(tx, task.assigneeNode()).filter(routed.recipient()::equals).isPresent();
+                }
             }
 
-            String requestKind = !answer.declined() && routed.level() >= 2 ? "approve_draft" : "answer";
-            UUID attached = answer.declined() ? null : draftId;
+            String requestKind = usable && routed.level() >= 2 ? "approve_draft" : "answer";
+            UUID attached = usable ? draftId : null;
             UUID requestId = insertHumanRequest(tx, tenant, task.id(), routed.recipient(), task.slaMillis(),
                     requestKind, attached);
             setState(tx, task.id(), "awaiting_human");
@@ -833,12 +862,31 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 setState(tx, task.id(), "timed_out");
                 return TaskOutcome.withoutResponse(task.id(), "timed_out");
             }
-            DraftAnswer released = DraftAnswer.released(draft(tx, task, draftId.get()));
+            Draft draft = draft(tx, task, draftId.get());
+            // Which of the draft's claims (in the order draft() lists them) cite tool data.
+            List<Boolean> citesTools = tx.sql("""
+                            select sources @> '[{"type": "tool"}]' from claims where response_id = ? order by ordinal""")
+                    .param(draftId.get()).query(Boolean.class).list();
+            Set<Integer> toolIndexes = IntStream.range(0, citesTools.size()).filter(citesTools::get).boxed()
+                    .collect(Collectors.toSet());
+            DraftAnswer released = DraftAnswer.released(draft, toolIndexes);
             record Model(BigDecimal confidence, String model) {}
             Model model = tx.sql("select confidence, model from responses where id = ?").param(draftId.get())
                     .query((rs, row) -> new Model(rs.getBigDecimal("confidence"), rs.getString("model"))).single();
-            // A partial draft goes up partial, with its gaps (ADR-0024 §5).
-            List<Gap> gaps = GapQueries.of(tx, draftId.get());
+            // A partial draft goes up partial, with its gaps (ADR-0024 §5); left-out tool claims are a withheld gap.
+            List<Gap> gaps = new ArrayList<>(GapQueries.of(tx, draftId.get()));
+            if (!toolIndexes.isEmpty()) {
+                gaps.add(Gap.of(draft.nodeTitle(), Gap.Reason.WITHHELD, (toolIndexes.size() == 1 ? "1 statement"
+                        : toolIndexes.size() + " statements") + " withheld by their reviewer"));
+            }
+            if (released.claims().isEmpty()) {
+                UUID declinedId = insertResponse(tx, tenant, task, "declined",
+                        gaps.getLast().text() + ".", "agent", null, null, null, false, gapsJson(gaps));
+                setState(tx, task.id(), "declined");
+                audit(tx, tenant, "system", null, task.assigneeNode(), "response.submitted", "response", declinedId,
+                        Map.of("kind", "declined", "producedBy", "agent", "draftOutcome", "released"));
+                return new TaskOutcome(task.id(), "declined", declinedId);
+            }
             String kind = gaps.isEmpty() ? "answer" : "partial";
             UUID responseId = insertResponse(tx, tenant, task, kind, released.text(), "agent", null,
                     model.confidence(), model.model(), false, gapsJson(gaps));
@@ -1145,12 +1193,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
      */
     private Optional<TaskOutcome> decideToolClaims(JdbcClient tx, TenantId tenant, Task task, OpenHold hold,
             HoldDecision.PerClaim decision) {
-        boolean fetchedByThem = tx.sql("""
-                        select count(*) = 0 from tool_calls
-                        where task_id = ? and outcome <> 'refused' and fetched_as_user_id <> ?""")
-                .params(task.id(), decision.reviewer()).query(Boolean.class).single();
-        boolean holdsTheNode = graph.currentHolder(tx, task.assigneeNode()).filter(decision.reviewer()::equals).isPresent();
-        if (!fetchedByThem || !holdsTheNode || !hold.heldClaimIds().containsAll(decision.choices().keySet())) {
+        if (!mayApproveToolData(tx, task, decision.reviewer())
+                || !hold.heldClaimIds().containsAll(decision.choices().keySet())) {
             return Optional.empty();
         }
         List<UUID> claimIds = draftClaimIds(tx, hold);

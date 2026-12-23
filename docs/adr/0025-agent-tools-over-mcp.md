@@ -155,7 +155,12 @@ admin who lists one on `allowed_tools` is relying on the server's read-only mode
   - editing replaces them with the holder's text, which is theirs as usual.
 
   At the deadline an unapproved draft goes up "Not reviewed" (ADR-0023) **without** its tool claims, each counted
-  in a `withheld` gap. L1 notes go only to the holder. Whatever the holder then writes is their own answer, as
+  in a `withheld` gap, and with its text rebuilt from the claims that remain (the agent's own text may repeat what
+  was left out).
+  - A hybrid task that read tool data is **never escalated** either: the holder is reminded, then the deadline
+    applies. The manager would otherwise see the draft or notes.
+  - Approving needs the holder whose token made the calls, still holding the node. If the draft's tool claims were
+    fetched by someone other than the request's recipient, the draft isn't attached: they get the plain question. L1 notes go only to the holder. Whatever the holder then writes is their own answer, as
   today.
 
 ### 5. What the reviewer sees (v1; refined in the second milestone)

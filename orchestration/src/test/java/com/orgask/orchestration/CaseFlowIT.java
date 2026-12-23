@@ -2,6 +2,7 @@ package com.orgask.orchestration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
 
@@ -834,6 +835,78 @@ class CaseFlowIT {
                 caseId).getFirst().get("n")).isEqualTo(0L);
     }
 
+    // ------------------------------------------------------------------ hybrid nodes with tools (ADR-0025 §4)
+
+    @Test
+    void approvingAHybridDraftApprovesItsToolClaims() {
+        UUID caseId = askHybridWithAToolClaim();
+        HumanTaskView request = awaitInbox("carol");
+        assertThat(request.kind()).isEqualTo("approve_draft");
+        assertThat(org.query("select count(*) as n from claim_evidence e join claims c on c.id = e.claim_id"
+                + " where c.response_id = ?", draftOf(request.requestId()).get("id")).getFirst().get("n"))
+                .as("the draft keeps its quotes for the review").isEqualTo(1L);
+
+        humans.approve(org.tenant(), org.user("carol"), request.requestId());
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
+                .as("the draft goes up as carol approved it (ADR-0023 §2)").contains("Issue #42");
+    }
+
+    @Test
+    void anUnapprovedHybridDraftGoesUpWithoutItsToolClaimsAndIsNeverEscalated() {
+        UUID caseId = askHybridWithAToolClaim();
+        HumanTaskView request = awaitInbox("carol");
+
+        temporal.sleep(HOUR.plusMinutes(1));
+        await(() -> notices.stream().anyMatch(n -> n.requestId().equals(request.requestId()) && n.reminder()),
+                "reminder sent");
+        temporal.sleep(HOUR.plusMinutes(1));
+        assertThat(org.query("""
+                select h.recipient_user_id from hitl_requests h join tasks t on t.id = h.task_id
+                where t.case_id = ? and t.assignee_node_id = ?""", caseId, org.id("frontend_lead")))
+                .as("priya never sees what carol's token read").extracting(row -> row.get("recipient_user_id"))
+                .containsExactly(org.id("carol"));
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
+        assertThat(view.finalAnswer()).contains("The checkout UI is done.").contains("Not reviewed")
+                .doesNotContain("#42").doesNotContain("card numbers");
+        assertThat(view.gaps()).contains(new GapView("frontend_lead", "withheld", "1 statement withheld by their reviewer"));
+    }
+
+    @Test
+    void aHolderWhoLeftTheNodeCanNoLongerApproveAHybridDraftWithToolClaims() {
+        UUID caseId = askHybridWithAToolClaim();
+        HumanTaskView request = awaitInbox("carol");
+        org.run(jdbc -> jdbc.sql("update node_assignments set ends_at = now() where node_id = ? and user_id = ?")
+                .params(org.id("frontend_lead"), org.id("carol")).update());
+
+        catchThrowable(() -> humans.approve(org.tenant(), org.user("carol"), request.requestId()));
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).doesNotContain("#42");
+    }
+
+    /** frontend_lead is hybrid at L2 with GitHub granted by carol; its agent drafts a charter and a tool claim. */
+    private UUID askHybridWithAToolClaim() {
+        hybrid("frontend_lead", 2);
+        givenGitHubOn("frontend_lead", "carol", "carol", tokenOf("carol"));
+        model.toolTurns(conversation -> conversation.exchanges().isEmpty()
+                ? FakeLlmClient.calling(new LlmToolCall("c1", "list_issues", "{}",
+                        Optional.of(Map.of("owner", "acme", "repo", "payments-api"))))
+                : FakeLlmClient.done());
+        agent = request -> !request.input().contains("frontend_lead") ? defaultAgentAnswer() : Map.of("answered", true,
+                "answer", "The checkout UI is done. Issue #42: card numbers in acme/payments-api logs.",
+                "confidence", 0.7, "declineReason", "", "gaps", List.of(), "claims", List.of(
+                        Map.of("text", "The checkout UI is done.", "label", "internal", "categories", List.of(),
+                                "evidence", List.of()),
+                        Map.of("text", "A security issue is open (#42).", "label", "internal", "categories", List.of(),
+                                "evidence", List.of(Map.of("call", 1, "quote", "Card numbers logged")))));
+        return cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?",
+                new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+    }
+
     /** backend_bot (held by zoe, GitHub granted) answers with a charter claim and a claim citing call 1. */
     private UUID askWithAToolClaim() {
         givenGitHubGrantedBy("zoe", "zoe", tokenOf("zoe"));
@@ -896,11 +969,16 @@ class CaseFlowIT {
 
     /** zoe holds backend_bot; GitHub is registered, {@code owner}'s credential points at {@code secretRef}. */
     private void givenGitHubGrantedBy(String owner, String grantor, String secretRef) {
+        org.run(jdbc -> jdbc.sql("""
+                        insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at)
+                        values (?, ?, ?, ?, 'holder', now() - interval '1 day')""")
+                .params(Uuid7.generate(), org.tenant().value(), org.id("backend_bot"), org.id("zoe")).update());
+        givenGitHubOn("backend_bot", owner, grantor, secretRef);
+    }
+
+    /** GitHub is registered and granted on {@code node} by {@code grantor}; {@code owner}'s credential is set. */
+    private void givenGitHubOn(String node, String owner, String grantor, String secretRef) {
         org.run(jdbc -> {
-            jdbc.sql("""
-                            insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at)
-                            values (?, ?, ?, ?, 'holder', now() - interval '1 day')""")
-                    .params(Uuid7.generate(), org.tenant().value(), org.id("backend_bot"), org.id("zoe")).update();
             jdbc.sql("""
                             insert into mcp_servers (id, tenant_id, name, transport, endpoint, auth_kind, config)
                             values (?, ?, 'GitHub', 'streamable_http', 'https://mcp.github.test/mcp/', 'user_token',
@@ -913,7 +991,7 @@ class CaseFlowIT {
                                                     label, granted_by)
                             values (?, ?, ?, '{list_issues,search_code}',
                                     '[{"owner": "acme", "repo": "payments-api"}]', 'confidential', ?)""")
-                    .params(org.tenant().value(), org.id("backend_bot"), org.id("github"), org.id(grantor)).update();
+                    .params(org.tenant().value(), org.id(node), org.id("github"), org.id(grantor)).update();
         });
     }
 
