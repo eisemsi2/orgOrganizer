@@ -1135,8 +1135,22 @@ public final class CaseActivitiesImpl implements CaseActivities {
             tx.sql("update hitl_requests set status = 'cancelled' where task_id = ? and status in ('pending', 'escalated')")
                     .param(task.id()).update();
             setState(tx, task.id(), kind.equals("declined") ? "declined" : "submitted");
+            Map<String, String> details = new LinkedHashMap<>();
+            details.put("decision", decision.decision());
+            details.put("response", finalId.toString());
+            if (parsed.get() instanceof HoldDecision.PerClaim) {
+                // How many went up, rewritten or not, and how many stayed behind; never the statements themselves.
+                Map<String, Long> counts = new HashMap<>();
+                tx.sql("select action, count(*) as n from hold_claim_decisions where hold_id = ? group by action")
+                        .param(hold.get().id())
+                        .query((rs, n) -> counts.put(rs.getString("action"), rs.getLong("n")))
+                        .list();
+                details.put("approved", counts.getOrDefault("approve", 0L).toString());
+                details.put("rewritten", counts.getOrDefault("rewrite", 0L).toString());
+                details.put("withheld", counts.getOrDefault("withhold", 0L).toString());
+            }
             audit(tx, tenant, "user", decision.userId(), task.assigneeNode(), "hold.resolved", "hold", hold.get().id(),
-                    Map.of("decision", decision.decision(), "response", finalId.toString()));
+                    details);
             return new TaskOutcome(task.id(), kind, finalId);
         });
     }

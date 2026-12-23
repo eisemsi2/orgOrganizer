@@ -187,12 +187,19 @@ class ApplicationIT {
                 .POST(HttpRequest.BodyPublishers.ofString("{\"answer\": \" \"}")));
         assertThat(empty.statusCode()).isEqualTo(400);
         assertThat(empty.body()).contains("the answer is empty");
+        String claims = "{\"claims\": [{\"claimId\": \"" + java.util.UUID.randomUUID() + "\", \"action\": \"approve\"}]}";
+        assertThat(send(as(org, org.sam, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/claims")))
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(claims)))
+                .statusCode()).as("decided claim by claim only in a tool review").isEqualTo(409);
 
         // Someone it wasn't sent to doesn't learn that it exists.
         assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/review"))))
                 .statusCode()).isEqualTo(404);
         assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/approve")))
                 .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(404);
+        assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/claims")))
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(claims)))
+                .statusCode()).isEqualTo(404);
     }
 
     @Test

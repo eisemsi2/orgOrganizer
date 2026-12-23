@@ -792,9 +792,10 @@ class CaseFlowIT {
         UUID review = awaitReview(caseId, "zoe");
         UUID claim = heldClaimId(caseId);
 
-        decide(caseId, "priya", review, Map.of(claim, new String[] {"approve", null}));        // not the recipient
+        // Past the service: the workflow's activity refuses these too.
+        forge(caseId, "priya", review, Map.of(claim, new String[] {"approve", null}));          // not the recipient
         signal(caseId, new ReviewDecision(review, org.id("zoe"), ReviewDecision.APPROVE, null)); // whole-answer
-        decide(caseId, "zoe", review, Map.of(UUID.randomUUID(), new String[] {"approve", null})); // not held
+        forge(caseId, "zoe", review, Map.of(UUID.randomUUID(), new String[] {"approve", null}));  // not held
 
         assertThat(result(caseId).kind()).isEqualTo("partial");
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).doesNotContain("#42");
@@ -813,6 +814,81 @@ class CaseFlowIT {
         assertThat(result(caseId).kind()).isEqualTo("partial");
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).doesNotContain("#42");
         assertThat(backendHold(caseId)).containsEntry("state", "released");
+    }
+
+    @Test
+    void theReviewShowsEachHeldClaimWithItsEvidenceToTheHolderOnly() {
+        UUID caseId = askWithAToolClaim();
+        UUID review = awaitReview(caseId, "zoe");
+
+        ReviewView view = humans.review(org.tenant(), org.user("zoe"), review);
+
+        assertThat(view.perClaim()).isTrue();
+        assertThat(view.claims()).extracting(ReviewView.Claim::text, ReviewView.Claim::held).containsExactly(
+                tuple("Alice is on call this week.", false), tuple("A security issue is open (#42).", true));
+        assertThat(view.claims().get(1).evidence()).singleElement().satisfies(evidence -> {
+            assertThat(evidence.server()).isEqualTo("GitHub");
+            assertThat(evidence.tool()).isEqualTo("list_issues");
+            assertThat(evidence.arguments()).contains("payments-api");
+            assertThat(evidence.quote()).isEqualTo("Card numbers logged");
+        });
+        assertThat(view.claims().getFirst().evidence()).isEmpty();
+        assertThat(view.toString()).as("never the agent's own text").doesNotContain("card numbers in acme");
+        for (String person : List.of("priya", "maya")) {
+            assertThatThrownBy(() -> humans.review(org.tenant(), org.user(person), review))
+                    .isInstanceOf(NotFoundException.class);
+        }
+    }
+
+    @Test
+    void aToolReviewIsDecidedClaimByClaimAndEveryActionIsChecked() {
+        UUID caseId = askWithAToolClaim();
+        UUID review = awaitReview(caseId, "zoe");
+        UUID claim = heldClaimId(caseId);
+        UUID charter = (UUID) org.query("""
+                select c.id from claims c join hitl_requests h on h.draft_response_id = c.response_id
+                where h.id = ? and c.text like 'Alice%'""", review).getFirst().get("id");
+
+        assertThatThrownBy(() -> humans.approve(org.tenant(), org.user("zoe"), review))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("claim by claim");
+        assertThatThrownBy(() -> humans.rewrite(org.tenant(), org.user("zoe"), review, "All good."))
+                .isInstanceOf(ConflictException.class);
+        for (List<ClaimAction> bad : List.of(
+                List.<ClaimAction>of(),
+                List.of(new ClaimAction(charter, "approve", null)),
+                List.of(new ClaimAction(claim, "publish", null)),
+                List.of(new ClaimAction(claim, "rewrite", " ")),
+                List.of(new ClaimAction(claim, "approve", "text")),
+                List.of(new ClaimAction(claim, "approve", null), new ClaimAction(claim, "withhold", null)))) {
+            assertThatThrownBy(() -> humans.decideClaims(org.tenant(), org.user("zoe"), review, bad))
+                    .as(bad.toString()).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> humans.decideClaims(org.tenant(), org.user("priya"), review,
+                List.of(new ClaimAction(claim, "approve", null)))).isInstanceOf(NotFoundException.class);
+
+        humans.decideClaims(org.tenant(), org.user("zoe"), review, List.of(new ClaimAction(claim, "withhold", null)));
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        assertThat(backendHold(caseId)).containsEntry("state", "resolved").containsEntry("decided_by", org.id("zoe"));
+        assertThat(org.query("""
+                select details ->> 'approved' as approved, details ->> 'rewritten' as rewritten,
+                       details ->> 'withheld' as withheld, details::text as details
+                from audit_events where action = 'hold.resolved' and object_id = ?""", backendHold(caseId).get("id")))
+                .singleElement().satisfies(row -> {
+                    assertThat(row).containsEntry("approved", "0").containsEntry("rewritten", "0")
+                            .containsEntry("withheld", "1");
+                    assertThat((String) row.get("details")).as("counts, never the statements").doesNotContain("#42");
+                });
+    }
+
+    @Test
+    void anOrdinaryHoldIsNotDecidedClaimByClaim() {
+        UUID caseId = conflictAtVpEng(new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        UUID review = awaitReview(caseId, "priya");
+
+        assertThat(humans.review(org.tenant(), org.user("priya"), review).perClaim()).isFalse();
+        assertThatThrownBy(() -> humans.decideClaims(org.tenant(), org.user("priya"), review,
+                List.of(new ClaimAction(UUID.randomUUID(), "approve", null)))).isInstanceOf(ConflictException.class);
     }
 
     @Test
@@ -842,6 +918,10 @@ class CaseFlowIT {
         UUID caseId = askHybridWithAToolClaim();
         HumanTaskView request = awaitInbox("carol");
         assertThat(request.kind()).isEqualTo("approve_draft");
+        assertThat(humans.draft(org.tenant(), org.user("carol"), request.requestId()).claims())
+                .extracting(DraftView.Claim::text, claim -> claim.evidence().stream().map(EvidenceView::quote).toList())
+                .containsExactly(tuple("The checkout UI is done.", List.of()),
+                        tuple("A security issue is open (#42).", List.of("Card numbers logged")));
         assertThat(org.query("select count(*) as n from claim_evidence e join claims c on c.id = e.claim_id"
                 + " where c.response_id = ?", draftOf(request.requestId()).get("id")).getFirst().get("n"))
                 .as("the draft keeps its quotes for the review").isEqualTo(1L);
@@ -945,8 +1025,14 @@ class CaseFlowIT {
         return (UUID) heldClaims(caseId).getFirst().get("id");
     }
 
-    /** Signals a per-claim decision to backend_bot's task, as the review API will (unit 8). */
+    /** Decides claim by claim through the review service, as the API does. */
     private void decide(UUID caseId, String person, UUID requestId, Map<UUID, String[]> actions) {
+        humans.decideClaims(org.tenant(), org.user(person), requestId, actions.entrySet().stream()
+                .map(e -> new ClaimAction(e.getKey(), e.getValue()[0], e.getValue()[1])).toList());
+    }
+
+    /** Signals a per-claim decision straight to backend_bot's task, past the service's checks. */
+    private void forge(UUID caseId, String person, UUID requestId, Map<UUID, String[]> actions) {
         signal(caseId, new ReviewDecision(requestId, org.id(person), ReviewDecision.PER_CLAIM, null,
                 actions.entrySet().stream()
                         .map(e -> new ReviewDecision.ClaimDecision(e.getKey(), e.getValue()[0], e.getValue()[1]))
