@@ -90,6 +90,7 @@ class LlmAgentAnswererToolsTest {
             assertThat(r.output()).isEqualTo(ISSUES);
             assertThat(r.label()).isEqualTo(SensitivityLabel.CONFIDENTIAL);
             assertThat(r.arguments()).containsEntry("repo", "payments-api");
+            assertThat(r.scope()).isEqualTo(Map.of("owner", "acme", "repo", "payments-api"));
         });
         assertThat(gateway.openSessions()).as("closed after the answer").isZero();
     }
@@ -151,6 +152,7 @@ class LlmAgentAnswererToolsTest {
             assertThat(r.outcome()).isEqualTo(ToolCallRecord.Outcome.REFUSED);
             assertThat(r.fetchedAsUserId()).isNull();
             assertThat(r.output()).isEmpty();
+            assertThat(r.scope()).as("a refused call ran under nothing").isEmpty();
         });
         assertThat(resultsOfRound(model, 2)).singleElement().extracting(ToolResult::content).asString()
                 .startsWith("error: not allowed");

@@ -656,14 +656,16 @@ class CaseFlowIT {
         assertThat(tools.openSessions()).isZero();
         assertThat(org.query("""
                 select tc.ordinal, tc.tool, tc.arguments ->> 'repo' as repo, tc.outcome, tc.fetched_as_user_id,
-                       tc.output, tc.label from tool_calls tc join tasks t on t.id = tc.task_id
+                       tc.output, tc.label, coalesce(tc.scope ->> 'repo', 'none') as scope
+                from tool_calls tc join tasks t on t.id = tc.task_id
                 where t.case_id = ? order by tc.ordinal""", caseId))
                 .extracting(row -> List.of(row.get("ordinal"), row.get("tool"), row.get("repo"), row.get("outcome"),
-                        String.valueOf(row.get("fetched_as_user_id")), row.get("output"), row.get("label")))
+                        String.valueOf(row.get("fetched_as_user_id")), row.get("output"), row.get("label"),
+                        row.get("scope")))
                 .containsExactly(
                         List.of(1, "list_issues", "payments-api", "ok", org.id("zoe").toString(), ISSUES,
-                                "confidential"),
-                        List.of(2, "list_issues", "hr-data", "refused", "null", "", "confidential"));
+                                "confidential", "payments-api"),
+                        List.of(2, "list_issues", "hr-data", "refused", "null", "", "confidential", "none"));
         UUID callId = (UUID) org.query("select tc.id from tool_calls tc join tasks t on t.id = tc.task_id"
                 + " where t.case_id = ? and tc.ordinal = 1", caseId).getFirst().get("id");
         assertThat(org.query("""

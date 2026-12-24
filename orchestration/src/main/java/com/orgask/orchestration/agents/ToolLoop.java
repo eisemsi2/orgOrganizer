@@ -165,12 +165,13 @@ final class ToolLoop implements AutoCloseable {
         int ordinal = records.size() + 1;
         if (result.outcome() == ToolCallResult.Outcome.TIMED_OUT) {
             records.add(record(ordinal, server, tool, arguments, ToolCallRecord.Outcome.TIMED_OUT,
-                    new ToolPolicy.Output("", 0, false)));
+                    new ToolPolicy.Output("", 0, false), verdict.scope()));
             return "error: " + result.text();
         }
         ToolCallRecord.Outcome outcome = result.outcome() == ToolCallResult.Outcome.OK
                 ? ToolCallRecord.Outcome.OK : ToolCallRecord.Outcome.ERROR;
-        ToolCallRecord record = record(ordinal, server, tool, arguments, outcome, ToolPolicy.cap(result.text()));
+        ToolCallRecord record = record(ordinal, server, tool, arguments, outcome, ToolPolicy.cap(result.text()),
+                verdict.scope());
         records.add(record);
         return tagged(record);
     }
@@ -183,10 +184,10 @@ final class ToolLoop implements AutoCloseable {
     }
 
     private static ToolCallRecord record(int ordinal, Server server, String tool, Map<String, Object> arguments,
-            ToolCallRecord.Outcome outcome, ToolPolicy.Output output) {
+            ToolCallRecord.Outcome outcome, ToolPolicy.Output output, Map<String, String> scope) {
         return new ToolCallRecord(Uuid7.generate(), ordinal, server.access().server().id(),
                 server.access().server().name(), tool, arguments, outcome, server.access().userId(), output.text(),
-                output.fullChars(), output.truncated(), server.access().grant().label());
+                output.fullChars(), output.truncated(), server.access().grant().label(), scope);
     }
 
     /** A call's output as the model sees it: escaped, so it can't close the element, and numbered for citing. */

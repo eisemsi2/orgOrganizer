@@ -828,11 +828,13 @@ public final class CaseActivitiesImpl implements CaseActivities {
         for (ToolCallRecord call : calls) {
             tx.sql("""
                             insert into tool_calls (id, tenant_id, task_id, ordinal, mcp_server_id, tool, arguments,
-                                                    outcome, fetched_as_user_id, output, output_chars, truncated, label)
-                            values (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)""")
+                                                    outcome, fetched_as_user_id, output, output_chars, truncated, label,
+                                                    scope)
+                            values (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb)""")
                     .params(call.id(), tenant.value(), taskId, call.ordinal(), call.serverId(), call.tool(),
                             Json.value(call.arguments()), call.outcome().dbValue(), call.fetchedAsUserId(),
-                            call.output(), call.outputChars(), call.truncated(), call.label().dbValue())
+                            call.output(), call.outputChars(), call.truncated(), call.label().dbValue(),
+                            call.scope().isEmpty() ? null : Json.object(call.scope()))
                     .update();
         }
     }
