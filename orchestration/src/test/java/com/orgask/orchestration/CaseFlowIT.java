@@ -832,6 +832,26 @@ class CaseFlowIT {
     }
 
     @Test
+    void theAgentsSuggestedSummaryIsKeptOnTheHeldDraftAndNeverGoesUpUnchosen() {   // ADR-0025 §8b
+        UUID caseId = askWithAToolClaim();
+        UUID review = awaitReview(caseId, "zoe");
+
+        assertThat(org.query("select safe_summary from claims where id = ?", heldClaimId(caseId)).getFirst())
+                .containsEntry("safe_summary", "One security issue is open.");
+
+        decide(caseId, "zoe", review, Map.of(heldClaimId(caseId), new String[] {"approve", null}));
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
+                .contains("#42").doesNotContain("One security issue is open.");
+        assertThat(org.query("""
+                select count(*) as n from claims c join responses r on r.id = c.response_id
+                join tasks t on t.id = r.task_id
+                where t.case_id = ? and r.status = 'submitted' and c.safe_summary is not null""", caseId).getFirst())
+                .as("what went up carries no summary").containsEntry("n", 0L);
+    }
+
+    @Test
     void theReviewShowsEachHeldClaimWithItsEvidenceToTheHolderOnly() {
         UUID caseId = askWithAToolClaim();
         UUID review = awaitReview(caseId, "zoe");
@@ -1095,7 +1115,8 @@ class CaseFlowIT {
                         Map.of("text", "Alice is on call this week.", "label", "internal", "categories", List.of(),
                                 "evidence", List.of()),
                         Map.of("text", "A security issue is open (#42).", "label", "internal", "categories", List.of(),
-                                "evidence", List.of(Map.of("call", 1, "quote", "Card numbers logged")))));
+                                "evidence", List.of(Map.of("call", 1, "quote", "Card numbers logged")),
+                                "summary", "One security issue is open.")));
         UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?",
                 new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
         answer("carol", "None on frontend.");

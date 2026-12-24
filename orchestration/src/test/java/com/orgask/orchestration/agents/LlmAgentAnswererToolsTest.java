@@ -316,6 +316,41 @@ class LlmAgentAnswererToolsTest {
                 new AgentAnswer.Evidence(1, answer.toolCalls().getFirst().id(), "Card numbers logged"));
     }
 
+    // ------------------------------------------------------------------ AC22-23: suggested safe summaries (§8b)
+
+    @Test
+    void aToolClaimCarriesTheSummaryItsAgentSuggests() {
+        Map<String, Object> cited = cited("Card numbers are logged (#42).", "confidential", 1, "Card numbers logged");
+        cited.put("summary", "  A security issue about logging is open.  ");
+        Map<String, Object> charter = claim("Alice is on call.", "internal", List.of());
+        charter.put("summary", "Someone is on call.");
+        FakeLlmClient model = FakeLlmClient.answering(answer(List.of(charter, cited)));
+        model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+        AgentAnswer answer = answerer(model).answer(request(List.of(ACCESS)));
+
+        assertThat(answer.summaries()).as("only tool-based claims get one")
+                .containsExactly(new AgentAnswer.Summary(1, "A security issue about logging is open."));
+        assertThat(model.lastRequest().instructions()).contains("summary");
+    }
+
+    @Test
+    void aSummaryThatQuotesItsEvidenceIsBlankOrTooLongIsNotOffered() {
+        List<Map<String, Object>> claims = new ArrayList<>();
+        for (String summary : List.of("Note: CARD numbers\n  logged somewhere.", "   ", "y".repeat(301))) {
+            Map<String, Object> cited = cited("Card numbers are logged.", "confidential", 1, "Card numbers logged");
+            cited.put("summary", summary);
+            claims.add(cited);
+        }
+        FakeLlmClient model = FakeLlmClient.answering(answer(claims));
+        model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+        AgentAnswer answer = answerer(model).answer(request(List.of(ACCESS)));
+
+        assertThat(answer.claims()).hasSize(3);
+        assertThat(answer.summaries()).isEmpty();
+    }
+
     @Test
     void quotesMatchDespiteWhitespaceDifferences() {
         FakeLlmClient model = FakeLlmClient.answering(answer(List.of(
