@@ -291,6 +291,7 @@ the holder who fetched it, checked again by the workflow.
   see", never by title.
 - Why the asker's name: the holder is releasing data read with their own access. Who receives it is the fact
   their decision depends on. (The inbox doesn't show the asker today; this review is the one place that does.)
+- Only tool reviews show it. Other reviews (conflicts, ADR-0022) don't name the asker, as before.
 
 **8d. Slack.**
 - A tool review's DM gains **Review**, which opens a modal built at click time. The modal checks the request is the

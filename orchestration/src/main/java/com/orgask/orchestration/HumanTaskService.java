@@ -1,9 +1,13 @@
 package com.orgask.orchestration;
 
 import com.orgask.authz.Authorizer;
+import com.orgask.authz.Consistency;
+import com.orgask.authz.ObjectRef;
+import com.orgask.authz.SubjectRef;
 import com.orgask.core.TenantId;
 import com.orgask.core.UserId;
 import com.orgask.orchestration.hold.HoldDecision;
+import com.orgask.orchestration.hold.ToolReview;
 import com.orgask.orchestration.workflow.HumanAnswer;
 import com.orgask.orchestration.workflow.ReviewDecision;
 import com.orgask.orchestration.workflow.ReviewVisibility;
@@ -16,10 +20,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Optional;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -32,11 +37,13 @@ public final class HumanTaskService {
     private final TenantTransactions transactions;
     private final WorkflowClient workflows;
     private final ReviewVisibility visibility;
+    private final Authorizer authorizer;
 
     public HumanTaskService(TenantTransactions transactions, Authorizer authorizer, WorkflowClient workflows) {
         this.transactions = Objects.requireNonNull(transactions);
         this.workflows = Objects.requireNonNull(workflows);
         this.visibility = new ReviewVisibility(authorizer);
+        this.authorizer = authorizer;
     }
 
     public List<HumanTaskView> inbox(TenantId tenant, UserId user) {
@@ -162,7 +169,7 @@ public final class HumanTaskService {
                             rs.getString("status"), CaseService.instant(rs, "due_at"),
                             CaseService.instant(rs, "window_ends_at"),
                             Set.of((UUID[]) rs.getArray("held_claim_ids").getArray()), rs.getBoolean("tool_data"),
-                            List.of(), Map.of()))
+                            List.of(), Map.of(), List.of(), "", Optional.empty()))
                     .optional()
                     .orElseThrow(() -> new ConflictException("request " + requestId + " is no longer open"));
             UUID draftId = row.draftId();
@@ -189,24 +196,71 @@ public final class HumanTaskService {
                                 confidence.get(id), evidence.getOrDefault(id, List.of()));
                     })
                     .list();
-            return row.with(claims, ReviewVisibility.sources(tx, draftId));
+            HeldForReview withClaims = row.with(claims, ReviewVisibility.sources(tx, draftId));
+            if (!row.toolData()) {
+                return withClaims;
+            }
+            // Only for tool data: its holder releases what they read with their own access, so who receives it is
+            // what they decide on (ADR-0025 §8c). Other reviews don't name the asker, as the inbox doesn't.
+            return withClaims.withPath(path(tx, request.taskId()), tx.sql("""
+                            select u.display_name from tasks t join cases c on c.id = t.case_id
+                            join users u on u.id = c.asker_user_id where t.id = ?""")
+                    .param(request.taskId()).query(String.class).single(), Optional.of(toolReview(tx, row.holdId())));
         });
 
         // SpiceDB is asked outside the transaction. The reviewer sees only claims whose sources they may view (AC10).
         Set<UUID> unseen = visibility.unseen(held.sources(), user.value());
         List<ReviewView.Claim> seen = held.claims().stream().filter(claim -> !unseen.contains(claim.claimId())).toList();
         int unseenHeld = (int) unseen.stream().filter(held.heldClaimIds()::contains).count();
+        GoesUpTo goesUpTo = !held.toolData() ? null : GoesUpTo.of(held.path(), held.asker(), nodeId -> authorizer.check(
+                ObjectRef.of("node", nodeId), "view_structure", SubjectRef.user(user.value()),
+                Consistency.fullyConsistent()));
+        List<ReviewView.Group> groups = List.of();
+        if (held.tools().isPresent()) {
+            ToolReviewData tools = held.tools().get();
+            Map<UUID, String> groupOf = new HashMap<>();
+            tools.review().groups().forEach(g -> g.claimIds().forEach(id -> groupOf.put(id, g.id())));
+            groups = tools.review().groups().stream()
+                    .map(g -> new ReviewView.Group(g.id(), g.label(), g.claimIds(), g.withSummary())).toList();
+            seen = seen.stream().map(c -> new ReviewView.Claim(c.claimId(), c.text(), c.label(), c.categories(),
+                    c.sources(), c.held(), c.confidence(), c.evidence(),
+                    tools.summaries().getOrDefault(c.claimId(), Optional.empty()).orElse(null),
+                    groupOf.get(c.claimId()))).toList();
+        }
         return new ReviewView(requestId, held.caseId(), request.taskId(), held.nodeTitle(), held.question(),
-                held.status(), held.dueAt(), held.windowEndsAt(), seen, unseenHeld, held.toolData());
+                held.status(), held.dueAt(), held.windowEndsAt(), seen, unseenHeld, held.toolData(), groups, goesUpTo);
+    }
+
+    /** The nodes a task's answer passes on its way up: its parent task's node, up to the case's origin (§8c). */
+    private static List<GoesUpTo.Position> path(JdbcClient tx, UUID taskId) {
+        return tx.sql("""
+                        with recursive up (task_id, depth) as (
+                            select parent_task_id, 1 from tasks where id = ? and parent_task_id is not null
+                            union all
+                            select t.parent_task_id, up.depth + 1 from up join tasks t on t.id = up.task_id
+                            where t.parent_task_id is not null
+                        )
+                        select n.id, n.title from up
+                        join tasks t on t.id = up.task_id join nodes n on n.id = t.assignee_node_id
+                        order by up.depth""")
+                .param(taskId)
+                .query((rs, n) -> new GoesUpTo.Position(rs.getObject("id", UUID.class), rs.getString("title")))
+                .list();
     }
 
     private record HeldForReview(UUID holdId, UUID draftId, UUID caseId, String question, String nodeTitle, String status,
             Instant dueAt, Instant windowEndsAt, Set<UUID> heldClaimIds, boolean toolData,
-            List<ReviewView.Claim> claims, Map<UUID, Set<UUID>> sources) {
+            List<ReviewView.Claim> claims, Map<UUID, Set<UUID>> sources, List<GoesUpTo.Position> path, String asker,
+            Optional<ToolReviewData> tools) {
 
         HeldForReview with(List<ReviewView.Claim> claims, Map<UUID, Set<UUID>> sources) {
             return new HeldForReview(holdId, draftId, caseId, question, nodeTitle, status, dueAt, windowEndsAt, heldClaimIds,
-                    toolData, claims, sources);
+                    toolData, claims, sources, path, asker, tools);
+        }
+
+        HeldForReview withPath(List<GoesUpTo.Position> path, String asker, Optional<ToolReviewData> tools) {
+            return new HeldForReview(holdId, draftId, caseId, question, nodeTitle, status, dueAt, windowEndsAt, heldClaimIds,
+                    toolData, claims, sources, path, asker, tools);
         }
     }
 
@@ -271,14 +325,29 @@ public final class HumanTaskService {
      * whether the hold is still open), because things can change in between.
      */
     public void decideClaims(TenantId tenant, UserId user, UUID requestId, List<ClaimAction> actions) {
+        decideClaims(tenant, user, requestId, Map.of(), actions);
+    }
+
+    /**
+     * As {@link #decideClaims(TenantId, UserId, UUID, List)}, with decisions per group of claims whose data came from
+     * the same sources (ADR-0025 §8a): {@code approve}, {@code summary} or {@code withhold} by group id, overridden by a
+     * claim's own action. A claim's {@code summary} sends its suggested summary as a rewrite.
+     */
+    public void decideClaims(TenantId tenant, UserId user, UUID requestId, Map<String, String> groups,
+            List<ClaimAction> actions) {
         Request request = openReview(tenant, user, requestId);
-        Set<UUID> held = heldToolClaims(tenant, request);
-        if (actions == null || actions.isEmpty()) {
+        ToolReviewData review = transactions.inTenant(tenant, tx -> toolReview(tx, openToolHold(tx, request)));
+        List<ToolReview.Choice> resolved = review.review().resolve(groups == null ? Map.of() : groups,
+                (actions == null ? List.<ClaimAction>of() : actions).stream()
+                        .map(a -> a == null ? null : new ToolReview.Choice(a.claimId(), a.action(), a.text()))
+                        .toList());
+        Set<UUID> held = review.summaries().keySet();
+        if (resolved.isEmpty()) {
             throw new IllegalArgumentException("decide at least one statement; the ones you leave out are withheld");
         }
         Set<UUID> seen = new HashSet<>();
         List<ReviewDecision.ClaimDecision> decisions = new ArrayList<>();
-        for (ClaimAction action : actions) {
+        for (ToolReview.Choice action : resolved) {
             if (action == null || action.claimId() == null || !held.contains(action.claimId())) {
                 throw new IllegalArgumentException("only the held statements can be decided");
             }
@@ -328,13 +397,67 @@ public final class HumanTaskService {
 
     /** The claims an open tool-data hold keeps for this review's task; a conflict for any other review. */
     private Set<UUID> heldToolClaims(TenantId tenant, Request request) {
-        return transactions.inTenant(tenant, tx -> tx.sql("""
-                        select held_claim_ids from holds
+        return transactions.inTenant(tenant, tx -> toolReview(tx, openToolHold(tx, request))).summaries().keySet();
+    }
+
+    /** The open tool-data hold of this review's task; a conflict for any other review. */
+    private static UUID openToolHold(JdbcClient tx, Request request) {
+        return tx.sql("""
+                        select id from holds
                         where task_id = ? and state not in ('resolved', 'released') and 'tool_data' = any (triggered)""")
                 .param(request.taskId())
-                .query((rs, n) -> Set.of((UUID[]) rs.getArray("held_claim_ids").getArray()))
+                .query(UUID.class)
                 .optional()
-                .orElseThrow(() -> new ConflictException("this review is decided as a whole: approve or rewrite")));
+                .orElseThrow(() -> new ConflictException("this review is decided as a whole: approve or rewrite"));
+    }
+
+    /**
+     * A tool-data hold's claims as {@link ToolReview} groups them, from stored evidence and scopes (ADR-0025 §8a).
+     *
+     * @param summaries every held claim, with its suggested summary or empty
+     */
+    private record ToolReviewData(ToolReview review, Map<UUID, Optional<String>> summaries) {}
+
+    private static ToolReviewData toolReview(JdbcClient tx, UUID holdId) {
+        record Row(UUID claimId, String summary, ToolReview.Source source) {}
+        List<Row> rows = tx.sql("""
+                        select c.id, c.safe_summary, s.name,
+                               (select array_agg(k.key order by k.key) from jsonb_each_text(tc.scope) k) as keys,
+                               (select array_agg(k.value order by k.key) from jsonb_each_text(tc.scope) k) as vals
+                        from holds h
+                        join claims c on c.id = any (h.held_claim_ids)
+                        left join claim_evidence e on e.claim_id = c.id
+                        left join tool_calls tc on tc.id = e.tool_call_id
+                        left join mcp_servers s on s.id = tc.mcp_server_id
+                        where h.id = ? order by c.ordinal, e.ordinal""")
+                .param(holdId)
+                .query((rs, n) -> {
+                    ToolReview.Source source = null;
+                    if (rs.getString("name") != null) {
+                        Map<String, String> scope = new LinkedHashMap<>();
+                        if (rs.getArray("keys") != null) {
+                            String[] keys = (String[]) rs.getArray("keys").getArray();
+                            String[] values = (String[]) rs.getArray("vals").getArray();
+                            for (int i = 0; i < keys.length; i++) {
+                                scope.put(keys[i], values[i]);
+                            }
+                        }
+                        source = new ToolReview.Source(rs.getString("name"), scope);
+                    }
+                    return new Row(rs.getObject("id", UUID.class), rs.getString("safe_summary"), source);
+                })
+                .list();
+        Map<UUID, Optional<String>> summaries = new LinkedHashMap<>();
+        Map<UUID, List<ToolReview.Source>> sources = new LinkedHashMap<>();
+        for (Row row : rows) {
+            summaries.putIfAbsent(row.claimId(), Optional.ofNullable(row.summary()));
+            List<ToolReview.Source> claimSources = sources.computeIfAbsent(row.claimId(), k -> new ArrayList<>());
+            if (row.source() != null) {
+                claimSources.add(row.source());
+            }
+        }
+        return new ToolReviewData(new ToolReview(summaries.keySet().stream()
+                .map(id -> new ToolReview.HeldClaim(id, sources.get(id), summaries.get(id))).toList()), summaries);
     }
 
     /** Tool data is decided claim by claim, never as a whole (ADR-0025 §5). */
