@@ -307,6 +307,17 @@ the holder who fetched it, checked again by the workflow.
 - Slack allows 100 blocks per modal, so **a review with more than 10 held claims opens a short modal** pointing to
   the web inbox. Approve all and Withhold all stay on the DM.
 
+**As built (8):**
+- `ToolReview` (plain Java, `orchestration.hold`) groups the claims and resolves decisions.
+- `HumanTaskService.decideClaims(groups, claims)` builds it from stored evidence and scopes, then applies the
+  first milestone's per-claim checks.
+- `GoesUpTo` hides positions the reviewer can't view.
+- V14 adds `tool_calls.scope` and `claims.safe_summary`. Triggers refuse a summary that quotes its claim's
+  evidence, whichever row is written last.
+- Summaries are stored only for tool-data holds, not hybrid drafts: an approved hybrid draft goes up as the same
+  row.
+- Slack: `SlackViews.toolReview` and `SlackInteractions.onToolReviewSubmitted`.
+
 **Alternatives considered (8):**
 - **Group by tool call** instead of by scope: more groups, all naming the same repository, which isn't how people
   think about "what can go up".

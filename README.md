@@ -192,6 +192,20 @@ curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" localhost:8080/api/v0/inbox/$REQUES
 data, every claim of the answer is held, cited or not (Q18), and the model's decline reason and gap texts are
 replaced with fixed wording. A hybrid draft's claims carry their `evidence` too. Withheld statements reach the asker as a gap with reason `withheld`.
 
+The review also groups held statements by where their data came from (`groups`: `id`, `label` such as
+`GitHub · acme/payments-api`, `claimIds`, `withSummary`). It offers each statement the agent's suggested safe
+`summary`, and says where the answer goes (`goesUpTo`: positions up to the origin, and the asker). Decide whole
+groups and override single statements; `summary` sends the suggested text in place of the statement:
+
+```bash
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" localhost:8080/api/v0/inbox/$REQUEST/claims -d '{
+  "groups": {"g1": "summary", "g2": "withhold"},
+  "claims": [{"claimId": "'$A'", "action": "approve"}]}'                         # 202
+```
+
+A group takes `approve`, `summary` (a statement without a summary is withheld) or `withhold`. An unknown group, a
+group `rewrite`, or `summary` on a statement without one is 400.
+
 How a case runs (routing rules, escalation, deadlines, aggregation) is described in [ADR-0018](docs/adr/0018-case-flow-v0.md).
 
 | Workflow | Runs |

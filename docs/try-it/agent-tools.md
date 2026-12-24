@@ -45,8 +45,10 @@ export ORGASK_TOOL_GITHUB_TOKEN=...       # typed or pasted here only; gone when
 ./gradlew :app:bootRun
 ```
 
-Flyway applies **V13**: servers, credential references, node tool grants, tool calls, the evidence each claim quotes
-(re-checked by a trigger), and per-claim hold decisions. Your data stays.
+Flyway applies two migrations, and your data stays:
+- **V13:** servers, credential references, node tool grants, tool calls, the evidence each claim quotes (re-checked
+  by a trigger), and per-claim hold decisions;
+- **V14:** the scope each call ran under, and suggested summaries.
 
 ```bash
 T=01900000-0000-7000-8000-000000000001
@@ -146,10 +148,17 @@ select ordinal, tool, outcome, output_chars, truncated, label from tool_calls or
 ```bash
 REQUEST=$(curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" localhost:8080/api/v0/inbox | jq -r '.[] | select(.kind == "review") | .requestId')
 curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" localhost:8080/api/v0/inbox/$REQUEST/review \
-  | jq '{perClaim, windowEndsAt, claims: [.claims[] | {claimId, text, label, held, evidence}]}'
+  | jq '{perClaim, windowEndsAt, goesUpTo, groups, claims: [.claims[] | {claimId, text, label, held, groupId, summary, evidence}]}'
 ```
 
 - `perClaim: true`: decided statement by statement.
+- `goesUpTo`: the positions the answer passes on its way up (here none: Maya asked at the bot's node, so it goes
+  straight to her), who asked, and a note that whoever can view the case at its origin sees it too. A position
+  Priya may not see would read "a position you can't see".
+- `groups`: held statements whose data came from the same place, e.g. `g1`, `GitHub · you/your-repo`. A repository
+  per group, usually.
+- `summary`: the bot's suggested safe version of a statement, without names, numbers or links. It isn't sent unless
+  Priya chooses it, and it's dropped when it quotes the evidence.
 - Each held claim's `evidence` names the tool, its arguments and the passage it quotes. The database checked that
   the passage really is in that call's output.
 - Every claim is held, including ones from the charter alone: once a tool returned data, the bot could have
@@ -176,6 +185,18 @@ Expect `202`, then Maya sees:
 
 The text is rebuilt from your decisions, never the bot's own prose.
 
+**By group.** On a new review, decide a whole group at once and override one statement:
+
+```bash
+curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" -o /dev/null -w '%{http_code}\n' localhost:8080/api/v0/inbox/$REQUEST/claims -d '{
+  "groups": {"g1": "summary"},
+  "claims": [{"claimId": "'$A'", "action": "withhold"}]}'
+```
+
+Every statement in `g1` goes up as its suggested summary, except `$A`, which is withheld. A statement without a
+summary is withheld too. A group can be `approve`, `summary` or `withhold`, but not `rewrite`: one text can't stand
+in for several statements.
+
 ## Experiments
 
 1. **Wrong ways to decide.** On a new review (ask again as in step 4):
@@ -195,8 +216,13 @@ The text is rebuilt from your decisions, never the bot's own prose.
 5. **Out of scope.** Ask about another repository, e.g. `octocat/Hello-World`. The bot's calls there are recorded
    as `refused` in `tool_calls` and never sent; how the bot words its answer depends on the model.
 6. **Slack** (if it's on, see [Slack](slack.md)): Priya's DM says her agent answered with data fetched with her
-   access, quotes nothing, and offers **Approve all** and **Withhold all**, each behind a confirmation. One-by-one
-   decisions are in the REST inbox for now.
+   access, and quotes nothing. It offers **Review**, **Approve all** and **Withhold all**, the last two behind a
+   confirmation.
+   - **Review** opens a modal with each group and its statements, the evidence and suggested summaries (as plain
+     text), and where it goes up to.
+   - Choose for a group, override single statements, and type your version for a Rewrite. Text without Rewrite, or
+     Rewrite without text, is a field error.
+   - With more than 10 held statements, the modal points to the web inbox.
 7. **Audit.**
 
    ```sql
@@ -229,7 +255,7 @@ Without `ORGASK_LIVE_LLM=true`, `MODEL_API_KEY` and `ORGASK_TOOL_GITHUB_TOKEN` i
 
 ## Not in this milestone
 
-- Grouping held statements by source, a suggested safe summary per statement, the "goes up to" path, and per-claim
-  choices in Slack come in the second PR ([ADR-0025 §5](../adr/0025-agent-tools-over-mcp.md)).
+- Suggested summaries on hybrid drafts: a hybrid draft's tool statements are approved or edited as a whole
+  ([ADR-0025 §4](../adr/0025-agent-tools-over-mcp.md)).
 - Shared service tokens, OAuth, and the asker's own credentials need login.
 - Search tools are left out on purpose: a search could reach beyond the allowed scopes.
