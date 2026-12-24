@@ -73,6 +73,86 @@ class SlackViewsTest {
                 .doesNotContain("<https://evil.test").doesNotContain("<!everyone>").contains("&lt;!here&gt;");
     }
 
+    // ------------------------------------------------------------------ tool reviews (ADR-0025 §8d)
+
+    private static final UUID ISSUE = UUID.fromString("00000000-0000-0000-0000-0000000000a1");
+    private static final UUID WEB = UUID.fromString("00000000-0000-0000-0000-0000000000a2");
+
+    @Test
+    void aToolReviewModalShowsGroupsClaimsEvidenceSummariesAndWhereItGoes() {   // AC25
+        View modal = SlackViews.toolReview("meta", toolView(List.of(
+                toolClaim(ISSUE, "A security issue is open (#42).", "g1", "One security issue is open."),
+                toolClaim(WEB, "The web repo has 3 open bugs.", "g2", null))));
+
+        assertThat(modal.getCallbackId()).isEqualTo(SlackViews.TOOL_REVIEW_CALLBACK);
+        assertThat(modal.getPrivateMetadata()).isEqualTo("meta");
+        assertThat(inputs(modal)).containsExactly("group:g1", "claim:" + ISSUE, "text:" + ISSUE,
+                "group:g2", "claim:" + WEB, "text:" + WEB);
+        assertThat(json(modal)).contains("GitHub · acme/payments-api").contains("GitHub · acme/web")
+                .contains("A security issue is open (#42).").contains("list_issues").contains("Card numbers logged")
+                .contains("One security issue is open.")
+                .contains("vp_eng").contains("priya").contains("view the case")
+                .contains("\"value\":\"approve\"").contains("\"value\":\"rewrite\"")
+                .contains("\"value\":\"withhold\"").contains("\"value\":\"summary\"");
+        assertThat(modal.getSubmit().getText()).isEqualTo("Decide");
+    }
+
+    @Test
+    void sendSummaryIsOfferedOnlyWhereThereIsOne() {
+        View modal = SlackViews.toolReview("meta", toolView(List.of(toolClaim(WEB, "Bugs are open.", "g1", null))));
+
+        assertThat(json(modal)).doesNotContain("\"value\":\"summary\"");
+    }
+
+    @Test
+    void aToolReviewWithMoreThanTenHeldClaimsPointsToTheWebInbox() {   // AC26
+        List<ReviewView.Claim> claims = new java.util.ArrayList<>();
+        for (int i = 0; i < 11; i++) {
+            claims.add(toolClaim(UUID.randomUUID(), "Statement " + i, "g1", null));
+        }
+
+        View modal = SlackViews.toolReview("meta", toolView(claims));
+
+        assertThat(inputs(modal)).isEmpty();
+        assertThat(modal.getSubmit()).isNull();
+        assertThat(json(modal)).contains("11 statements").contains("web inbox").doesNotContain("Statement 0");
+    }
+
+    @Test
+    void toolDataIsShownAsPlainTextNeverAsMarkup() {   // AC28
+        ReviewView.Claim hostile = new ReviewView.Claim(ISSUE, "<!here> *bold* <https://evil.test|click>",
+                "confidential", List.of(), List.of(), true, null,
+                List.of(new com.orgask.orchestration.EvidenceView("GitHub", "list_issues", "{}", "<!channel> _x_")),
+                "<!everyone> ~y~", "g1");
+
+        String json = json(SlackViews.toolReview("meta", toolView(List.of(hostile))));
+
+        assertThat(json).contains("{\"type\":\"plain_text\",\"text\":\"<!here> *bold* <https://evil.test|click>\"")
+                .doesNotContain("\"type\":\"mrkdwn\",\"text\":\"<!here>")
+                .doesNotContain("mrkdwn\",\"text\":\"<!channel>").doesNotContain("mrkdwn\",\"text\":\"<!everyone>");
+        assertThat(json.replaceAll("\"type\":\"plain_text\",\"text\":\"[^\"]*\"", ""))
+                .as("outside plain text, nothing unescaped").doesNotContain("<!here>").doesNotContain("<!channel>")
+                .doesNotContain("<!everyone>");
+    }
+
+    private static ReviewView toolView(List<ReviewView.Claim> claims) {
+        List<ReviewView.Group> groups = claims.stream().map(ReviewView.Claim::groupId).distinct()
+                .map(id -> new ReviewView.Group(id, id.equals("g1") ? "GitHub · acme/payments-api" : "GitHub · acme/web",
+                        claims.stream().filter(c -> id.equals(c.groupId())).map(ReviewView.Claim::claimId).toList(),
+                        (int) claims.stream().filter(c -> id.equals(c.groupId()) && c.summary() != null).count()))
+                .toList();
+        return new ReviewView(REQUEST, UUID.randomUUID(), UUID.randomUUID(), "backend_bot", "Is checkout ready?",
+                "pending", Instant.now(), Instant.now(), claims, 0, true, groups,
+                new com.orgask.orchestration.GoesUpTo(List.of("vp_eng"), "priya",
+                        "Whoever can view the case at its origin sees it too."));
+    }
+
+    private static ReviewView.Claim toolClaim(UUID id, String text, String group, String summary) {
+        return new ReviewView.Claim(id, text, "confidential", List.of(), List.of(), true, null,
+                List.of(new com.orgask.orchestration.EvidenceView("GitHub", "list_issues",
+                        "{\"owner\":\"acme\",\"repo\":\"payments-api\"}", "Card numbers logged")), summary, group);
+    }
+
     private static ReviewView view(int unseen, boolean held) {
         return new ReviewView(REQUEST, UUID.randomUUID(), UUID.randomUUID(), "vp_eng", "Is engineering ready?",
                 "pending", Instant.now(), Instant.now(), List.of(

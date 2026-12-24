@@ -15,6 +15,7 @@ import com.orgask.graph.OrgGraphQueries;
 import com.orgask.llm.LlmException;
 import com.orgask.llm.SecretResolver;
 import com.orgask.orchestration.CaseService;
+import com.orgask.orchestration.ClaimAction;
 import com.orgask.orchestration.HumanTaskService;
 import com.orgask.orchestration.ReviewView;
 import com.orgask.orchestration.notify.CaseResultNotifier;
@@ -22,6 +23,7 @@ import com.orgask.orchestration.notify.HumanTaskNotifier;
 import com.orgask.orchestration.notify.LoggingHumanTaskNotifier;
 import com.orgask.persistence.TenantTransactions;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -138,6 +140,12 @@ class SlackConfiguration {
                     @Override
                     public void decideAllClaims(TenantId tenant, UserId user, UUID requestId, String action) {
                         humans.decideAllClaims(tenant, user, requestId, action);
+                    }
+
+                    @Override
+                    public void decideClaims(TenantId tenant, UserId user, UUID requestId, Map<String, String> groups,
+                            List<ClaimAction> claims) {
+                        humans.decideClaims(tenant, user, requestId, groups, claims);
                     }
                 });
     }

@@ -109,7 +109,7 @@ class SlackHumanTaskNotifierIT {
             String blocks = GsonFactory.createSnakeCase().toJson(posted.message().blocks());
             assertThat(blocks).contains("3 statements").contains("your access")
                     .contains(SlackMessages.APPROVE_ALL_ACTION).contains(SlackMessages.WITHHOLD_ALL_ACTION)
-                    .doesNotContain(SlackMessages.REVIEW_ACTION);
+                    .contains(SlackMessages.REVIEW_ACTION);   // the modal, ADR-0025 §8d
         });
     }
 

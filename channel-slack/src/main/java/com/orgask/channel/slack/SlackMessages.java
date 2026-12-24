@@ -160,8 +160,8 @@ public final class SlackMessages {
 
     /**
      * Statements the person's own agent based on data it fetched with their access (ADR-0025 §5): Approve all and
-     * Withhold all, each after a confirmation. Deciding one by one, or rewriting, is in the web inbox until the Slack
-     * review modal exists. Like any review notice it quotes nothing: the data stays where it was fetched.
+     * Withhold all, each after a confirmation, and Review, which opens the statements one by one (ADR-0025 §8d). Like
+     * any review notice it quotes nothing: the data is shown only in the modal, checked when it opens.
      */
     private static SlackMessage toolReview(HumanTaskNotice notice, ReviewSummary summary) {
         String node = escape(notice.nodeTitle());
@@ -173,8 +173,8 @@ public final class SlackMessages {
         blocks.add(section(count(summary.heldClaims(), "statement") + " based on that data "
                 + (summary.heldClaims() == 1 ? "waits" : "wait") + " for you before going up."));
         blocks.add(context("Please decide by " + date(notice.dueAt()) + ". If you don't decide by "
-                + date(summary.windowEndsAt()) + ", they are withheld and the rest goes up. To see the data each "
-                + "statement rests on, decide them one by one or rewrite them, use the web inbox."));
+                + date(summary.windowEndsAt()) + ", they are withheld and the rest goes up. Press Review to see the "
+                + "data each statement rests on and decide them one by one."));
         String request = notice.requestId().toString();
         ButtonElement approve = button(APPROVE_ALL_ACTION, "Approve all", request, null);
         approve.setConfirm(ConfirmationDialogObject.builder()
@@ -191,7 +191,8 @@ public final class SlackMessages {
                 .confirm(plain("Withhold all"))
                 .deny(plain("Cancel"))
                 .build());
-        blocks.add(ActionsBlock.builder().elements(List.of(approve, withhold)).build());
+        blocks.add(ActionsBlock.builder()
+                .elements(List.of(button(REVIEW_ACTION, "Review", request, "primary"), approve, withhold)).build());
         String text = (notice.reminder() ? "Reminder: review at " : "New review at ") + node + ": "
                 + SlackText.chunks(notice.question(), 2000).stream().findFirst().orElse("");
         return new SlackMessage(text, blocks);

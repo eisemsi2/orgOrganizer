@@ -8,7 +8,10 @@ import com.orgask.channel.slack.SlackInputs.ModalSubmission;
 import com.orgask.core.TenantId;
 import com.orgask.core.UserId;
 import com.orgask.graph.OrgGraphQueries;
+import com.orgask.orchestration.ClaimAction;
 import com.orgask.orchestration.ConflictException;
+import com.orgask.orchestration.EvidenceView;
+import com.orgask.orchestration.GoesUpTo;
 import com.orgask.orchestration.NotFoundException;
 import com.orgask.orchestration.ReviewView;
 import com.slack.api.model.block.ActionsBlock;
@@ -42,6 +45,9 @@ class SlackInteractionsIT {
     /** Reviews the fake service treats as open for the fixture user, and the decisions it received. */
     private final Set<UUID> openReviews = new HashSet<>();
     private final List<String> decisions = new ArrayList<>();
+    /** Whether the fake review is a tool-data review (ADR-0025 §8d), with one held claim {@link #TOOL_CLAIM}. */
+    private boolean toolReview;
+    private static final UUID TOOL_CLAIM = UUID.fromString("00000000-0000-0000-0000-0000000000c1");
 
     private record Asked(TenantId tenant, UserId asker, UUID node, String question, Optional<Duration> within,
             Map<String, String> channelRef) {}
@@ -89,6 +95,16 @@ class SlackInteractionsIT {
                 @Override
                 public ReviewView review(TenantId tenant, UserId user, UUID requestId) {
                     requireOpenReview(user, requestId);
+                    if (toolReview) {
+                        return new ReviewView(requestId, org.caseId, org.task, "Backend bot", "Is checkout ready?",
+                                "pending", Instant.now(), Instant.now(), List.of(new ReviewView.Claim(TOOL_CLAIM,
+                                        "A security issue is open (#42).", "confidential", List.of(), List.of(), true,
+                                        null, List.of(new EvidenceView("GitHub", "list_issues", "{}",
+                                                "Card numbers logged")), "One security issue is open.", "g1")),
+                                0, true, List.of(new ReviewView.Group("g1", "GitHub · acme/payments-api",
+                                        List.of(TOOL_CLAIM), 1)),
+                                new GoesUpTo(List.of("VP Engineering"), "Priya", "Whoever can view the case sees it."));
+                    }
                     return new ReviewView(requestId, org.caseId, org.task, "Frontend lead", "Is the checkout UI ready?",
                             "pending", Instant.now(), Instant.now(), List.of(new ReviewView.Claim(UUID.randomUUID(),
                                     "Checkout ships Friday.", "internal", List.of(), List.of("qa"), true, null)), 0);
@@ -104,6 +120,18 @@ class SlackInteractionsIT {
                 public void rewrite(TenantId tenant, UserId user, UUID requestId, String text) {
                     requireOpenReview(user, requestId);
                     decisions.add("rewrite: " + text);
+                }
+
+                @Override
+                public void decideClaims(TenantId tenant, UserId user, UUID requestId, Map<String, String> groups,
+                        List<ClaimAction> claims) {
+                    requireOpenReview(user, requestId);
+                    if (claims.stream().anyMatch(c -> c.action().equals("rewrite") && c.text() == null)) {
+                        throw new IllegalArgumentException("a rewrite needs the summary to send instead");
+                    }
+                    decisions.add("claims: " + new java.util.TreeMap<>(groups) + " " + claims.stream()
+                            .map(c -> c.claimId() + ":" + c.action() + (c.text() == null ? "" : ":" + c.text()))
+                            .toList());
                 }
 
                 @Override
@@ -374,6 +402,70 @@ class SlackInteractionsIT {
         assertThat(decisions).containsExactly("approve");
         assertThat(slack.modals).isEmpty();
         assertThat(slack.updates.get(new MessageRef("D-U1", "1700000000.000100")).text()).contains("Approved");
+    }
+
+    @Test
+    void reviewOnAToolReviewOpensTheModalAndSubmittingItRecordsOneDecision() {   // ADR-0025 §8d, AC25
+        slack.member(org.member("U1"));
+        openReviews.add(org.request);
+        toolReview = true;
+
+        slackUi.onReviewButton(press("U1"));
+        View modal = slack.modals.getFirst();
+        assertThat(modal.getCallbackId()).isEqualTo(SlackViews.TOOL_REVIEW_CALLBACK);
+        assertThat(json(modal)).contains("A security issue is open (#42).").contains("Card numbers logged");
+
+        Map<String, String> errors = slackUi.onToolReviewSubmitted(new ModalSubmission(org.workspace, "U1",
+                SlackViews.TOOL_REVIEW_CALLBACK, modal.getPrivateMetadata(), Map.of(
+                        "group:g1", "withhold", "claim:" + TOOL_CLAIM, "rewrite", "text:" + TOOL_CLAIM, " Not yet. ")));
+
+        assertThat(errors).isEmpty();
+        assertThat(decisions).containsExactly("claims: {g1=withhold} [" + TOOL_CLAIM + ":rewrite:Not yet.]");
+        assertThat(slack.updates.get(new MessageRef("D-U1", "1700000000.000100")).text()).contains("decided");
+    }
+
+    @Test
+    void aToolReviewSubmissionNeedsTextExactlyForRewrite() {
+        slack.member(org.member("U1"));
+        openReviews.add(org.request);
+        String metadata = org.request + "|D-U1|1700000000.000100";
+
+        Map<String, String> noText = slackUi.onToolReviewSubmitted(new ModalSubmission(org.workspace, "U1",
+                SlackViews.TOOL_REVIEW_CALLBACK, metadata, Map.of("claim:" + TOOL_CLAIM, "rewrite")));
+        Map<String, String> textWithoutRewrite = slackUi.onToolReviewSubmitted(new ModalSubmission(org.workspace, "U1",
+                SlackViews.TOOL_REVIEW_CALLBACK, metadata, Map.of("claim:" + TOOL_CLAIM, "approve",
+                        "text:" + TOOL_CLAIM, "Mine.")));
+        Map<String, String> nothing = slackUi.onToolReviewSubmitted(new ModalSubmission(org.workspace, "U1",
+                SlackViews.TOOL_REVIEW_CALLBACK, metadata, Map.of()));
+
+        assertThat(noText).containsKey("text:" + TOOL_CLAIM);
+        assertThat(textWithoutRewrite).containsKey("text:" + TOOL_CLAIM);
+        assertThat(nothing).isNotEmpty();
+        assertThat(decisions).isEmpty();
+        assertThat(slack.updates).isEmpty();
+    }
+
+    @Test
+    void aToolReviewThatIsNotYoursOrNoLongerOpenRecordsNothing() {   // AC27
+        org.otherUser("dana@acme.test");
+        slack.member(org.member("U1"));
+        slack.member(new SlackUser("U2", org.workspace, Optional.of("dana@acme.test"), false, false, false));
+        toolReview = true;
+        String metadata = org.request + "|D-U1|1700000000.000100";
+        Map<String, String> approve = Map.of("group:g1", "approve");
+
+        Map<String, String> notOpen = slackUi.onToolReviewSubmitted(new ModalSubmission(org.workspace, "U1",
+                SlackViews.TOOL_REVIEW_CALLBACK, metadata, approve));
+        openReviews.add(org.request);
+        Map<String, String> notYours = slackUi.onToolReviewSubmitted(new ModalSubmission(org.workspace, "U2",
+                SlackViews.TOOL_REVIEW_CALLBACK, metadata, approve));
+        slackUi.onReviewButton(press("U2"));
+
+        assertThat(notOpen.values()).containsExactly(SlackInteractions.REVIEW_NO_LONGER_OPEN);
+        assertThat(notYours.values()).containsExactly(SlackInteractions.REVIEW_NO_LONGER_OPEN);
+        assertThat(json(slack.modals.getFirst())).contains(SlackInteractions.REVIEW_NO_LONGER_OPEN)
+                .doesNotContain("Card numbers");
+        assertThat(decisions).isEmpty();
     }
 
     @Test
