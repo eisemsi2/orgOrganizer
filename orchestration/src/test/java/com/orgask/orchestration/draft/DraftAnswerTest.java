@@ -8,6 +8,7 @@ import com.orgask.orchestration.ClaimDraft;
 import com.orgask.orchestration.StoredClaim;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -120,5 +121,32 @@ class DraftAnswerTest {
     void anEmptyDraftIsNeverReleased() {
         assertThatThrownBy(() -> DraftAnswer.released(new Draft("Backend lead", "x", List.of())))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    // ------------------------------------------------------------------ tool data (ADR-0025 §4)
+
+    @Test
+    void aReleasedDraftLeavesItsToolClaimsBehindAndRebuildsItsText() {
+        DraftAnswer released = DraftAnswer.released(DRAFT, Set.of(1));
+
+        assertThat(released.claims()).extracting(ClaimDraft::text).containsExactly(
+                DRAFT.claims().get(0).text(), DRAFT.claims().get(2).text(),
+                "Not reviewed: drafted by the agent at Backend lead; nobody approved it before the deadline.");
+        assertThat(released.claims().get(0).derivedFrom()).containsExactly(PASSED);
+        assertThat(released.text()).isEqualTo("- " + DRAFT.claims().get(0).text() + " (Backend lead)\n- "
+                + DRAFT.claims().get(2).text() + " (Backend lead)\n\n"
+                + "Not reviewed: drafted by the agent at Backend lead; nobody approved it before the deadline.")
+                .as("the agent's own text may repeat what was left behind").doesNotContain(DRAFT.text());
+    }
+
+    @Test
+    void aDraftWithoutToolClaimsIsReleasedAsBefore() {
+        assertThat(DraftAnswer.released(DRAFT, Set.of())).isEqualTo(DraftAnswer.released(DRAFT));
+    }
+
+    @Test
+    void aDraftOfOnlyToolClaimsReleasesNothing() {
+        assertThat(DraftAnswer.released(DRAFT, Set.of(0, 1, 2)).claims()).isEmpty();
+        assertThatThrownBy(() -> DraftAnswer.released(DRAFT, Set.of(3))).isInstanceOf(IllegalArgumentException.class);
     }
 }

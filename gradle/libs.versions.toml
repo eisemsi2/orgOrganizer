@@ -9,6 +9,7 @@ temporal = "1.42.0"
 openai = "5.0.1"
 slack = "1.59.0"
 tyrus = "2.2.0"
+mcp = "2.2.1"
 
 [libraries]
 spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -42,6 +43,10 @@ jackson2-databind = { module = "com.fasterxml.jackson.core:jackson-databind" }
 # declares as "provided" and tests against (same version as Slack's build).
 slack-bolt-socket-mode = { module = "com.slack.api:bolt-jakarta-socket-mode", version.ref = "slack" }
 tyrus-standalone-client = { module = "org.glassfish.tyrus.bundles:tyrus-standalone-client", version.ref = "tyrus" }
+
+# MCP client (ADR-0009, ADR-0025); used only by the tools-mcp module. Brings Jackson 3, as Spring Boot 4 does.
+mcp-sdk = { module = "io.modelcontextprotocol.sdk:mcp", version.ref = "mcp" }
+jackson3-databind = { module = "tools.jackson.core:jackson-databind" }
 
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }

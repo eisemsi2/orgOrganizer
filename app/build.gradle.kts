@@ -12,6 +12,7 @@ dependencies {
     implementation(project(":llm"))
     implementation(project(":orchestration"))
     implementation(project(":channel-slack"))
+    implementation(project(":tools-mcp"))
 
     implementation(libs.spring.boot.starter.webmvc)
     implementation(libs.spring.boot.starter.actuator)

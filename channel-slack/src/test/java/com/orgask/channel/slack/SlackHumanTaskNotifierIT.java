@@ -99,6 +99,21 @@ class SlackHumanTaskNotifierIT {
     }
 
     @Test
+    void aToolReviewArrivesWithApproveAllAndWithholdAll() {   // ADR-0025 §5
+        slack.member(org.member("U1"));
+        org.holdForReview(true);
+
+        notifier.notify(reviewNotice());
+
+        assertThat(slack.postsTo("D-U1")).singleElement().satisfies(posted -> {
+            String blocks = GsonFactory.createSnakeCase().toJson(posted.message().blocks());
+            assertThat(blocks).contains("3 statements").contains("your access")
+                    .contains(SlackMessages.APPROVE_ALL_ACTION).contains(SlackMessages.WITHHOLD_ALL_ACTION)
+                    .doesNotContain(SlackMessages.REVIEW_ACTION);
+        });
+    }
+
+    @Test
     void aReviewWhoseHoldIsGoneIsNotPosted() {
         slack.member(org.member("U1"));   // no hold: it ended before the notice went out
 

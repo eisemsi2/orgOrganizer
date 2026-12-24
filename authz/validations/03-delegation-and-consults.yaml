@@ -52,6 +52,8 @@ assertions:
     - "node:vp_sales#operate@user:olga"
     - "node:sales_ops#manage@user:olga"
     - "node:sales_ops#configure@user:olga"
+    # A delegate operates the node but can't grant tools: they'd act with sam's token (ADR-0025)
+    - "node:vp_sales#grant_tools@user:bob"
     # Consulting finance gives no say over how it works
     - "node:cfo#configure@user:sam"
     # Consulting is not managing: sales can't see finance's content

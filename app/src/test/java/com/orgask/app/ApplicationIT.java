@@ -187,12 +187,19 @@ class ApplicationIT {
                 .POST(HttpRequest.BodyPublishers.ofString("{\"answer\": \" \"}")));
         assertThat(empty.statusCode()).isEqualTo(400);
         assertThat(empty.body()).contains("the answer is empty");
+        String claims = "{\"claims\": [{\"claimId\": \"" + java.util.UUID.randomUUID() + "\", \"action\": \"approve\"}]}";
+        assertThat(send(as(org, org.sam, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/claims")))
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(claims)))
+                .statusCode()).as("decided claim by claim only in a tool review").isEqualTo(409);
 
         // Someone it wasn't sent to doesn't learn that it exists.
         assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/review"))))
                 .statusCode()).isEqualTo(404);
         assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/approve")))
                 .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(404);
+        assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/claims")))
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(claims)))
+                .statusCode()).isEqualTo(404);
     }
 
     @Test
@@ -248,6 +255,52 @@ class ApplicationIT {
         HttpResponse<String> cleared = send(as(org, org.sam, HttpRequest.newBuilder(url(path))).DELETE());
         assertThat(cleared.statusCode()).isEqualTo(200);
         assertThat(json.readTree(cleared.body()).get("source").asString()).isEqualTo("built_in");
+    }
+
+    @Test
+    void agentToolsAreSetUpOverHttpByAnAdminAndTheHolder() throws Exception {   // ADR-0025 §6
+        Org org = Org.seed(jdbc, transactions);
+        transactions.runInTenant(org.tenant, tx -> tx.sql("update users set is_admin = true where id = ?")
+                .param(org.zoe).update());
+        awaitTrue(() -> authorizer.check(ObjectRef.of("tenant", org.tenant.value()), "is_admin",
+                SubjectRef.user(org.zoe), Consistency.fullyConsistent()), "zoe is an admin in SpiceDB");
+        awaitTrue(() -> authorizer.check(ObjectRef.of("node", org.salesNode), "grant_tools", SubjectRef.user(org.sam),
+                Consistency.fullyConsistent()), "sam holds the sales node in SpiceDB");
+
+        HttpResponse<String> registered = send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/mcp-servers")))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"name": "GitHub", "endpoint": "https://api.githubcopilot.com/mcp/",
+                         "headers": {"X-MCP-Readonly": "true"}}""")));
+        assertThat(registered.statusCode()).as(registered.body()).isEqualTo(201);
+        String serverId = json.readTree(registered.body()).get("id").asString();
+        String secret = "SAM_GITHUB_" + org.tenant.value().toString().replace("-", "").toUpperCase(java.util.Locale.ROOT);
+        HttpResponse<String> bound = send(as(org, org.zoe, HttpRequest.newBuilder(
+                url("/api/v0/mcp-servers/" + serverId + "/credentials/" + org.sam)))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"secretRef\": \"env:" + secret + "\"}")));
+        assertThat(bound.statusCode()).as(bound.body()).isEqualTo(204);
+
+        String tools = "/api/v0/nodes/" + org.salesNode + "/tools/" + serverId;
+        String grant = """
+                {"allowedTools": ["list_issues"], "allowedScopes": [{"owner": "acme", "repo": "payments-api"}],
+                 "label": "confidential"}""";
+        assertThat(send(as(org, org.maya, HttpRequest.newBuilder(url(tools))).header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(grant))).statusCode())
+                .as("the manager above can't switch tools on with sam's token").isEqualTo(404);
+        HttpResponse<String> granted = send(as(org, org.sam, HttpRequest.newBuilder(url(tools)))
+                .header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString(grant)));
+        assertThat(granted.statusCode()).as(granted.body()).isEqualTo(200);
+        assertThat(json.readTree(granted.body()).get("holderHasCredential").asBoolean()).isTrue();
+
+        String list = "/api/v0/nodes/" + org.salesNode + "/tools";
+        HttpResponse<String> seen = send(as(org, org.maya, HttpRequest.newBuilder(url(list))));
+        assertThat(seen.statusCode()).isEqualTo(200);
+        assertThat(seen.body()).contains("list_issues").doesNotContain("env:");
+        assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url(list)))).statusCode())
+                .as("an admin gets no say over a node's tools").isEqualTo(404);
+        assertThat(send(as(org, org.maya, HttpRequest.newBuilder(url(tools))).DELETE()).statusCode()).isEqualTo(204);
+        assertThat(send(as(org, org.sam, HttpRequest.newBuilder(url(list)))).body()).isEqualTo("[]");
     }
 
     @Test

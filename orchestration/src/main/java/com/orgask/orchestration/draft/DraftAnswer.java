@@ -55,11 +55,50 @@ public record DraftAnswer(String text, List<ClaimDraft> claims) {
                     List.of(claim.id())));
         }
         // The note quotes nothing from the draft, so it needs no stricter label than internal.
-        String note = "Not reviewed: drafted by the agent at " + draft.nodeTitle()
-                + "; nobody approved it before the deadline.";
+        String note = notReviewedNote(draft);
         claims.add(new ClaimDraft(note, SensitivityLabel.INTERNAL, List.of(), List.of(node(draft.nodeTitle())),
                 List.of()));
         return new DraftAnswer(draft.text() + "\n\n" + note, claims);
+    }
+
+    /**
+     * Nobody approved the L2 draft before the deadline, and some of its claims cite tool data (ADR-0025 §4): those
+     * never go up unreviewed. The rest goes up marked, with the text rebuilt from it, because the agent's own text may
+     * repeat what was left behind. The caller counts the left-out claims in a {@code withheld} gap. With every claim
+     * left out, nothing goes up (no claims).
+     *
+     * @param toolClaims indexes of the draft's claims that cite tool data
+     */
+    public static DraftAnswer released(Draft draft, Set<Integer> toolClaims) {
+        if (toolClaims.isEmpty()) {
+            return released(draft);
+        }
+        requireClaims(draft);
+        if (toolClaims.stream().anyMatch(i -> i < 0 || i >= draft.claims().size())) {
+            throw new IllegalArgumentException("tool claim index outside the draft");
+        }
+        List<ClaimDraft> claims = new ArrayList<>();
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < draft.claims().size(); i++) {
+            if (toolClaims.contains(i)) {
+                continue;
+            }
+            StoredClaim claim = draft.claims().get(i);
+            claims.add(new ClaimDraft(claim.text(), claim.label(), claim.categories(), List.of(node(draft.nodeTitle())),
+                    List.of(claim.id())));
+            text.append("- ").append(claim.text()).append(" (").append(draft.nodeTitle()).append(")\n");
+        }
+        if (claims.isEmpty()) {
+            return new DraftAnswer("", List.of());
+        }
+        String note = notReviewedNote(draft);
+        claims.add(new ClaimDraft(note, SensitivityLabel.INTERNAL, List.of(), List.of(node(draft.nodeTitle())),
+                List.of()));
+        return new DraftAnswer(text + "\n" + note, claims);
+    }
+
+    private static String notReviewedNote(Draft draft) {
+        return "Not reviewed: drafted by the agent at " + draft.nodeTitle() + "; nobody approved it before the deadline.";
     }
 
     /** With no claims, nothing would carry the draft's labels: {@code strictest} of none is public. */

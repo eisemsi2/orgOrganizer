@@ -11,6 +11,8 @@ import com.orgask.graph.BindingKind;
 import com.orgask.graph.GraphNode;
 import com.orgask.graph.NodeBinding;
 import com.orgask.graph.OrgGraphQueries;
+import com.orgask.llm.LlmException;
+import com.orgask.llm.SecretResolver;
 import com.orgask.llm.TokenUsage;
 import com.orgask.orchestration.ClaimDraft;
 import com.orgask.orchestration.Gap;
@@ -20,12 +22,18 @@ import com.orgask.orchestration.StoredClaim;
 import com.orgask.orchestration.agents.AgentAnswer;
 import com.orgask.orchestration.agents.AgentAnswerer;
 import com.orgask.orchestration.agents.AgentRequest;
+import com.orgask.orchestration.agents.ToolAccess;
+import com.orgask.orchestration.agents.ToolCallRecord;
+import com.orgask.orchestration.agents.ToolCredential;
+import com.orgask.orchestration.agents.ToolGrant;
+import com.orgask.orchestration.agents.ToolServer;
 import com.orgask.orchestration.aggregation.AggregatedAnswer;
 import com.orgask.orchestration.aggregation.Aggregation;
 import com.orgask.orchestration.aggregation.Aggregator;
 import com.orgask.orchestration.aggregation.ChildResult;
 import com.orgask.orchestration.draft.Draft;
 import com.orgask.orchestration.draft.DraftAnswer;
+import com.orgask.orchestration.hold.ClaimChoice;
 import com.orgask.orchestration.hold.FinalAnswer;
 import com.orgask.orchestration.hold.Hold;
 import com.orgask.orchestration.hold.HoldDecision;
@@ -48,6 +56,7 @@ import com.orgask.orchestration.routing.RoutingDecision;
 import com.orgask.persistence.TenantTransactions;
 import io.temporal.activity.Activity;
 import java.math.BigDecimal;
+import java.net.URI;
 import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -69,6 +78,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** Database, SpiceDB and notification work of the case workflows. See {@link CaseActivities}. */
@@ -83,13 +94,18 @@ public final class CaseActivitiesImpl implements CaseActivities {
     private final Aggregators aggregators;
     private final CaseResultNotifier results;
     private final AgentAnswerer agents;
+    private final SecretResolver secrets;
+    private static final Logger log = LoggerFactory.getLogger(CaseActivitiesImpl.class);
     private final HumanTaskNotifier notifier;
     private final OrgGraphQueries graph = new OrgGraphQueries();
     private final LlmProviderQueries providers = new LlmProviderQueries();
     private final HoldPolicyQueries holdPolicies = new HoldPolicyQueries();
 
+    /** @param secrets resolves the {@code env:NAME} references of holders' tool credentials (ADR-0025 §1) */
     public CaseActivitiesImpl(TenantTransactions transactions, Authorizer authorizer, Routers routers,
-            Aggregators aggregators, AgentAnswerer agents, HumanTaskNotifier notifier, CaseResultNotifier results) {
+            Aggregators aggregators, AgentAnswerer agents, SecretResolver secrets, HumanTaskNotifier notifier,
+            CaseResultNotifier results) {
+        this.secrets = Objects.requireNonNull(secrets);
         this.transactions = Objects.requireNonNull(transactions);
         this.authorizer = Objects.requireNonNull(authorizer);
         this.visibility = new ReviewVisibility(authorizer);
@@ -354,6 +370,14 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 if (!open.get().kind().equals("approve_draft") || draftId.isEmpty()) {
                     return null;
                 }
+                // Approving sends tool-based claims up as written: only the holder whose token read them may, while
+                // they still hold the node (ADR-0025 §4).
+                boolean citesTools = tx.sql("""
+                                select count(*) > 0 from claims where response_id = ? and sources @> '[{"type": "tool"}]'""")
+                        .param(draftId.get()).query(Boolean.class).single();
+                if (citesTools && !mayApproveToolData(tx, task, answer.userId())) {
+                    return null;
+                }
                 tx.sql("""
                                 update responses set status = 'submitted', submitted_at = now(), approved_by_user_id = ?
                                 where id = ? and status = 'draft'""")
@@ -403,6 +427,15 @@ public final class CaseActivitiesImpl implements CaseActivities {
         });
     }
 
+    /** Whether {@code user} may let tool data up from this task: they made every call and still hold the node. */
+    private boolean mayApproveToolData(JdbcClient tx, Task task, UUID user) {
+        boolean fetchedByThem = tx.sql("""
+                        select count(*) = 0 from tool_calls
+                        where task_id = ? and outcome <> 'refused' and fetched_as_user_id <> ?""")
+                .params(task.id(), user).query(Boolean.class).single();
+        return fetchedByThem && graph.currentHolder(tx, task.assigneeNode()).filter(user::equals).isPresent();
+    }
+
     /** A hybrid node's stored draft, as {@link DraftAnswer} reads it. */
     private Draft draft(JdbcClient tx, Task task, UUID draftId) {
         String title = graph.node(tx, task.assigneeNode()).orElseThrow().title();
@@ -440,6 +473,10 @@ public final class CaseActivitiesImpl implements CaseActivities {
             // A held answer's review (ADR-0022): the task delegated, so its routing SLA is 0; use the node's.
             Optional<UUID> draft = tx.sql("select draft_response_id from holds where task_id = ?")
                     .param(task.id()).query(UUID.class).optional();
+            // A task that read tool data is only ever its holder's (ADR-0025 §4): a tool-data hold, or a hybrid draft
+            // or notes built on it. Remind them; never hand it to anyone else, who would see what their token read.
+            boolean toolHold = tx.sql("select count(*) > 0 from tool_calls where task_id = ? and outcome <> 'refused'")
+                    .param(task.id()).query(Boolean.class).single();
             long sla = draft.isPresent() ? humanSla(tx, task.assigneeNode(), input) : task.slaMillis();
             if (draft.isPresent()) {
                 tx.sql("update holds set state = 'escalated' where task_id = ? and state in ('awaiting_review', 'escalated')")
@@ -450,6 +487,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
                         .params(sla, open.get().getKey()).update();
                 audit(tx, tenant, "system", null, task.assigneeNode(), "task.reminded", "task", task.id(), Map.of());
                 return new Escalation(open.get().getKey(), true, sla);
+            }
+            if (toolHold) {
+                return Escalation.exhausted();
             }
             if (attempt <= 1) {
                 Optional<UUID> parentHolder = graph.node(tx, task.assigneeNode())
@@ -485,11 +525,25 @@ public final class CaseActivitiesImpl implements CaseActivities {
 
     @Override
     public TaskOutcome answerWithAgent(TaskInput input) {
+        return answerWithAgent(input, false).submitted();
+    }
+
+    @Override
+    public AggregateResult answerWithAgentForReview(TaskInput input) {
+        return answerWithAgent(input, true);
+    }
+
+    /**
+     * The agent answers with no transaction open, then its answer is stored. Claims that cite tool data never go up
+     * unreviewed (ADR-0025 §4): with {@code mayHold} they are held for the holder whose token fetched them; without
+     * it (a task started before tool holds), or when that person no longer holds the node, they are withheld at once.
+     */
+    private AggregateResult answerWithAgent(TaskInput input, boolean mayHold) {
         TenantId tenant = new TenantId(input.tenantId());
-        record Prepared(Optional<TaskOutcome> done, AgentRequest request) {}
+        record Prepared(Optional<AggregateResult> done, AgentRequest request) {}
         Prepared prepared = transactions.inTenant(tenant, tx -> {
             Task task = task(tx, input.taskId());
-            Optional<TaskOutcome> existing = submittedOutcome(tx, task.id());
+            Optional<AggregateResult> existing = aggregated(tx, task, input);
             if (existing.isPresent()) {
                 return new Prepared(existing, null);
             }
@@ -503,22 +557,84 @@ public final class CaseActivitiesImpl implements CaseActivities {
 
         return transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
-            Optional<TaskOutcome> existing = submittedOutcome(tx, task.id());
+            Optional<AggregateResult> existing = aggregated(tx, task, input);
             if (existing.isPresent()) {
                 return existing.get();
+            }
+            insertToolCalls(tx, tenant, task.id(), answer.toolCalls());
+            List<ClaimDraft> claims = answer.declined() ? List.of() : agentClaims(task, answer);
+            Set<Integer> toolClaims = toolClaims(claims);
+            if (!toolClaims.isEmpty()) {
+                return holdToolClaims(tx, tenant, task, input, answer, claims, toolClaims, mayHold);
             }
             String kind = answer.kind();
             UUID responseId = insertResponse(tx, tenant, task, kind, answer.text(), "agent", null,
                     answer.confidence().orElse(null), answer.model().orElse(null), false, gapsJson(answer.gaps()));
             recordCost(tx, responseId, answer.usage());
-            if (!answer.declined()) {
-                insertClaims(tx, tenant, task.graphId(), responseId, agentClaims(task, answer));
-            }
+            insertClaims(tx, tenant, task.graphId(), responseId, claims);
             setState(tx, task.id(), answer.declined() ? "declined" : "submitted");
             audit(tx, tenant, "agent", null, task.assigneeNode(), "response.submitted", "response", responseId,
                     Map.of("kind", kind, "producedBy", "agent"));
-            return new TaskOutcome(task.id(), kind, responseId);
+            return AggregateResult.wentUp(new TaskOutcome(task.id(), kind, responseId));
         });
+    }
+
+    /** Indexes of the claims that cite a tool call (ADR-0025 §3): the ones a {@code tool_data} hold holds. */
+    private static Set<Integer> toolClaims(List<ClaimDraft> claims) {
+        return IntStream.range(0, claims.size())
+                .filter(i -> claims.get(i).sources().stream().anyMatch(source -> "tool".equals(source.get("type"))))
+                .boxed()
+                .collect(Collectors.toSet());
+    }
+
+    /**
+     * Stores the agent's answer as a draft nobody above can read and holds its tool-based claims (ADR-0025 §4): the
+     * hold's only reviewer is the holder whose token fetched the data, who must still hold the node. If there is no
+     * such person, or the task can't wait for a review, the claims are withheld at once and the rest goes up.
+     */
+    private AggregateResult holdToolClaims(JdbcClient tx, TenantId tenant, Task task, TaskInput input,
+            AgentAnswer answer, List<ClaimDraft> claims, Set<Integer> toolClaims, boolean mayHold) {
+        UUID draftId = insertResponse(tx, tenant, task, answer.kind(), answer.text(), "agent", null,
+                answer.confidence().orElse(null), answer.model().orElse(null), true, gapsJson(answer.gaps()));
+        recordCost(tx, draftId, answer.usage());
+        List<UUID> claimIds = insertClaims(tx, tenant, task.graphId(), draftId, claims);
+        insertEvidence(tx, tenant, claimIds, answer.evidence());
+
+        Set<UUID> fetchedBy = answer.toolCalls().stream()
+                .map(ToolCallRecord::fetchedAsUserId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Optional<UUID> holder = graph.currentHolder(tx, task.assigneeNode());
+        if (!mayHold || fetchedBy.size() != 1 || holder.isEmpty() || !fetchedBy.contains(holder.get())) {
+            String nodeTitle = graph.node(tx, task.assigneeNode()).map(GraphNode::title).orElseThrow();
+            HeldDraft draft = new HeldDraft(answer.kind(), answer.text(), claims, toolClaims, nodeTitle, answer.gaps());
+            FinalAnswer withheld = FinalAnswer.perClaim(draft, claimIds, Map.of(), null);
+            UUID finalId = supersede(tx, tenant, task, draftId, withheld, null);
+            setState(tx, task.id(), withheld.kind().equals("declined") ? "declined" : "submitted");
+            audit(tx, tenant, "system", null, task.assigneeNode(), "response.submitted", "response", finalId,
+                    Map.of("kind", withheld.kind(), "producedBy", "agent", "withheldToolClaims",
+                            Integer.toString(toolClaims.size())));
+            return AggregateResult.wentUp(new TaskOutcome(task.id(), withheld.kind(), finalId));
+        }
+
+        UUID reviewer = holder.get();
+        UUID holdId = Uuid7.generate();
+        tx.sql("""
+                        insert into holds (id, tenant_id, task_id, draft_response_id, triggered, held_claim_ids,
+                                           on_timeout, window_ends_at)
+                        values (?, ?, ?, ?, '{tool_data}', ?::uuid[], 'withhold_held', ?)""")
+                .params(holdId, tenant.value(), task.id(), draftId,
+                        uuidArray(toolClaims.stream().sorted().map(claimIds::get).toList()),
+                        timestamp(Instant.ofEpochMilli(input.deadlineEpochMillis())))
+                .update();
+        long sla = humanSla(tx, task.assigneeNode(), input);
+        UUID requestId = insertHumanRequest(tx, tenant, task.id(), reviewer, sla, "review", draftId);
+        tx.sql("update holds set state = 'awaiting_review' where id = ?").param(holdId).update();
+        setState(tx, task.id(), "awaiting_approval");
+        audit(tx, tenant, "system", null, task.assigneeNode(), "response.held", "hold", holdId, Map.of(
+                "triggered", "TOOL_DATA", "heldClaims", Integer.toString(toolClaims.size()),
+                "onTimeout", TimeoutAction.WITHHOLD_HELD.name()));
+        return AggregateResult.held(holdId, requestId, sla, TimeoutAction.WITHHOLD_HELD.name());
     }
 
     @Override
@@ -555,17 +671,29 @@ public final class CaseActivitiesImpl implements CaseActivities {
 
             // Kept even when the agent declined: its cost, and the feedback record (FR-C5). Never sent up as it is.
             // A partial draft keeps its gaps: approving or releasing it sends them up with it (ADR-0024 §5).
+            insertToolCalls(tx, tenant, task.id(), answer.toolCalls());
             String kind = answer.kind();
             UUID draftId = insertResponse(tx, tenant, task, kind, answer.text(), "hybrid", null,
                     answer.confidence().orElse(null), answer.model().orElse(null), true, gapsJson(answer.gaps()));
             tx.sql("update responses set autonomy_level = ? where id = ?").params(routed.level(), draftId).update();
             recordCost(tx, draftId, answer.usage());
-            if (!answer.declined()) {
-                insertClaims(tx, tenant, task.graphId(), draftId, agentClaims(task, answer));
+            boolean usable = !answer.declined();
+            if (usable) {
+                List<ClaimDraft> claims = agentClaims(task, answer);
+                List<UUID> claimIds = insertClaims(tx, tenant, task.graphId(), draftId, claims);
+                insertEvidence(tx, tenant, claimIds, answer.evidence());
+                // Tool data is shown only to the holder whose token read it (ADR-0025 §4). If that isn't who the
+                // request goes to, the draft isn't shown: they get the plain question.
+                if (!toolClaims(claims).isEmpty()) {
+                    Set<UUID> fetchedBy = answer.toolCalls().stream().map(ToolCallRecord::fetchedAsUserId)
+                            .filter(Objects::nonNull).collect(Collectors.toSet());
+                    usable = fetchedBy.equals(Set.of(routed.recipient()))
+                            && graph.currentHolder(tx, task.assigneeNode()).filter(routed.recipient()::equals).isPresent();
+                }
             }
 
-            String requestKind = !answer.declined() && routed.level() >= 2 ? "approve_draft" : "answer";
-            UUID attached = answer.declined() ? null : draftId;
+            String requestKind = usable && routed.level() >= 2 ? "approve_draft" : "answer";
+            UUID attached = usable ? draftId : null;
             UUID requestId = insertHumanRequest(tx, tenant, task.id(), routed.recipient(), task.slaMillis(),
                     requestKind, attached);
             setState(tx, task.id(), "awaiting_human");
@@ -580,7 +708,117 @@ public final class CaseActivitiesImpl implements CaseActivities {
         NodeBinding binding = graph.binding(tx, node.id());
         Optional<ProviderConfig> provider = binding.llmProviderId().flatMap(id -> providers.provider(tx, id));
         return new AgentRequest(input.tenantId(), task.caseId(), task.id(), node.id(), node.title(),
-                graph.charterSummary(tx, node.id()), binding.model(), provider, task.question());
+                graph.charterSummary(tx, node.id()), binding.model(), provider, task.question(), toolAccess(tx, node.id()));
+    }
+
+    /**
+     * The tools a node's agent may use now (ADR-0025 §1): only grants made by the node's current holder (not a
+     * delegate), on servers that take a user token, with that holder's own credential. No holder, no tools. A
+     * credential that has expired or whose secret can't be resolved leaves that server out; the agent then answers
+     * from its charter, as it would with no tools.
+     */
+    private List<ToolAccess> toolAccess(JdbcClient tx, UUID nodeId) {
+        Optional<UUID> holder = graph.currentHolder(tx, nodeId);
+        if (holder.isEmpty()) {
+            return List.of();
+        }
+        record Row(UUID serverId, String name, String endpoint, List<String> tools, String label, String secretRef) {}
+        List<Row> rows = tx.sql("""
+                        select s.id, s.name, s.endpoint, nt.allowed_tools, nt.label, uc.secret_ref
+                        from node_tools nt
+                        join mcp_servers s on s.id = nt.mcp_server_id
+                        join user_credentials uc on uc.mcp_server_id = s.id and uc.user_id = nt.granted_by
+                        where nt.node_id = ? and nt.granted_by = ?
+                          and s.auth_kind = 'user_token' and s.transport = 'streamable_http'
+                          and (uc.expires_at is null or uc.expires_at > now())
+                        order by s.name""")
+                .params(nodeId, holder.get())
+                .query((rs, n) -> new Row(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("endpoint"),
+                        List.of((String[]) rs.getArray("allowed_tools").getArray()), rs.getString("label"),
+                        rs.getString("secret_ref")))
+                .list();
+        List<ToolAccess> accesses = new ArrayList<>();
+        for (Row row : rows) {
+            try {
+                ToolServer server = new ToolServer(row.serverId(), row.name(), endpoint(row.endpoint()),
+                        serverHeaders(tx, row.serverId()));
+                ToolGrant grant = new ToolGrant(row.serverId(), row.name(), Set.copyOf(row.tools()),
+                        grantScopes(tx, nodeId, row.serverId()), SensitivityLabel.fromDbValue(row.label()));
+                ToolCredential credential = new ToolCredential(secrets.resolve(row.secretRef()).reveal());
+                accesses.add(new ToolAccess(server, grant, holder.get(), credential));
+            } catch (LlmException | IllegalArgumentException e) {
+                // The message names a reference or a rule, never a secret.
+                log.warn("Tool server {} left out for node {}: {}", row.name(), nodeId, e.getMessage());
+            }
+        }
+        return accesses;
+    }
+
+    /** Parses an endpoint without echoing it: a malformed URL may carry credentials, and the message gets logged. */
+    private static URI endpoint(String text) {
+        try {
+            return new URI(text);
+        } catch (java.net.URISyntaxException e) {
+            throw new IllegalArgumentException("the tool server endpoint is not a valid URL");
+        }
+    }
+
+    /** {@code mcp_servers.config.headers}: extra request headers, never secrets (ADR-0025 §6). */
+    private static Map<String, String> serverHeaders(JdbcClient tx, UUID serverId) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        tx.sql("""
+                        select h.key, h.value from mcp_servers s,
+                             jsonb_each_text(case when jsonb_typeof(s.config -> 'headers') = 'object'
+                                                  then s.config -> 'headers' else '{}'::jsonb end) h
+                        where s.id = ?""")
+                .param(serverId)
+                .query((rs, n) -> headers.put(rs.getString("key"), rs.getString("value")))
+                .list();
+        return headers;
+    }
+
+    /** {@code node_tools.allowed_scopes}, a list of string maps (checked by {@code node_tool_scopes_valid}). */
+    private static List<Map<String, String>> grantScopes(JdbcClient tx, UUID nodeId, UUID serverId) {
+        Map<Long, Map<String, String>> scopes = new java.util.TreeMap<>();
+        tx.sql("""
+                        select e.n, kv.key, kv.value
+                        from node_tools nt, jsonb_array_elements(nt.allowed_scopes) with ordinality as e(scope, n),
+                             jsonb_each_text(e.scope) kv
+                        where nt.node_id = ? and nt.mcp_server_id = ?""")
+                .params(nodeId, serverId)
+                .query((rs, n) -> scopes.computeIfAbsent(rs.getLong("n"), k -> new LinkedHashMap<>())
+                        .put(rs.getString("key"), rs.getString("value")))
+                .list();
+        return List.copyOf(scopes.values());
+    }
+
+    /** Stores the quotes the claims cite (ADR-0025 §3), for the review; the database re-checks each against its call. */
+    private static void insertEvidence(JdbcClient tx, TenantId tenant, List<UUID> claimIds,
+            List<AgentAnswer.Evidence> evidence) {
+        Map<Integer, Integer> ordinals = new HashMap<>();
+        for (AgentAnswer.Evidence quote : evidence) {
+            int ordinal = ordinals.merge(quote.claimIndex(), 1, Integer::sum);
+            tx.sql("insert into claim_evidence (tenant_id, claim_id, ordinal, tool_call_id, quote) values (?, ?, ?, ?, ?)")
+                    .params(tenant.value(), claimIds.get(quote.claimIndex()), ordinal, quote.toolCallId(), quote.quote())
+                    .update();
+        }
+    }
+
+    /**
+     * Records an answer's tool calls (ADR-0025 §3), in the transaction that stores the answer: a retried activity
+     * whose earlier attempt rolled back left none, and one that committed returns before calling this.
+     */
+    private static void insertToolCalls(JdbcClient tx, TenantId tenant, UUID taskId, List<ToolCallRecord> calls) {
+        for (ToolCallRecord call : calls) {
+            tx.sql("""
+                            insert into tool_calls (id, tenant_id, task_id, ordinal, mcp_server_id, tool, arguments,
+                                                    outcome, fetched_as_user_id, output, output_chars, truncated, label)
+                            values (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)""")
+                    .params(call.id(), tenant.value(), taskId, call.ordinal(), call.serverId(), call.tool(),
+                            Json.value(call.arguments()), call.outcome().dbValue(), call.fetchedAsUserId(),
+                            call.output(), call.outputChars(), call.truncated(), call.label().dbValue())
+                    .update();
+        }
     }
 
     /** The agent's claims; an answer without any is one internal claim, so every answer carries a label. */
@@ -624,12 +862,31 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 setState(tx, task.id(), "timed_out");
                 return TaskOutcome.withoutResponse(task.id(), "timed_out");
             }
-            DraftAnswer released = DraftAnswer.released(draft(tx, task, draftId.get()));
+            Draft draft = draft(tx, task, draftId.get());
+            // Which of the draft's claims (in the order draft() lists them) cite tool data.
+            List<Boolean> citesTools = tx.sql("""
+                            select sources @> '[{"type": "tool"}]' from claims where response_id = ? order by ordinal""")
+                    .param(draftId.get()).query(Boolean.class).list();
+            Set<Integer> toolIndexes = IntStream.range(0, citesTools.size()).filter(citesTools::get).boxed()
+                    .collect(Collectors.toSet());
+            DraftAnswer released = DraftAnswer.released(draft, toolIndexes);
             record Model(BigDecimal confidence, String model) {}
             Model model = tx.sql("select confidence, model from responses where id = ?").param(draftId.get())
                     .query((rs, row) -> new Model(rs.getBigDecimal("confidence"), rs.getString("model"))).single();
-            // A partial draft goes up partial, with its gaps (ADR-0024 §5).
-            List<Gap> gaps = GapQueries.of(tx, draftId.get());
+            // A partial draft goes up partial, with its gaps (ADR-0024 §5); left-out tool claims are a withheld gap.
+            List<Gap> gaps = new ArrayList<>(GapQueries.of(tx, draftId.get()));
+            if (!toolIndexes.isEmpty()) {
+                gaps.add(Gap.of(draft.nodeTitle(), Gap.Reason.WITHHELD, (toolIndexes.size() == 1 ? "1 statement"
+                        : toolIndexes.size() + " statements") + " withheld by their reviewer"));
+            }
+            if (released.claims().isEmpty()) {
+                UUID declinedId = insertResponse(tx, tenant, task, "declined",
+                        gaps.getLast().text() + ".", "agent", null, null, null, false, gapsJson(gaps));
+                setState(tx, task.id(), "declined");
+                audit(tx, tenant, "system", null, task.assigneeNode(), "response.submitted", "response", declinedId,
+                        Map.of("kind", "declined", "producedBy", "agent", "draftOutcome", "released"));
+                return new TaskOutcome(task.id(), "declined", declinedId);
+            }
             String kind = gaps.isEmpty() ? "answer" : "partial";
             UUID responseId = insertResponse(tx, tenant, task, kind, released.text(), "agent", null,
                     model.confidence(), model.model(), false, gapsJson(gaps));
@@ -827,6 +1084,10 @@ public final class CaseActivitiesImpl implements CaseActivities {
             if (hold.isEmpty() || !validRequest) {
                 return null;   // the hold ended, or this person may not decide it (AC9)
             }
+            // Tool data is decided claim by claim, and only that way; other holds never claim by claim (ADR-0025 §4).
+            if (hold.get().toolData() != (parsed.get() instanceof HoldDecision.PerClaim)) {
+                return null;
+            }
             UUID finalId;
             String kind;
             switch (parsed.get()) {
@@ -834,7 +1095,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     // Some held claims the reviewer couldn't see: they go up too, marked as not reviewed.
                     HeldDraft draft = heldDraft(tx, task, hold.get());
                     FinalAnswer answer = FinalAnswer.approve(draft, indexes(tx, hold.get(), unseen));
-                    finalId = supersede(tx, tenant, task, hold.get(), answer, approve.reviewer());
+                    finalId = supersede(tx, tenant, task, hold.get().draftId(), answer, approve.reviewer());
                     kind = answer.kind();
                 }
                 case HoldDecision.Approve approve -> {
@@ -845,6 +1106,14 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     finalId = hold.get().draftId();
                     kind = tx.sql("select kind from responses where id = ?").param(finalId).query(String.class).single();
                 }
+                case HoldDecision.PerClaim perClaim -> {
+                    Optional<TaskOutcome> decided = decideToolClaims(tx, tenant, task, hold.get(), perClaim);
+                    if (decided.isEmpty()) {
+                        return null;
+                    }
+                    finalId = decided.get().responseId();
+                    kind = decided.get().kind();
+                }
                 case HoldDecision.Rewrite rewrite -> {
                     if (unseen.containsAll(hold.get().heldClaimIds())) {
                         return null;   // nothing they may see to rewrite; HumanTaskService refuses this up front
@@ -852,7 +1121,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     HeldDraft draft = heldDraft(tx, task, hold.get());
                     FinalAnswer answer = FinalAnswer.rewrite(draft, rewrite.text(), rewrite.reviewer(),
                             indexes(tx, hold.get(), unseen));
-                    finalId = supersede(tx, tenant, task, hold.get(), answer, rewrite.reviewer());
+                    finalId = supersede(tx, tenant, task, hold.get().draftId(), answer, rewrite.reviewer());
                     kind = answer.kind();
                 }
             }
@@ -866,8 +1135,22 @@ public final class CaseActivitiesImpl implements CaseActivities {
             tx.sql("update hitl_requests set status = 'cancelled' where task_id = ? and status in ('pending', 'escalated')")
                     .param(task.id()).update();
             setState(tx, task.id(), kind.equals("declined") ? "declined" : "submitted");
+            Map<String, String> details = new LinkedHashMap<>();
+            details.put("decision", decision.decision());
+            details.put("response", finalId.toString());
+            if (parsed.get() instanceof HoldDecision.PerClaim) {
+                // How many went up, rewritten or not, and how many stayed behind; never the statements themselves.
+                Map<String, Long> counts = new HashMap<>();
+                tx.sql("select action, count(*) as n from hold_claim_decisions where hold_id = ? group by action")
+                        .param(hold.get().id())
+                        .query((rs, n) -> counts.put(rs.getString("action"), rs.getLong("n")))
+                        .list();
+                details.put("approved", counts.getOrDefault("approve", 0L).toString());
+                details.put("rewritten", counts.getOrDefault("rewrite", 0L).toString());
+                details.put("withheld", counts.getOrDefault("withhold", 0L).toString());
+            }
             audit(tx, tenant, "user", decision.userId(), task.assigneeNode(), "hold.resolved", "hold", hold.get().id(),
-                    Map.of("decision", decision.decision(), "response", finalId.toString()));
+                    details);
             return new TaskOutcome(task.id(), kind, finalId);
         });
     }
@@ -883,8 +1166,11 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 return submittedOutcome(tx, task.id()).orElseThrow(
                         () -> new IllegalStateException("task " + task.id() + " has no open hold and no answer"));
             }
-            FinalAnswer answer = FinalAnswer.release(heldDraft(tx, task, hold.get()), hold.get().onTimeout());
-            UUID finalId = supersede(tx, tenant, task, hold.get(), answer, null);
+            // Tool data nobody reviewed never goes up (ADR-0025 §4): every held claim is withheld.
+            FinalAnswer answer = hold.get().toolData()
+                    ? FinalAnswer.perClaim(heldDraft(tx, task, hold.get()), draftClaimIds(tx, hold.get()), Map.of(), null)
+                    : FinalAnswer.release(heldDraft(tx, task, hold.get()), hold.get().onTimeout());
+            UUID finalId = supersede(tx, tenant, task, hold.get().draftId(), answer, null);
             tx.sql("update holds set state = 'released', final_response_id = ?, closed_at = now() where id = ?")
                     .params(finalId, hold.get().id()).update();
             tx.sql("update hitl_requests set status = 'expired' where task_id = ? and status in ('pending', 'escalated')")
@@ -896,19 +1182,53 @@ public final class CaseActivitiesImpl implements CaseActivities {
         });
     }
 
-    private record OpenHold(UUID id, UUID draftId, List<UUID> heldClaimIds, TimeoutAction onTimeout) {}
+    /** @param toolData whether it holds tool-based claims (ADR-0025 §4): decided claim by claim, withheld at the end */
+    private record OpenHold(UUID id, UUID draftId, List<UUID> heldClaimIds, TimeoutAction onTimeout, boolean toolData) {}
 
     private static Optional<OpenHold> openHold(JdbcClient tx, UUID taskId) {
         return tx.sql("""
-                        select id, draft_response_id, held_claim_ids, on_timeout from holds
+                        select id, draft_response_id, held_claim_ids, on_timeout, 'tool_data' = any (triggered) as tool_data
+                        from holds
                         where task_id = ? and state in ('held', 'awaiting_review', 'escalated')
                         for update""")
                 .param(taskId)
                 .query((rs, row) -> new OpenHold(rs.getObject("id", UUID.class),
                         rs.getObject("draft_response_id", UUID.class),
                         List.of((UUID[]) rs.getArray("held_claim_ids").getArray()),
-                        TimeoutAction.valueOf(rs.getString("on_timeout").toUpperCase(Locale.ROOT))))
+                        TimeoutAction.valueOf(rs.getString("on_timeout").toUpperCase(Locale.ROOT)),
+                        rs.getBoolean("tool_data")))
                 .optional();
+    }
+
+    /**
+     * Records the holder's decision on each held tool-based claim and stores what goes up (ADR-0025 §4). Empty, and
+     * nothing stored, unless the decider is the holder whose token made every call and still holds the node, and
+     * every decided claim is held. A held claim without an action is recorded as withheld.
+     */
+    private Optional<TaskOutcome> decideToolClaims(JdbcClient tx, TenantId tenant, Task task, OpenHold hold,
+            HoldDecision.PerClaim decision) {
+        if (!mayApproveToolData(tx, task, decision.reviewer())
+                || !hold.heldClaimIds().containsAll(decision.choices().keySet())) {
+            return Optional.empty();
+        }
+        List<UUID> claimIds = draftClaimIds(tx, hold);
+        Map<Integer, ClaimChoice> byIndex = new HashMap<>();
+        for (UUID held : hold.heldClaimIds()) {
+            ClaimChoice choice = decision.choices().getOrDefault(held, ClaimChoice.withhold());
+            byIndex.put(claimIds.indexOf(held), choice);
+            tx.sql("insert into hold_claim_decisions (tenant_id, hold_id, claim_id, action, text) values (?, ?, ?, ?, ?)")
+                    .params(tenant.value(), hold.id(), held, choice.action().dbValue(), choice.text())
+                    .update();
+        }
+        FinalAnswer answer = FinalAnswer.perClaim(heldDraft(tx, task, hold), claimIds, byIndex, decision.reviewer());
+        UUID finalId = supersede(tx, tenant, task, hold.draftId(), answer, decision.reviewer());
+        return Optional.of(new TaskOutcome(task.id(), answer.kind(), finalId));
+    }
+
+    /** The held draft's claim ids, in the order {@link #heldDraft} lists its claims. */
+    private static List<UUID> draftClaimIds(JdbcClient tx, OpenHold hold) {
+        return tx.sql("select id from claims where response_id = ? order by ordinal")
+                .param(hold.draftId()).query(UUID.class).list();
     }
 
     /** Indexes into the draft's claims (by ordinal, as {@link #heldDraft} lists them) of the claims in {@code claimIds}. */
@@ -970,11 +1290,11 @@ public final class CaseActivitiesImpl implements CaseActivities {
 
 
     /** Stores what goes up as the next version of the node's response; the draft becomes superseded. */
-    private static UUID supersede(JdbcClient tx, TenantId tenant, Task task, OpenHold hold, FinalAnswer answer,
+    private static UUID supersede(JdbcClient tx, TenantId tenant, Task task, UUID draftId, FinalAnswer answer,
             UUID approvedBy) {
         // Responses keep submitted_at for every status but draft (V4): for a superseded draft it is when it left draft.
         tx.sql("update responses set status = 'superseded', submitted_at = now() where id = ?")
-                .param(hold.draftId()).update();
+                .param(draftId).update();
         UUID id = insertResponse(tx, tenant, task, answer.kind(), answer.text(), "system", approvedBy, null, null,
                 false, gapsJson(answer.gaps()));
         insertClaims(tx, tenant, task.graphId(), id, answer.claims());

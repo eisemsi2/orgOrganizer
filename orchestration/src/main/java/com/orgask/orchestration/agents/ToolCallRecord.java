@@ -1,0 +1,48 @@
+package com.orgask.orchestration.agents;
+
+import com.orgask.core.SensitivityLabel;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * One tool call of an agent answer, as stored in {@code tool_calls} (ADR-0025 §3): the evidence a review shows and
+ * the audit record. Refused calls are recorded too.
+ *
+ * @param ordinal         the call's number in the answer (1, 2, ...), which claims cite
+ * @param fetchedAsUserId whose credential made the call; null when refused (no server was reached)
+ * @param output          the output as the model saw it, at most {@link ToolPolicy#MAX_OUTPUT_CHARS}
+ * @param outputChars     the output's full length before the cut
+ */
+public record ToolCallRecord(UUID id, int ordinal, UUID serverId, String serverName, String tool,
+        Map<String, Object> arguments, Outcome outcome, UUID fetchedAsUserId, String output, int outputChars,
+        boolean truncated, SensitivityLabel label) {
+
+    public enum Outcome {
+        OK, ERROR, REFUSED, TIMED_OUT;
+
+        /** The value stored in {@code tool_calls.outcome}. */
+        public String dbValue() {
+            return name().toLowerCase(java.util.Locale.ROOT);
+        }
+    }
+
+    public ToolCallRecord {
+        Objects.requireNonNull(id, "id");
+        Objects.requireNonNull(serverId, "serverId");
+        Objects.requireNonNull(serverName, "serverName");
+        Objects.requireNonNull(tool, "tool");
+        arguments = Map.copyOf(arguments);
+        Objects.requireNonNull(outcome, "outcome");
+        Objects.requireNonNull(output, "output");
+        Objects.requireNonNull(label, "label");
+        if ((outcome == Outcome.REFUSED) != (fetchedAsUserId == null)) {
+            throw new IllegalArgumentException("a call is made as someone exactly when it isn't refused");
+        }
+    }
+
+    /** Whether a claim may cite this call: it ran and returned something. */
+    public boolean citable() {
+        return outcome == Outcome.OK || outcome == Outcome.ERROR;
+    }
+}

@@ -14,7 +14,8 @@ db/
 │   ├── V9__llm_router_model.sql            # llm_providers.router_model: at most one routing model per tenant (ADR-0019)
 │   ├── V10__aggregation_holds.sql          # hold_policies, holds, review requests, tenant default case timeout (ADR-0022)
 │   ├── V11__hybrid_drafts.sql              # a request's draft belongs to its own task (ADR-0023)
-│   └── V12__response_gaps.sql              # responses.gaps: what an answer doesn't cover (ADR-0024)
+│   ├── V12__response_gaps.sql              # responses.gaps: what an answer doesn't cover (ADR-0024)
+│   └── V13__agent_tools.sql                # agent tools over MCP: grants, tool calls, tool-data holds (ADR-0025)
 └── tests/
     ├── 00_helpers.sql               # test schema: assertions, deterministic ids, fixture
     ├── 10_tenancy_and_rls.sql
@@ -25,6 +26,7 @@ db/
     ├── 60_aggregation_holds.sql     # hold policies, the hold state machine, review requests, tenant timeout
     ├── 70_hybrid_drafts.sql         # a request's draft (to approve, notes, review) is a response of its own task
     ├── 80_partial_answers.sql       # gaps are well-formed and agree with the kind (answer: none; partial: some)
+    ├── 90_agent_tools.sql           # token references, node tool grants, tool calls, per-claim decisions, withheld gaps
     └── mapping/                     # Postgres state -> SpiceDB relationships, compared with authz/validations
 ```
 
@@ -68,7 +70,7 @@ erDiagram
     responses ||--o{ holds : "draft / final"
 ```
 
-Tables: `tenants`, `users`, `chat_identities`, `graphs`, `graph_shares`, `nodes`, `node_assignments`, `consult_links`, `charter_versions`, `llm_providers`, `mcp_servers`, `user_credentials`, `node_bindings`, `node_tools`, `projects`, `project_nodes`, `cases`, `case_shares`, `tasks`, `responses`, `response_shares`, `claims`, `declassifications`, `hitl_requests`, `hold_policies`, `holds`, `audit_events`, `authz_outbox`. View: `authz_relationships`.
+Tables: `tenants`, `users`, `chat_identities`, `graphs`, `graph_shares`, `nodes`, `node_assignments`, `consult_links`, `charter_versions`, `llm_providers`, `mcp_servers`, `user_credentials`, `node_bindings`, `node_tools`, `projects`, `project_nodes`, `cases`, `case_shares`, `tasks`, `responses`, `response_shares`, `claims`, `declassifications`, `hitl_requests`, `hold_policies`, `holds`, `hold_claim_decisions`, `tool_calls`, `claim_evidence`, `audit_events`, `authz_outbox`. View: `authz_relationships`.
 
 ## 2. Conventions
 
@@ -157,7 +159,25 @@ The only legal way across scopes. `declassifications_check` requires:
 | A full answer has no gaps; a partial answer has at least one | CHECK `responses_gaps_match_kind` |
 
 Gaps restate the question, never the charter, and are visible wherever the answer is. Aggregation carries them up;
-the answer text doesn't contain them. Partial rows from before V12 have one gap pointing at their text.
+the answer text doesn't contain them. Partial rows from before V12 have one gap pointing at their text. Since V13 a
+gap's reason can also be `withheld`: tool-based statements their reviewer didn't let go up (ADR-0025).
+
+### Agent tools (ADR-0025)
+| Rule | Mechanism |
+|---|---|
+| A token reference (`env:NAME`) belongs to one user, in every tenant (it names one server variable) | EXCLUDE `user_credentials_one_user_per_secret` |
+| Node tools list their tools explicitly: at least one, none blank (no "every tool") | NOT NULL + CHECK `node_tools_tools_named` |
+| Scopes are objects naming the same arguments, with non-blank string values | CHECK `node_tools_scopes_valid` (function `node_tool_scopes_valid`) |
+| Node tools record who granted them; tool data has a label (default `confidential`) | NOT NULL `granted_by`, CHECK on `label` |
+| A tool call's number is unique in its task; output ≤ 16,000 characters, `truncated` exactly when cut | UNIQUE, CHECKs on `tool_calls` |
+| A refused call reached no server: no credentials, no output | CHECKs on `tool_calls` |
+| A hold can be triggered by `tool_data` and resolved `per_claim` | CHECKs `holds_triggered_check`, `holds_decision_check` |
+| Only a held claim can be decided, once, with text exactly for a rewrite; decisions are final once the hold closes | PK, CHECKs, trigger `hold_claim_decisions_check` |
+| Evidence quotes a call that ran for the claim's own task, and appears in its output (whitespace normalised); kept apart from `claims.sources` so it never goes up | trigger `claim_evidence_check`, CHECK (1–300 characters) |
+| `tool_calls`, `claim_evidence` and `hold_claim_decisions` are tenant-isolated | FORCE RLS |
+
+Whether a grant is still valid (its `granted_by` still holds the node) is checked by code at each answer, because it
+changes with time; V13 deleted `node_tools` rows written before it, which had no grantor.
 
 ### Audit log
 `audit_events` is append-only: triggers reject UPDATE, DELETE and TRUNCATE. Object references are plain ids (no FKs), so purges never break it. `details` must contain ids, reasons and decisions only, **never private content**.

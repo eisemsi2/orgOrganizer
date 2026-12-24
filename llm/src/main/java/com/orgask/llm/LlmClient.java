@@ -9,4 +9,12 @@ package com.orgask.llm;
 public interface LlmClient {
 
     LlmResult complete(LlmRequest request);
+
+    /**
+     * One tool round (ADR-0025 §3). Clients without tool support fail permanently, so an agent with tools on such a
+     * provider is an explicit failure rather than a silent charter-only answer.
+     */
+    default ToolTurn converse(ToolConversation conversation) {
+        throw new LlmException(LlmException.Kind.PERMANENT, "this model client does not support tool calls");
+    }
 }
