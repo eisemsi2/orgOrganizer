@@ -15,7 +15,8 @@ db/
 │   ├── V10__aggregation_holds.sql          # hold_policies, holds, review requests, tenant default case timeout (ADR-0022)
 │   ├── V11__hybrid_drafts.sql              # a request's draft belongs to its own task (ADR-0023)
 │   ├── V12__response_gaps.sql              # responses.gaps: what an answer doesn't cover (ADR-0024)
-│   └── V13__agent_tools.sql                # agent tools over MCP: grants, tool calls, tool-data holds (ADR-0025)
+│   ├── V13__agent_tools.sql                # agent tools over MCP: grants, tool calls, tool-data holds (ADR-0025)
+│   └── V14__tool_review_sources_and_summaries.sql  # the scope each call ran under; suggested safe summaries (ADR-0025 §8)
 └── tests/
     ├── 00_helpers.sql               # test schema: assertions, deterministic ids, fixture
     ├── 10_tenancy_and_rls.sql
@@ -175,6 +176,8 @@ gap's reason can also be `withheld`: tool-based statements their reviewer didn't
 | Only a held claim can be decided, once, with text exactly for a rewrite; decisions are final once the hold closes | PK, CHECKs, trigger `hold_claim_decisions_check` |
 | Evidence quotes a call that ran for the claim's own task, and appears in its output (whitespace normalised); kept apart from `claims.sources` so it never goes up | trigger `claim_evidence_check`, CHECK (1–300 characters) |
 | `tool_calls`, `claim_evidence` and `hold_claim_decisions` are tenant-isolated | FORCE RLS |
+| A call's `scope` is a non-empty object of text values, never on a refused call (V14) | CHECK `tool_calls_scope_valid` |
+| A claim's suggested `safe_summary` (1–300 characters) never quotes its own evidence, case and whitespace aside, whichever is written last (V14) | CHECK, triggers `claim_summary_check` and `claim_evidence_summary_check` |
 
 Whether a grant is still valid (its `granted_by` still holds the node) is checked by code at each answer, because it
 changes with time; V13 deleted `node_tools` rows written before it, which had no grantor.
