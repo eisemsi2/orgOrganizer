@@ -197,7 +197,7 @@ As built:
 - The `hold.resolved` audit event of a per-claim decision counts how many claims were approved, rewritten and
   withheld, never the text.
 
-**Second milestone** (agreed 2026-12-22; its own PR, this ADR amended):
+**Second milestone** (agreed 2026-12-22; its own PR, designed in section 8):
 - grouping held claims by source, with one decision per source that can be overridden per claim;
 - an agent-written safe summary per claim, offered as "Send summary";
 - the "goes up to" path from the reviewer's node to the asker;
@@ -247,6 +247,74 @@ As built (`ToolSetupService`):
   It brings Reactor and a JSON-schema validator, and uses Jackson 3, the same major version as Spring Boot 4.
 - **Workflow:** a version marker, `tool-holds`, keeps cases already running on today's path. New agent answers
   with held claims go through the existing `review()` loop.
+
+### 8. The review, second milestone (amendment 2026-12-24, Proposed)
+
+The first milestone made tool data safe; this one makes reviewing it quick enough to do. Nothing here lets data up
+that the first milestone would have stopped: every path still ends in a per-claim approve, rewrite or withhold by
+the holder who fetched it, checked again by the workflow.
+
+**8a. Sources and groups.**
+- Every tool call records the **scope it ran under** (`tool_calls.scope`): the grant's scope entry its arguments
+  matched, e.g. `{owner: acme, repo: payments-api}`. It is null for a grant without scopes and for refused calls.
+- A **source** is a server and a scope, shown as `GitHub · acme/payments-api` (scope values in key order), or just
+  the server's name when there's no scope.
+- A claim's sources are those of the calls its evidence cites. **Claims with the same sources form a group.** Most
+  answers have one group per repository; a claim that combines two repositories gets its own group.
+- Group ids are `g1`, `g2`… in the order of each group's first claim. They're computed from the stored evidence,
+  which never changes, so the view and the decision agree.
+- **A group decision** is `approve`, `summary` or `withhold`, and applies to every claim in the group that has no
+  action of its own. **A claim's own action overrides it.** A claim with neither is withheld, as before.
+- Group and claim actions are **resolved into per-claim actions in `HumanTaskService`** before the decision is
+  sent. The workflow, its activity and their checks are unchanged, so no new version marker is needed.
+
+**8b. Suggested safe summaries.**
+- In the same final call, the agent writes a **`summary` for each tool-based claim**: the conclusion without
+  identifiers, names, numbers, quotes or links, e.g. "One security fix is still open". There's no extra model call.
+- A summary is kept only if it isn't blank, is at most 300 characters, and **contains none of the claim's evidence
+  quotes** (whitespace-normalised, ignoring case). Otherwise no summary is offered for that claim.
+- It's stored on the draft's claim (`claims.safe_summary`), shown only in the review, and never copied into what
+  goes up.
+- **"Send summary" is a rewrite with the summary's text:** it keeps the original's label, and the holder is its
+  author.
+- A summary is a suggestion from a model that read the data, so nothing is chosen for the holder. They read it
+  before sending.
+- A claim action `summary` on a claim without one is a 400. A group action `summary` sends each claim's summary,
+  and **withholds a claim that has none**. The view says how many in the group have one.
+
+**8c. Who it goes to.**
+- The review shows **`goesUpTo`**:
+  - the positions the answer passes on its way up, from the agent node's parent to the case's origin node;
+  - the asker's name;
+  - a note that whoever can view the case at its origin sees it too.
+- A position the reviewer may not see (`view_structure`, checked in SpiceDB) is shown as "a position you can't
+  see", never by title.
+- Why the asker's name: the holder is releasing data read with their own access. Who receives it is the fact
+  their decision depends on. (The inbox doesn't show the asker today; this review is the one place that does.)
+
+**8d. Slack.**
+- A tool review's DM gains **Review**, which opens a modal built at click time. The modal checks the request is the
+  person's and open, like the REST review. It shows:
+  - per group, its source and a choice: Approve / Send summaries / Withhold;
+  - per claim, its text, its evidence (tool and quote, as plain text), its summary, a choice that overrides the
+    group (As its group / Approve / Send summary / Rewrite / Withhold), and an optional text for Rewrite;
+  - where it goes up to.
+
+  Submitting it is one decision, through the same service method as REST.
+- **Tool data appears only in the modal,** shown to the holder who fetched it, and not kept in the DM history. The DM
+  itself still quotes nothing.
+- Slack allows 100 blocks per modal, so **a review with more than 10 held claims opens a short modal** pointing to
+  the web inbox. Approve all and Withhold all stay on the DM.
+
+**Alternatives considered (8):**
+- **Group by tool call** instead of by scope: more groups, all naming the same repository, which isn't how people
+  think about "what can go up".
+- **A separate model call for summaries**, at hold time: one more call and a second prompt seeing the data, for the
+  same output.
+- **Summaries chosen automatically** when the holder doesn't decide: that is releasing tool data unreviewed.
+  Rejected; the deadline still withholds.
+- **Group actions inside the workflow:** a new decision shape, a version marker and replay histories, with no extra
+  safety, because the service resolves them from stored, immutable evidence.
 
 ## Alternatives considered
 
@@ -325,3 +393,29 @@ As built (`ToolSetupService`):
     references, and two users can't share a `secret_ref`.
 15. **Given** any of the above, **then** no token appears in logs, API responses, audit events or `tool_calls`.
 16. **Given** a case that started before this change, **then** it replays unchanged.
+
+## Acceptance criteria (second milestone, section 8)
+
+17. **Given** a call that ran under the grant scope `{owner: acme, repo: payments-api}`, **then** `tool_calls.scope`
+    holds that entry. It is null for a refused call, and for a grant without scopes.
+18. **Given** held claims citing calls in two repositories, **then** the review shows two groups, each with its
+    source label and claim ids. A claim citing both repositories is a third group.
+19. **When** the holder withholds a group and approves one of its claims, **then** that claim goes up and the
+    group's others are withheld.
+20. **Given** a group decision `summary`, **then** each claim with a summary goes up as that summary, keeping its
+    label, and a claim without one is withheld.
+21. **Given** a claim action `summary` on a claim without a summary, or an unknown group id, or a group action
+    `rewrite`, **then** 400, and nothing is decided.
+22. **Given** the agent's summary contains one of the claim's quotes, is blank, or is longer than 300 characters,
+    **then** no summary is stored for that claim.
+23. **Given** a claim from the charter alone, **then** it has no summary and is in no group.
+24. **Given** a review, **then** `goesUpTo` lists the positions from the agent node's parent to the case's origin,
+    and the asker's name. A position the reviewer can't view is shown as "a position you can't see".
+25. **Given** the Slack Review button on a tool review, **then** the modal shows groups, claims, evidence, summaries
+    and where it goes up to, and submitting it records one decision as the REST call would.
+26. **Given** a review with more than 10 held claims, **then** the Slack modal shows no claims and points to the
+    web inbox.
+27. **Given** someone else, or a review no longer open, **then** the modal says it's no longer open, and a submission
+    records nothing.
+28. **Given** a summary or evidence that contains Slack markup (`<!here>`, `*bold*`), **then** it's shown as plain
+    text.
