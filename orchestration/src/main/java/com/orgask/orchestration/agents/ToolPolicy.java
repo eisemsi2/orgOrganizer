@@ -61,16 +61,16 @@ public final class ToolPolicy {
         return Verdict.refuse("arguments " + grant.scopedArguments() + " are not in this node's scopes");
     }
 
-    /** Cuts tool output to {@link #MAX_OUTPUT_CHARS}, never inside a surrogate pair, and remembers the full size. */
+    /**
+     * Cuts tool output to {@link #MAX_OUTPUT_CHARS} characters and remembers the full size. Characters are code points,
+     * as Postgres's {@code char_length} counts them (V13's checks), so an emoji is one and is never cut in half.
+     */
     public static Output cap(String text) {
-        if (text.length() <= MAX_OUTPUT_CHARS) {
-            return new Output(text, text.length(), false);
+        int chars = text.codePointCount(0, text.length());
+        if (chars <= MAX_OUTPUT_CHARS) {
+            return new Output(text, chars, false);
         }
-        int end = MAX_OUTPUT_CHARS;
-        if (Character.isHighSurrogate(text.charAt(end - 1))) {
-            end--;
-        }
-        return new Output(text.substring(0, end), text.length(), true);
+        return new Output(text.substring(0, text.offsetByCodePoints(0, MAX_OUTPUT_CHARS)), chars, true);
     }
 
     @SuppressWarnings("unchecked")   // JSON Schema from the server: a map of property names, or anything else

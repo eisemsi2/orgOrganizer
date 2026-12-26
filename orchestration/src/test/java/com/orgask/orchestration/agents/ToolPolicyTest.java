@@ -150,12 +150,24 @@ class ToolPolicyTest {
     }
 
     @Test
-    void neverCutsASurrogatePairInHalf() {
+    void countsCharactersAsPostgresDoesSoAnEmojiIsOne() {   // review finding: char_length counts code points
+        ToolPolicy.Output short_ = ToolPolicy.cap("a😀b");
+        ToolPolicy.Output full = ToolPolicy.cap("😀".repeat(ToolPolicy.MAX_OUTPUT_CHARS));
+
+        assertThat(short_.fullChars()).isEqualTo(3);
+        assertThat(short_.truncated()).isFalse();
+        assertThat(full.fullChars()).isEqualTo(ToolPolicy.MAX_OUTPUT_CHARS);
+        assertThat(full.truncated()).as("16000 emoji fit the column").isFalse();
+    }
+
+    @Test
+    void cutsAtTheCapInCharactersNeverInsideOne() {
         String text = "x".repeat(ToolPolicy.MAX_OUTPUT_CHARS - 1) + "😀" + "tail";
 
         ToolPolicy.Output output = ToolPolicy.cap(text);
 
-        assertThat(output.text()).hasSize(ToolPolicy.MAX_OUTPUT_CHARS - 1).doesNotContain("\uD83D");
+        assertThat(output.text()).isEqualTo("x".repeat(ToolPolicy.MAX_OUTPUT_CHARS - 1) + "😀");
+        assertThat(output.fullChars()).isEqualTo(ToolPolicy.MAX_OUTPUT_CHARS + 4);
         assertThat(output.truncated()).isTrue();
     }
 
