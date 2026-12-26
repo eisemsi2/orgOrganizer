@@ -261,6 +261,8 @@ the holder who fetched it, checked again by the workflow.
   the server's name when there's no scope.
 - A claim's sources are those of the calls its evidence cites. **Claims with the same sources form a group.** Most
   answers have one group per repository; a claim that combines two repositories gets its own group.
+- **Claims that cite nothing** (held too since Q18) form one group, labelled **No source cited**. It has no
+  evidence and no summaries, so the reviewer judges those claims from their text.
 - Group ids are `g1`, `g2`… in the order of each group's first claim. They're computed from the stored evidence,
   which never changes, so the view and the decision agree.
 - **A group decision** is `approve`, `summary` or `withhold`, and applies to every claim in the group that has no

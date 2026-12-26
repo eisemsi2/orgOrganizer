@@ -839,7 +839,8 @@ class CaseFlowIT {
         assertThat(org.query("select safe_summary from claims where id = ?", heldClaimId(caseId)).getFirst())
                 .containsEntry("safe_summary", "One security issue is open.");
 
-        decide(caseId, "zoe", review, Map.of(heldClaimId(caseId), new String[] {"approve", null}));
+        decide(caseId, "zoe", review, Map.of(heldClaimId(caseId), new String[] {"approve", null},
+                charterClaimId(caseId), new String[] {"approve", null}));
 
         assertThat(result(caseId).kind()).isEqualTo("answer");
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
@@ -858,15 +859,13 @@ class CaseFlowIT {
 
         ReviewView view = humans.review(org.tenant(), org.user("zoe"), review);
 
-        assertThat(view.groups()).singleElement().satisfies(group -> {
-            assertThat(group.id()).isEqualTo("g1");
-            assertThat(group.label()).isEqualTo("GitHub · acme/payments-api");
-            assertThat(group.claimIds()).containsExactly(heldClaimId(caseId));
-            assertThat(group.withSummary()).isEqualTo(1);
-        });
+        assertThat(view.groups()).extracting(ReviewView.Group::id, ReviewView.Group::label, ReviewView.Group::claimIds,
+                ReviewView.Group::withSummary).containsExactly(
+                        tuple("g1", "No source cited", List.of(charterClaimId(caseId)), 0),   // held too (Q18)
+                        tuple("g2", "GitHub · acme/payments-api", List.of(heldClaimId(caseId)), 1));
         assertThat(view.claims()).extracting(ReviewView.Claim::text, ReviewView.Claim::groupId, ReviewView.Claim::summary)
-                .containsExactly(tuple("Alice is on call this week.", null, null),
-                        tuple("A security issue is open (#42).", "g1", "One security issue is open."));
+                .containsExactly(tuple("Alice is on call this week.", "g1", null),
+                        tuple("A security issue is open (#42).", "g2", "One security issue is open."));
         assertThat(view.goesUpTo().positions()).containsExactly("vp_eng");
         assertThat(view.goesUpTo().asker()).isEqualTo("priya");
     }
@@ -876,13 +875,13 @@ class CaseFlowIT {
         UUID caseId = askWithAToolClaim();
         UUID review = awaitReview(caseId, "zoe");
 
-        humans.decideClaims(org.tenant(), org.user("zoe"), review, Map.of("g1", "summary"), List.of());
+        humans.decideClaims(org.tenant(), org.user("zoe"), review, Map.of("g1", "approve", "g2", "summary"), List.of());
 
         assertThat(result(caseId).kind()).isEqualTo("answer");
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
                 .contains("One security issue is open.").doesNotContain("#42");
-        assertThat(org.query("select action, text from hold_claim_decisions where hold_id = ?",
-                backendHold(caseId).get("id"))).singleElement()
+        assertThat(org.query("select action, text from hold_claim_decisions where hold_id = ? and claim_id = ?",
+                backendHold(caseId).get("id"), heldClaimId(caseId))).singleElement()
                 .satisfies(row -> assertThat(row).containsEntry("action", "rewrite")
                         .containsEntry("text", "One security issue is open."));
     }
@@ -893,11 +892,11 @@ class CaseFlowIT {
         UUID review = awaitReview(caseId, "zoe");
         UUID claim = heldClaimId(caseId);
 
-        for (Map<String, String> bad : List.of(Map.of("g9", "approve"), Map.of("g1", "rewrite"))) {
+        for (Map<String, String> bad : List.of(Map.of("g9", "approve"), Map.of("g2", "rewrite"))) {
             assertThatThrownBy(() -> humans.decideClaims(org.tenant(), org.user("zoe"), review, bad, List.of()))
                     .as(bad.toString()).isInstanceOf(IllegalArgumentException.class);
         }
-        humans.decideClaims(org.tenant(), org.user("zoe"), review, Map.of("g1", "withhold"),
+        humans.decideClaims(org.tenant(), org.user("zoe"), review, Map.of("g1", "approve", "g2", "withhold"),
                 List.of(new ClaimAction(claim, "approve", null)));
 
         assertThat(result(caseId).kind()).isEqualTo("answer");

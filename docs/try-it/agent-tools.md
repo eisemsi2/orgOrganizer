@@ -155,8 +155,8 @@ curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" localhost:8080/api/v0/inbox/$REQUES
 - `goesUpTo`: the positions the answer passes on its way up (here none: Maya asked at the bot's node, so it goes
   straight to her), who asked, and a note that whoever can view the case at its origin sees it too. A position
   Priya may not see would read "a position you can't see".
-- `groups`: held statements whose data came from the same place, e.g. `g1`, `GitHub · you/your-repo`. A repository
-  per group, usually.
+- `groups`: held statements whose data came from the same place, e.g. `g2`, `GitHub · you/your-repo`. A repository
+  per group, usually. Statements citing nothing are together in a group labelled `No source cited`.
 - `summary`: the bot's suggested safe version of a statement, without names, numbers or links. It isn't sent unless
   Priya chooses it, and it's dropped when it quotes the evidence.
 - Each held claim's `evidence` names the tool, its arguments and the passage it quotes. The database checked that
@@ -193,7 +193,8 @@ curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" -o /dev/null -w '%{http_code}\n' lo
   "claims": [{"claimId": "'$A'", "action": "withhold"}]}'
 ```
 
-Every statement in `g1` goes up as its suggested summary, except `$A`, which is withheld. A statement without a
+Every statement in `g1` goes up as its suggested summary, except `$A`, which is withheld. Use the group ids from
+your own review: a `No source cited` group, if there is one, comes wherever its first statement is. A statement without a
 summary is withheld too. A group can be `approve`, `summary` or `withhold`, but not `rewrite`: one text can't stand
 in for several statements.
 

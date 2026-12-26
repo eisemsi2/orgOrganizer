@@ -29,6 +29,12 @@ public final class ToolReview {
     private final List<HeldClaim> claims;
     private final List<Group> groups;
 
+    /**
+     * The label of the group of claims that cite nothing: held because a tool returned data (Q18), with no evidence to
+     * show. The reviewer judges them from their text alone.
+     */
+    public static final String NO_SOURCE = "No source cited";
+
     /** @param claims the held claims, in the answer's order */
     public ToolReview(List<HeldClaim> claims) {
         this.claims = List.copyOf(claims);
@@ -39,8 +45,8 @@ public final class ToolReview {
         List<Group> grouped = new ArrayList<>();
         for (Map.Entry<Set<Source>, List<HeldClaim>> entry : bySources.entrySet()) {
             List<Source> sources = List.copyOf(entry.getKey());
-            grouped.add(new Group("g" + (grouped.size() + 1),
-                    sources.stream().map(Source::label).collect(Collectors.joining(" + ")), sources,
+            grouped.add(new Group("g" + (grouped.size() + 1), sources.isEmpty() ? NO_SOURCE
+                    : sources.stream().map(Source::label).collect(Collectors.joining(" + ")), sources,
                     entry.getValue().stream().map(HeldClaim::claimId).toList(),
                     (int) entry.getValue().stream().filter(c -> c.summary().isPresent()).count()));
         }

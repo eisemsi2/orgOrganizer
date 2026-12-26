@@ -47,6 +47,17 @@ class ToolReviewTest {
     }
 
     @Test
+    void claimsCitingNothingFormTheirOwnGroupSayingSo() {   // Q18: held after tool data, cited or not
+        ToolReview mixed = new ToolReview(List.of(new HeldClaim(C1, List.of(), Optional.empty()),
+                new HeldClaim(C2, List.of(PAYMENTS), Optional.empty()), new HeldClaim(C3, List.of(), Optional.empty())));
+
+        assertThat(mixed.groups()).extracting(Group::id, Group::label, Group::claimIds).containsExactly(
+                org.assertj.core.groups.Tuple.tuple("g1", ToolReview.NO_SOURCE, List.of(C1, C3)),
+                org.assertj.core.groups.Tuple.tuple("g2", "GitHub · acme/payments-api", List.of(C2)));
+        assertThat(ToolReview.NO_SOURCE).isEqualTo("No source cited");
+    }
+
+    @Test
     void aSourceWithoutScopeIsNamedByItsServer() {
         ToolReview jira = new ToolReview(List.of(new HeldClaim(C1, List.of(JIRA), Optional.empty())));
 
