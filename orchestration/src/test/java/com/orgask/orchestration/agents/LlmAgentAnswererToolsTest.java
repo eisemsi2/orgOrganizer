@@ -125,6 +125,21 @@ class LlmAgentAnswererToolsTest {
     }
 
     @Test
+    void anArgumentThatIsNullIsKeptAndTheCallRuns() {   // review finding: JSON null crashed the record
+        Map<String, Object> arguments = new LinkedHashMap<>(Map.of("owner", "acme", "repo", "payments-api"));
+        arguments.put("labels", null);
+        FakeLlmClient model = FakeLlmClient.answering(answer(List.of(claim("Alice is on call.", "internal", List.of()))));
+        model.toolTurns(firstRoundCalls(call("c1", "list_issues", arguments)));
+
+        AgentAnswer answer = answerer(model).answer(request(List.of(ACCESS)));
+
+        assertThat(answer.toolCalls()).singleElement().satisfies(call -> {
+            assertThat(call.outcome()).isEqualTo(ToolCallRecord.Outcome.OK);
+            assertThat(call.arguments()).containsEntry("labels", null);
+        });
+    }
+
+    @Test
     void argumentsThatAreNotAnObjectAreRefusedNotRun() {
         FakeLlmClient model = FakeLlmClient.answering(answer(List.of()));
         model.toolTurns(firstRoundCalls(new LlmToolCall("c1", "list_issues", "{oops", Optional.empty())));

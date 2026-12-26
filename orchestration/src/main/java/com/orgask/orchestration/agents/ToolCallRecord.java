@@ -32,7 +32,8 @@ public record ToolCallRecord(UUID id, int ordinal, UUID serverId, String serverN
         Objects.requireNonNull(serverId, "serverId");
         Objects.requireNonNull(serverName, "serverName");
         Objects.requireNonNull(tool, "tool");
-        arguments = Map.copyOf(arguments);
+        // Not Map.copyOf: JSON arguments may hold null ({"labels": null}), and the call must still be recorded.
+        arguments = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(arguments));
         Objects.requireNonNull(outcome, "outcome");
         Objects.requireNonNull(output, "output");
         Objects.requireNonNull(label, "label");

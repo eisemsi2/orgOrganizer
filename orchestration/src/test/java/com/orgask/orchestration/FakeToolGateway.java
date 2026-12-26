@@ -56,7 +56,8 @@ public final class FakeToolGateway implements ToolGateway {
 
             @Override
             public ToolCallResult call(String tool, Map<String, Object> arguments) {
-                calls.add(new Call(server.name(), credential.reveal(), tool, Map.copyOf(arguments)));
+                calls.add(new Call(server.name(), credential.reveal(), tool,
+                        java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(arguments))));
                 return results.get(server.name()).apply(tool, arguments);
             }
 
