@@ -3,6 +3,9 @@ package com.orgask.orchestration;
 import com.orgask.llm.LlmClient;
 import com.orgask.llm.LlmRequest;
 import com.orgask.llm.LlmResult;
+import com.orgask.llm.LlmToolCall;
+import com.orgask.llm.ToolConversation;
+import com.orgask.llm.ToolTurn;
 import com.orgask.llm.TokenUsage;
 import java.util.List;
 import java.util.Map;
@@ -15,7 +18,9 @@ public final class FakeLlmClient implements LlmClient {
     public static final TokenUsage USAGE = new TokenUsage(100, 20, 10);
 
     private final List<LlmRequest> requests = new CopyOnWriteArrayList<>();
+    private final List<ToolConversation> conversations = new CopyOnWriteArrayList<>();
     private volatile Function<LlmRequest, Map<String, Object>> answer;
+    private volatile Function<ToolConversation, ToolTurn> toolTurn = conversation -> done();
 
     public FakeLlmClient(Function<LlmRequest, Map<String, Object>> answer) {
         this.answer = answer;
@@ -41,6 +46,31 @@ public final class FakeLlmClient implements LlmClient {
     public LlmResult complete(LlmRequest request) {
         requests.add(request);
         return new LlmResult(answer.apply(request), request.model(), USAGE);
+    }
+
+    /** Scripts tool rounds (ADR-0025); by default the model asks for no tools. */
+    public void toolTurns(Function<ToolConversation, ToolTurn> toolTurn) {
+        this.toolTurn = toolTurn;
+    }
+
+    @Override
+    public ToolTurn converse(ToolConversation conversation) {
+        conversations.add(conversation);
+        return toolTurn.apply(conversation);
+    }
+
+    public List<ToolConversation> conversations() {
+        return conversations;
+    }
+
+    /** A tool round in which the model calls nothing more. */
+    public static ToolTurn done() {
+        return new ToolTurn(List.of(), "muse-spark-1.3", USAGE);
+    }
+
+    /** A tool round in which the model makes the given calls. */
+    public static ToolTurn calling(LlmToolCall... calls) {
+        return new ToolTurn(List.of(calls), "muse-spark-1.3", USAGE);
     }
 
     public List<LlmRequest> requests() {

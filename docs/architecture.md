@@ -204,6 +204,7 @@ orgask/
 ├── llm/                 # LlmClient, OpenAI-compatible Chat Completions client (openai-java), env: secret references
 ├── orchestration/       # case + task workflows (Temporal), router, aggregator, human tasks, agent seam
 ├── channel-slack/       # Slack over Socket Mode (Bolt): /orgask, answer DMs, answers to the asker (ADR-0020)
+├── tools-mcp/           # ToolGateway over MCP Streamable HTTP (official Java SDK): agents' tools (ADR-0025)
 ├── test-support/        # Postgres/SpiceDB for integration tests (env vars or Testcontainers)
 └── app/                 # Spring Boot application: config, REST API v0, Temporal workers, relay scheduler, ArchUnit rules
 ```
@@ -214,7 +215,6 @@ Planned modules, added when they get code:
 ├── graph (editing)      # graph service: CRUD, charters, projects
 ├── flow-guard           # label checks, redaction, declassification
 ├── bindings             # configured agent, human, integration, A2A, webhook adapters
-├── tools-mcp            # MCP client, on-behalf-of credential handling
 ├── web-api              # REST API + admin/trace UI backend
 └── ee/                  # Enterprise edition modules (ADR-0013), never imported by core
     ├── license, channel-teams, identity-saml-scim, hris-import, policy-editor, analytics
@@ -227,6 +227,8 @@ Boundaries enforced by ArchUnit (`app/src/test/.../ArchitectureTest.java`):
 - `graph` depends on no other OrgAsk module except `platform-core`
 - only `llm` may use the OpenAI SDK (`com.openai`), and `llm` depends on no other OrgAsk module
 - only `channel-slack` may use the Slack SDK (`com.slack.api`), and only `app` depends on channel modules
+- only `tools-mcp` may use the MCP SDK (`io.modelcontextprotocol`); it uses only orchestration's agent seam (no
+  persistence, authz, Temporal or workflows), and only `app` depends on it
 - the `authz` API package doesn't depend on its implementations
 - `persistence` doesn't depend on `authz`
 - only `app` uses Spring Boot

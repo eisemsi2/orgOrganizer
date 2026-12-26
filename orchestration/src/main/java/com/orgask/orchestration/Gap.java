@@ -17,7 +17,9 @@ public record Gap(String node, Reason reason, String text) {
     public static final int MAX_TEXT = 300;
 
     public enum Reason {
-        NOT_COVERED, DECLINED, TIMED_OUT, FAILED;
+        NOT_COVERED, DECLINED, TIMED_OUT, FAILED,
+        /** Tool-based statements their reviewer withheld, or nobody reviewed in time (ADR-0025 §4). Counted, never quoted. */
+        WITHHELD;
 
         /** The value stored in {@code responses.gaps}, e.g. {@code not_covered}. */
         public String dbValue() {

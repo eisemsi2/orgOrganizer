@@ -11,4 +11,9 @@ import java.time.Instant;
  * @param onTimeout    what happens if nobody decides ({@code release_marked}, {@code withhold_held}, {@code withhold_all})
  * @param windowEndsAt when that happens
  */
-public record ReviewSummary(int heldClaims, int conflicts, String onTimeout, Instant windowEndsAt) {}
+public record ReviewSummary(int heldClaims, int conflicts, String onTimeout, Instant windowEndsAt, boolean toolData) {
+
+    public ReviewSummary(int heldClaims, int conflicts, String onTimeout, Instant windowEndsAt) {
+        this(heldClaims, conflicts, onTimeout, windowEndsAt, false);
+    }
+}

@@ -150,6 +150,25 @@ class SlackMessagesTest {
     }
 
     @Test
+    void aToolReviewNoticeOffersApproveAllAndWithholdAllEachConfirmedAndQuotesNothing() {   // ADR-0025 §5
+        SlackMessage message = SlackMessages.review(review(false), new ReviewSummary(2, 0, "withhold_held", WINDOW, true));
+
+        String json = json(message.blocks());
+        assertThat(json).contains("vp_eng").contains("Is engineering ready?")
+                .contains("your access").contains("2 statements")
+                .contains("<!date^" + WINDOW.getEpochSecond() + "^").contains("they are withheld")
+                .contains("web inbox")
+                .contains("\"action_id\":\"" + SlackMessages.APPROVE_ALL_ACTION + "\"")
+                .contains("\"action_id\":\"" + SlackMessages.WITHHOLD_ALL_ACTION + "\"")
+                .doesNotContain("\"action_id\":\"" + SlackMessages.REVIEW_ACTION + "\"")
+                .doesNotContain("\"action_id\":\"" + SlackMessages.APPROVE_ACTION + "\"")
+                .doesNotContain("conflict");
+        ActionsBlock actions = (ActionsBlock) message.blocks().getLast();
+        assertThat(actions.getElements()).hasSize(2).allSatisfy(button ->
+                assertThat(json(List.of(ActionsBlock.builder().elements(List.of(button)).build()))).contains("\"confirm\""));
+    }
+
+    @Test
     void aDecidedReviewHasNoButtonsAndSaysWhatHappened() {
         SlackMessage handled = SlackMessages.reviewHandled("vp_eng", "Ready? <!here>", "Approved");
 

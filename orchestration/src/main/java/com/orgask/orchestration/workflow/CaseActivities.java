@@ -16,7 +16,13 @@ public interface CaseActivities {
 
     void notifyHuman(UUID tenantId, UUID requestId, boolean reminder);
 
+    /** An agent node's answer; never holds. Kept for tasks started before ADR-0025: tool-based claims are withheld. */
     TaskOutcome answerWithAgent(TaskInput input);
+    /**
+     * An agent node's answer (ADR-0025 §4): it goes up at once, or, when claims cite tool data, it is stored as a
+     * draft with a {@code tool_data} hold and a review request for the holder whose token fetched the data.
+     */
+    AggregateResult answerWithAgentForReview(TaskInput input);
 
     /**
      * A hybrid node's agent drafts the answer, then the holder's request is created (ADR-0023 §1): to approve the

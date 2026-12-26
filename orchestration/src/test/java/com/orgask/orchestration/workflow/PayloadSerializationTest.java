@@ -35,6 +35,9 @@ class PayloadSerializationTest {
                 HumanAnswer.approval(id, id),
                 new ReviewDecision(id, id, ReviewDecision.APPROVE, null),
                 new ReviewDecision(id, id, ReviewDecision.REWRITE, "text"),
+                new ReviewDecision(id, id, ReviewDecision.PER_CLAIM, null, List.of(
+                        new ReviewDecision.ClaimDecision(id, "rewrite", "text"),
+                        new ReviewDecision.ClaimDecision(id, "withhold", null))),
                 AggregateResult.wentUp(new TaskOutcome(id, "answer", id)),
                 AggregateResult.held(id, id, 3_600_000, "RELEASE_MARKED"),
                 new Escalation(id, true, 3_600_000),

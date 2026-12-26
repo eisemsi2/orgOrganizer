@@ -1,5 +1,6 @@
 package com.orgask.orchestration.hold;
 
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -29,6 +30,22 @@ public sealed interface HoldDecision {
             }
             if (text.length() > MAX_TEXT) {
                 throw new IllegalArgumentException("the answer is longer than " + MAX_TEXT + " characters");
+            }
+        }
+    }
+
+    /**
+     * A decision on tool-based claims (ADR-0025 §4): an action for each held claim; a held claim without one is
+     * withheld. The only decision a {@code tool_data} hold accepts.
+     *
+     * @param choices by claim id; at least one
+     */
+    record PerClaim(UUID reviewer, Map<UUID, ClaimChoice> choices) implements HoldDecision {
+        public PerClaim {
+            Objects.requireNonNull(reviewer, "reviewer");
+            choices = Map.copyOf(choices);
+            if (choices.isEmpty()) {
+                throw new IllegalArgumentException("a per-claim decision decides at least one claim");
             }
         }
     }

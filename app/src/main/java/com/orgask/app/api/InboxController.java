@@ -1,5 +1,6 @@
 package com.orgask.app.api;
 
+import com.orgask.orchestration.ClaimAction;
 import com.orgask.orchestration.DraftView;
 import com.orgask.orchestration.HumanTaskService;
 import com.orgask.orchestration.HumanTaskView;
@@ -33,6 +34,9 @@ class InboxController {
 
     /** @param answer the statement that goes up instead of the held claims the reviewer can see */
     record RewriteRequest(String answer) {}
+
+    /** @param claims one choice per held statement: {@code {"claimId", "action": approve|rewrite|withhold, "text"}} */
+    record ClaimsRequest(List<ClaimAction> claims) {}
 
     @GetMapping
     List<HumanTaskView> inbox(Caller caller) {
@@ -72,6 +76,17 @@ class InboxController {
     @PostMapping("/{requestId}/rewrite")
     ResponseEntity<Void> rewrite(Caller caller, @PathVariable UUID requestId, @RequestBody RewriteRequest request) {
         humans.rewrite(caller.tenant(), caller.user(), requestId, request.answer());
+        return ResponseEntity.accepted().build();
+    }
+
+    /**
+     * Accepted for processing: a review that holds tool data (ADR-0025 §5), decided statement by statement. Held
+     * statements left out are withheld. 409 for a review decided as a whole.
+     */
+    @PostMapping("/{requestId}/claims")
+    ResponseEntity<Void> decideClaims(Caller caller, @PathVariable UUID requestId,
+            @RequestBody ClaimsRequest request) {
+        humans.decideClaims(caller.tenant(), caller.user(), requestId, request == null ? null : request.claims());
         return ResponseEntity.accepted().build();
     }
 }

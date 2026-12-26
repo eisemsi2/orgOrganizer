@@ -134,6 +134,11 @@ class SlackConfiguration {
                     public void rewrite(TenantId tenant, UserId user, UUID requestId, String text) {
                         humans.rewrite(tenant, user, requestId, text);
                     }
+
+                    @Override
+                    public void decideAllClaims(TenantId tenant, UserId user, UUID requestId, String action) {
+                        humans.decideAllClaims(tenant, user, requestId, action);
+                    }
                 });
     }
 

@@ -47,10 +47,22 @@ public class TaskWorkflowImpl implements TaskWorkflow {
             case RouteResult.DELEGATE -> delegate(input, route);
             case RouteResult.ASK_HUMAN -> askHuman(input, route.requestId(), route.slaMillis());
             case RouteResult.DRAFT_FOR_HUMAN -> askHuman(input, modelActivities.draftWithAgent(input), route.slaMillis());
-            case RouteResult.ANSWER_WITH_AGENT -> modelActivities.answerWithAgent(input);
+            case RouteResult.ANSWER_WITH_AGENT -> answerWithAgent(input);
             case RouteResult.DECLINE -> activities.decline(input, route.reason());
             default -> throw new IllegalStateException("unknown routing action " + route.action());
         };
+    }
+
+    /**
+     * Tasks that answered before ADR-0025 replay their recorded {@code answerWithAgent}; new ones may hold tool-based
+     * claims for the holder, reviewed the same way as an aggregation hold.
+     */
+    private TaskOutcome answerWithAgent(TaskInput input) {
+        if (Workflow.getVersion("tool-holds", Workflow.DEFAULT_VERSION, 1) == Workflow.DEFAULT_VERSION) {
+            return modelActivities.answerWithAgent(input);
+        }
+        AggregateResult answered = modelActivities.answerWithAgentForReview(input);
+        return answered.submitted() != null ? answered.submitted() : review(input, answered);
     }
 
     @Override

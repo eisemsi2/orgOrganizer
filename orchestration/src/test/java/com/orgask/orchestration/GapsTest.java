@@ -22,13 +22,15 @@ class GapsTest {
                 new Gap("Legal", Reason.DECLINED, "not our area"),
                 new Gap("Security", Reason.DECLINED, ""),
                 new Gap("Sales", Reason.TIMED_OUT, ""),
-                new Gap("Billing", Reason.FAILED, "")))).contains("""
+                new Gap("Billing", Reason.FAILED, ""),
+                new Gap("Backend bot", Reason.WITHHELD, "2 statements withheld by their reviewer")))).contains("""
                 Not covered:
                 - Frontend lead: the outcome of the accessibility review
                 - Legal declined: not our area
                 - Security declined
                 - Sales: no answer before the deadline
-                - Billing: failed""");
+                - Billing: failed
+                - Backend bot: 2 statements withheld by their reviewer""");
     }
 
     @Test

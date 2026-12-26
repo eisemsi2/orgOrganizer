@@ -137,6 +137,83 @@ public record FinalAnswer(String kind, String text, List<ClaimDraft> claims, Lis
         return new FinalAnswer(draft.kind(), text, claims, draft.gaps());
     }
 
+    /**
+     * The holder decided on tool-based claims, claim by claim, or nobody did before the deadline (ADR-0025 §4).
+     * Claims that weren't held go up unchanged. An approved claim goes up as written and a rewritten one as the
+     * holder's text, deriving from the original so it keeps its label and categories (the database re-checks this);
+     * both record the holder. A withheld or undecided claim doesn't go up and is counted, never quoted, in a
+     * {@code withheld} gap.
+     *
+     * <p>The text is always rebuilt from the claims that go up: the agent's own text may repeat what was held.
+     *
+     * @param claimIds the draft's claim ids, in order, so a rewrite can derive from its original
+     * @param choices  by claim index; only held claims; a held claim without one is withheld. Empty at the deadline
+     * @param reviewer the holder who decided; null when nobody did
+     */
+    public static FinalAnswer perClaim(HeldDraft draft, List<UUID> claimIds, Map<Integer, ClaimChoice> choices,
+            UUID reviewer) {
+        if (claimIds.size() != draft.claims().size()) {
+            throw new IllegalArgumentException("one id per claim");
+        }
+        if (!draft.heldClaims().containsAll(choices.keySet())) {
+            throw new IllegalArgumentException("only held claims can be decided");
+        }
+        if (!choices.isEmpty() && reviewer == null) {
+            throw new IllegalArgumentException("a decision has a reviewer");
+        }
+        List<ClaimDraft> claims = new ArrayList<>();
+        int withheld = 0;
+        for (int i = 0; i < draft.claims().size(); i++) {
+            ClaimDraft claim = draft.claims().get(i);
+            if (!draft.heldClaims().contains(i)) {
+                claims.add(claim);
+                continue;
+            }
+            ClaimChoice choice = choices.getOrDefault(i, ClaimChoice.withhold());
+            switch (choice.action()) {
+                case APPROVE -> claims.add(new ClaimDraft(claim.text(), claim.label(), claim.categories(),
+                        reviewed(claim, reviewer), claim.derivedFrom()));
+                case REWRITE -> claims.add(new ClaimDraft(choice.text(), claim.label(), claim.categories(),
+                        reviewed(claim, reviewer), List.of(claimIds.get(i))));
+                case WITHHOLD -> withheld++;
+            }
+        }
+        List<Gap> gaps = new ArrayList<>(draft.gaps());
+        if (withheld > 0) {
+            gaps.add(Gap.of(draft.nodeTitle(), Gap.Reason.WITHHELD, withheldText(withheld)));
+        }
+        if (claims.isEmpty()) {
+            return new FinalAnswer("declined", withheldText(withheld) + ".", List.of(), gaps);
+        }
+        StringBuilder text = new StringBuilder();
+        for (ClaimDraft claim : claims) {
+            text.append("\n- ").append(claim.text()).append(" (").append(draft.nodeTitle());
+            servers(claim).forEach(server -> text.append(", via ").append(server));
+            text.append(')');
+        }
+        return new FinalAnswer(gaps.isEmpty() ? "answer" : "partial", text.toString().stripLeading(), claims, gaps);
+    }
+
+    private static List<Map<String, String>> reviewed(ClaimDraft claim, UUID reviewer) {
+        List<Map<String, String>> sources = new ArrayList<>(claim.sources());
+        sources.add(Map.of("type", "human", "userId", reviewer.toString()));
+        return sources;
+    }
+
+    /** The tool servers a claim cites, by name only: never the repository, the item or a link (ADR-0025 §4). */
+    private static List<String> servers(ClaimDraft claim) {
+        return claim.sources().stream()
+                .filter(source -> "tool".equals(source.get("type")))
+                .map(source -> source.get("server"))
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+    }
+
+    private static String withheldText(int count) {
+        return (count == 1 ? "1 statement" : count + " statements") + " withheld by their reviewer";
+    }
+
     private static Set<Integer> notHeld(HeldDraft draft) {
         Set<Integer> indexes = new LinkedHashSet<>();
         IntStream.range(0, draft.claims().size()).filter(i -> !draft.heldClaims().contains(i)).forEach(indexes::add);

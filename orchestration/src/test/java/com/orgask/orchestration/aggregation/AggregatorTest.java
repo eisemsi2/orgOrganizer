@@ -67,6 +67,28 @@ class AggregatorTest {
     }
 
     @Test
+    void aChildWhoseEveryStatementWasWithheldIsReportedOnceAsWithheld() {
+        Gap withheld = new Gap("Backend bot", Reason.WITHHELD, "2 statements withheld by their reviewer");
+        AggregatedAnswer result = aggregator.aggregate(List.of(
+                new ChildResult("Backend bot", "declined", Optional.of("2 statements withheld by their reviewer."),
+                        List.of(), List.of(withheld)),
+                new ChildResult("Legal", "declined", Optional.of("not our area"), List.of(), List.of(
+                        new Gap("Legal", Reason.WITHHELD, "elsewhere")))));
+
+        assertThat(result.gaps()).containsExactly(withheld, new Gap("Legal", Reason.WITHHELD, "elsewhere"));
+        assertThat(result.kind()).isEqualTo("declined");
+    }
+
+    @Test
+    void aWithheldGapOfAnotherNodeDoesNotHideADecline() {
+        Gap below = new Gap("Payments bot", Reason.WITHHELD, "1 statement withheld by their reviewer");
+        AggregatedAnswer result = aggregator.aggregate(List.of(
+                new ChildResult("Platform", "declined", Optional.of("nothing to add"), List.of(), List.of(below))));
+
+        assertThat(result.gaps()).containsExactly(below, new Gap("Platform", Reason.DECLINED, "nothing to add"));
+    }
+
+    @Test
     void oneChildsGapMakesItPartialEvenWhenEveryChildAnswered() {
         Gap accessibility = new Gap("Frontend lead", Reason.NOT_COVERED, "the accessibility review outcome");
         AggregatedAnswer result = aggregator.aggregate(List.of(

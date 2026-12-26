@@ -8,4 +8,10 @@ package com.orgask.llm;
 public record TokenUsage(long inputTokens, long outputTokens, long reasoningTokens) {
 
     public static final TokenUsage NONE = new TokenUsage(0, 0, 0);
+
+    /** The usage of two calls together, e.g. an agent's tool rounds and its final answer. */
+    public TokenUsage plus(TokenUsage other) {
+        return new TokenUsage(inputTokens + other.inputTokens, outputTokens + other.outputTokens,
+                reasoningTokens + other.reasoningTokens);
+    }
 }

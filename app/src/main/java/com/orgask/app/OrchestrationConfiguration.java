@@ -3,6 +3,7 @@ package com.orgask.app;
 import com.orgask.authz.Authorizer;
 import com.orgask.orchestration.CaseService;
 import com.orgask.orchestration.HoldPolicyService;
+import com.orgask.orchestration.ToolSetupService;
 import com.orgask.orchestration.HumanTaskService;
 import com.orgask.orchestration.TenantSettingsService;
 import com.orgask.orchestration.agents.AgentAnswerer;
@@ -15,6 +16,8 @@ import com.orgask.orchestration.notify.LoggingHumanTaskNotifier;
 import com.orgask.llm.EnvSecretResolver;
 import com.orgask.llm.OpenAiCompatibleLlmClient;
 import com.orgask.llm.SecretResolver;
+import com.orgask.orchestration.agents.ToolGateway;
+import com.orgask.tools.mcp.McpToolGateway;
 import com.orgask.orchestration.models.Aggregators;
 import com.orgask.orchestration.models.ModelClients;
 import com.orgask.orchestration.models.Routers;
@@ -72,9 +75,15 @@ class OrchestrationConfiguration {
         return new Routers(clients, new RuleBasedRouter());
     }
 
+    /** Reaches MCP tool servers for agents (ADR-0025); only the tools-mcp module touches the MCP SDK. */
     @Bean
-    AgentAnswerer agentAnswerer(ModelClients clients) {
-        return new LlmAgentAnswerer(clients::client);
+    ToolGateway toolGateway() {
+        return new McpToolGateway();
+    }
+
+    @Bean
+    AgentAnswerer agentAnswerer(ModelClients clients, ToolGateway tools) {
+        return new LlmAgentAnswerer(clients::client, tools);
     }
 
     /** Without a chat channel, notices go to the log and people use the inbox API. */
@@ -92,9 +101,10 @@ class OrchestrationConfiguration {
 
     @Bean
     CaseActivitiesImpl caseActivities(TenantTransactions transactions, Authorizer authorizer, Routers routers,
-            ModelClients modelClients, AgentAnswerer agents, HumanTaskNotifier notifier, CaseResultNotifier results) {
+            ModelClients modelClients, AgentAnswerer agents, SecretResolver secrets, HumanTaskNotifier notifier,
+            CaseResultNotifier results) {
         return new CaseActivitiesImpl(transactions, authorizer, routers,
-                new Aggregators(modelClients, new Aggregator()), agents, notifier, results);
+                new Aggregators(modelClients, new Aggregator()), agents, secrets, notifier, results);
     }
 
     @Bean
@@ -105,6 +115,11 @@ class OrchestrationConfiguration {
     @Bean
     HoldPolicyService holdPolicyService(TenantTransactions transactions, Authorizer authorizer) {
         return new HoldPolicyService(transactions, authorizer);
+    }
+
+    @Bean
+    ToolSetupService toolSetupService(TenantTransactions transactions, Authorizer authorizer) {
+        return new ToolSetupService(transactions, authorizer);
     }
 
     @Bean

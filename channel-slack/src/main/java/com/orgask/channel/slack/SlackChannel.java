@@ -57,6 +57,14 @@ public final class SlackChannel implements AutoCloseable {
             interactions.onApproveButton(SlackPayloads.button(request.getPayload()));
             return context.ack();
         });
+        app.blockAction(SlackMessages.APPROVE_ALL_ACTION, (request, context) -> {
+            interactions.onDecideAllButton(SlackPayloads.button(request.getPayload()), "approve");
+            return context.ack();
+        });
+        app.blockAction(SlackMessages.WITHHOLD_ALL_ACTION, (request, context) -> {
+            interactions.onDecideAllButton(SlackPayloads.button(request.getPayload()), "withhold");
+            return context.ack();
+        });
         app.blockAction(SlackMessages.EDIT_ACTION, (request, context) -> {
             interactions.onEditButton(SlackPayloads.button(request.getPayload()));
             return context.ack();

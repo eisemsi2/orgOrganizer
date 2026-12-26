@@ -21,6 +21,7 @@ include(
     "graph",
     "llm",
     "channel-slack",
+    "tools-mcp",
     "orchestration",
     "test-support",
     "app",

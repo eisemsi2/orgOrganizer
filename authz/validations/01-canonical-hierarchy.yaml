@@ -57,6 +57,8 @@ assertions:
     - "node:eng_mgr_1#configure@user:alice"
     - "node:eng_mgr_1#configure@user:priya"
     - "node:eng_mgr_1#configure@user:maya"
+    # Agent tools act with the holder's own token (ADR-0025): only the holder switches them on
+    - "node:backend_lead#grant_tools@user:carol"
   assertFalse:
     # Authority never flows up or sideways
     - "node:eng_mgr_1#manage@user:carol"
@@ -75,6 +77,12 @@ assertions:
     - "node:eng_mgr_1#configure@user:dan"
     - "node:eng_mgr_1#configure@user:sam"
     - "node:eng_mgr_1#configure@user:ada"
+    # Tools: not the managers above (who may switch them off), not an admin, not a peer
+    - "node:backend_lead#grant_tools@user:alice"
+    - "node:backend_lead#grant_tools@user:priya"
+    - "node:backend_lead#grant_tools@user:maya"
+    - "node:backend_lead#grant_tools@user:ada"
+    - "node:backend_lead#grant_tools@user:dan"
     # Tasks never flow up or sideways
     - "node:vp_eng#accept_task_from@node:eng_mgr_1"
     - "node:eng_mgr_2#accept_task_from@node:eng_mgr_1"

@@ -82,6 +82,11 @@ definition node {
        decides when people's answers wait for review, which is authority, not structure. */
     permission configure = manage
 
+    /* May switch on agent tools at this node (ADR-0025 §1). The agent then acts with the holder's own token, so only
+       the holder may: not the managers above (they may switch tools off, with `configure`), not a delegate, not an
+       admin. */
+    permission grant_tools = holder & in_tenant
+
     /* A user may send a question directly to this node (skip-level allowed). */
     permission ask = manage + (consultable_by->operate & in_tenant)
 

@@ -69,11 +69,12 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 |---|---|---|
 | FR-E1 | **Configured agent** binding: model + generated system prompt (from charter) + MCP tools + knowledge sources. No code. | P0 |
 | FR-E2 | **External agent** binding via A2A or webhook implementing the Node Protocol. | P1 |
-| FR-E3 | Tools and data via **MCP** servers. | P0 |
-| FR-E4 | **On-behalf-of access:** a node's agent never has broader scopes than its holder. | P0 |
+| FR-E3 | Tools and data via **MCP** servers. Agents call only allowlisted tools on allowlisted resources, and record every call as evidence ([ADR-0025](../adr/0025-agent-tools-over-mcp.md)). | P0 |
+| FR-E4 | **On-behalf-of access:** a node's agent never has broader scopes than its holder. It uses the holder's own credentials; a node without a holder has no tools ([ADR-0025](../adr/0025-agent-tools-over-mcp.md)). | P0 |
 | FR-E5 | **Bring-your-own keys**; per-node model choice; OpenAI-compatible endpoints including local models. | P0 |
 | FR-E6 | Agent evaluation: run a node's agent against sample questions before enabling. | P1 |
 | FR-E7 | **Partial agent answers:** an agent answers the part of a question its charter supports and lists the rest as gaps, instead of declining the whole question ([ADR-0024](../adr/0024-partial-answers-and-gaps.md)). | P1 |
+| FR-E8 | **Tool data is held for its holder:** every claim built on tool data waits at its node for the holder whose credentials fetched it, who approves, rewrites or withholds it; without a decision it is withheld, and the asker sees a gap ([ADR-0025](../adr/0025-agent-tools-over-mcp.md)). | P0 |
 
 ## FR-F: Scheduled flows
 

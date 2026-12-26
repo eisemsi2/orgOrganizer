@@ -30,11 +30,21 @@ public record DraftView(
         gaps = List.copyOf(gaps);
     }
 
-    /** One statement of the draft, with how sensitive it is. */
-    public record Claim(String text, String label, List<String> categories) {
+    /**
+     * One statement of the draft, with how sensitive it is.
+     *
+     * @param evidence for a statement from tool data, the calls and passages it rests on (ADR-0025 §5); empty otherwise
+     */
+    public record Claim(String text, String label, List<String> categories, List<EvidenceView> evidence) {
 
         public Claim {
             categories = List.copyOf(categories);
+            evidence = List.copyOf(evidence);
+        }
+
+        /** A statement with no tool evidence. */
+        public Claim(String text, String label, List<String> categories) {
+            this(text, label, categories, List.of());
         }
     }
 }

@@ -17,6 +17,8 @@ Boundaries:
 - `platform-core` depends only on the JDK.
 - Only `authz.spicedb` touches SpiceDB, gRPC or protobuf types. Everything else uses the `Authorizer` interface (ADR-0008).
 - The `com.orgask.authz` API package does not depend on `authz.sync` or `authz.spicedb`.
+- Only `tools-mcp` touches the MCP SDK (`io.modelcontextprotocol`), behind the `ToolGateway` seam in
+  `orchestration.agents` (ADR-0025).
 - Only `orchestration` (and wiring in `app`) uses Temporal. `orchestration.routing`, `.aggregation`, `.agents`,
   `.notify`, `.hold`, `.draft` are plain Java with no Temporal and no `orchestration.workflow` imports (testable without Temporal).
 - `graph` depends on no other OrgAsk module except `platform-core`.
