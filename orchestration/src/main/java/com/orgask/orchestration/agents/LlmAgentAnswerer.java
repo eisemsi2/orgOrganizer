@@ -9,6 +9,7 @@ import com.orgask.llm.LlmException;
 import com.orgask.llm.LlmRequest;
 import com.orgask.llm.LlmResult;
 import com.orgask.llm.OutputSchema;
+import com.orgask.llm.PromptText;
 import com.orgask.llm.ReasoningEffort;
 import com.orgask.llm.TokenUsage;
 import com.orgask.orchestration.ClaimDraft;
@@ -298,12 +299,18 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
                     || number.doubleValue() != number.intValue() || !(evidence.get("quote") instanceof String quote)) {
                 throw invalid();
             }
-            String needle = normalised(quote);
             ToolCallRecord call = calls.stream()
                     .filter(c -> c.ordinal() == number.intValue() && c.citable())
                     .findFirst()
                     .orElseThrow(LlmAgentAnswerer::invalid);
-            if (needle.isEmpty() || needle.length() > MAX_QUOTE || !normalised(call.output()).contains(needle)) {
+            // The model saw the output escaped (ToolLoop.tagged), so it copies "&quot;" for '"'. The quote kept is
+            // the text as the tool returned it: what the reviewer reads and what the database re-checks.
+            String output = normalised(call.output());
+            String needle = java.util.stream.Stream.of(normalised(PromptText.unescape(quote)), normalised(quote))
+                    .filter(candidate -> !candidate.isEmpty() && output.contains(candidate))
+                    .findFirst()
+                    .orElseThrow(LlmAgentAnswerer::invalid);
+            if (needle.length() > MAX_QUOTE) {
                 throw invalid();
             }
             if (!cited.contains(call)) {

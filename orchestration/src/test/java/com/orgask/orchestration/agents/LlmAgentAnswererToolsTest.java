@@ -266,6 +266,19 @@ class LlmAgentAnswererToolsTest {
     }
 
     @Test
+    void aQuoteCopiedAsTheModelSawItEscapedMatchesAndIsStoredAsTheToolReturnedIt() {   // review finding
+        FakeLlmClient model = FakeLlmClient.answering(answer(List.of(cited("Card numbers are logged.", "confidential", 1,
+                "&quot;title&quot;: &quot;Card numbers logged"))));
+        model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+        AgentAnswer answer = answerer(model).answer(request(List.of(ACCESS)));
+
+        assertThat(answer.declined()).isFalse();
+        assertThat(answer.evidence()).extracting(AgentAnswer.Evidence::quote)
+                .containsExactly("\"title\": \"Card numbers logged");
+    }
+
+    @Test
     void aQuoteThatIsNotInTheCitedOutputMakesTheAnswerInvalid() {
         FakeLlmClient model = FakeLlmClient.answering(answer(List.of(
                 cited("The payment API is ready.", "internal", 1, "payment API passed load testing"))));
