@@ -41,8 +41,6 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  */
 public final class ToolSetupService {
 
-    /** The secret references {@code EnvSecretResolver} accepts. */
-    private static final Pattern SECRET_REF = Pattern.compile("env:[A-Za-z_][A-Za-z0-9_]*");
     /** Header names that look like they carry a secret: those belong in a token reference, not in config. */
     private static final Pattern SECRET_HEADER = Pattern.compile(
             "(?i).*(auth|token|secret|key|cookie|password|session|credential).*");
@@ -97,8 +95,9 @@ public final class ToolSetupService {
     /** Binds a token reference to one user of this tenant; a reference belongs to one user only, across tenants. */
     public void setCredential(TenantId tenant, UserId user, UUID serverId, UUID userId, String secretRef) {
         TenantSettingsService.requireAdmin(authorizer, tenant, user);
-        if (secretRef == null || !SECRET_REF.matcher(secretRef).matches()) {
-            throw new IllegalArgumentException("secretRef must be env:NAME, naming an environment variable");
+        if (!com.orgask.orchestration.agents.ToolCredential.allowedReference(secretRef)) {
+            throw new IllegalArgumentException("secretRef must be " + com.orgask.orchestration.agents.ToolCredential
+                    .REFERENCE_PREFIX + "NAME, naming an environment variable set aside for tool tokens");
         }
         try {
             transactions.runInTenant(tenant, tx -> {

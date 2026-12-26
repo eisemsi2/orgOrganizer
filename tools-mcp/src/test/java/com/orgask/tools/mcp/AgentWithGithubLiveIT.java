@@ -31,7 +31,7 @@ import org.junit.jupiter.api.Timeout;
  * ADR-0025 end to end at the agent: {@link LlmAgentAnswerer} with a real model and GitHub's MCP server through
  * {@link McpToolGateway}, the grant scoped to one repository. Opt-in: needs both {@code ORGASK_LIVE_LLM=true} with
  * {@code MODEL_API_KEY} (optional {@code ORGASK_LIVE_LLM_BASE_URL}, {@code ORGASK_LIVE_LLM_AGENT_MODEL}) and
- * {@code GITHUB_MCP_TOKEN} with {@code GITHUB_MCP_REPO}. Prints tools, outcomes, counts and labels, never repository
+ * {@code ORGASK_TOOL_GITHUB_TOKEN} with {@code GITHUB_MCP_REPO}. Prints tools, outcomes, counts and labels, never repository
  * content, the answer or a secret.
  */
 @Timeout(300)
@@ -42,8 +42,8 @@ class AgentWithGithubLiveIT {
         assumeTrue("true".equals(System.getenv("ORGASK_LIVE_LLM")), "set ORGASK_LIVE_LLM=true to call a real model");
         String key = System.getenv("MODEL_API_KEY");
         assumeTrue(key != null && !key.isBlank(), "set MODEL_API_KEY");
-        String token = System.getenv("GITHUB_MCP_TOKEN");
-        assumeTrue(token != null && !token.isBlank(), "set GITHUB_MCP_TOKEN to run against GitHub");
+        String token = System.getenv("ORGASK_TOOL_GITHUB_TOKEN");
+        assumeTrue(token != null && !token.isBlank(), "set ORGASK_TOOL_GITHUB_TOKEN to run against GitHub");
         String fullRepo = System.getenv("GITHUB_MCP_REPO");
         assumeTrue(fullRepo != null && fullRepo.matches("[\\w.-]+/[\\w.-]+"), "set GITHUB_MCP_REPO=owner/repo");
         String owner = fullRepo.split("/")[0];

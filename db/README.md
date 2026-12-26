@@ -165,7 +165,7 @@ gap's reason can also be `withheld`: tool-based statements their reviewer didn't
 ### Agent tools (ADR-0025)
 | Rule | Mechanism |
 |---|---|
-| A token reference (`env:NAME`) belongs to one user, in every tenant (it names one server variable) | EXCLUDE `user_credentials_one_user_per_secret` |
+| A token reference (`env:ORGASK_TOOL_<NAME>`, prefix checked in code) belongs to one user, in every tenant (it names one server variable) | EXCLUDE `user_credentials_one_user_per_secret` |
 | Node tools list their tools explicitly: at least one, none blank (no "every tool") | NOT NULL + CHECK `node_tools_tools_named` |
 | Scopes are objects naming the same arguments, with non-blank string values | CHECK `node_tools_scopes_valid` (function `node_tool_scopes_valid`) |
 | Node tools record who granted them; tool data has a label (default `confidential`) | NOT NULL `granted_by`, CHECK on `label` |

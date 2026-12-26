@@ -158,7 +158,7 @@ curl -s "${H[@]}" -H "X-OrgAsk-User: $ADMIN" -X PUT localhost:8080/api/v0/tenant
 days (default `PT4H`).
 
 **Agent tools** ([ADR-0025](docs/adr/0025-agent-tools-over-mcp.md); step by step: [try it](docs/try-it/agent-tools.md)).
-A tenant admin registers a server and binds each user's token **reference** (`env:NAME`, never a token). A node's
+A tenant admin registers a server and binds each user's token **reference** (`env:ORGASK_TOOL_<NAME>`, never a token: other variables are refused, so a server secret can't be sent to a tool server). A node's
 holder, and only the holder, switches tools on for its agent; the holder and the managers above can see and remove
 them. Anyone else gets 404. Nothing returned ever contains a secret.
 
@@ -166,7 +166,7 @@ them. Anyone else gets 404. Nothing returned ever contains a secret.
 curl -s "${H[@]}" -H "X-OrgAsk-User: $ADMIN" localhost:8080/api/v0/mcp-servers \
      -d '{"name": "GitHub", "endpoint": "https://api.githubcopilot.com/mcp/", "headers": {"X-MCP-Readonly": "true"}}'
 curl -s "${H[@]}" -H "X-OrgAsk-User: $ADMIN" -X PUT localhost:8080/api/v0/mcp-servers/$SERVER/credentials/$PRIYA \
-     -d '{"secretRef": "env:GITHUB_MCP_TOKEN"}'                                   # 204
+     -d '{"secretRef": "env:ORGASK_TOOL_GITHUB_TOKEN"}'                                   # 204
 curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" -X PUT localhost:8080/api/v0/nodes/$BOT/tools/$SERVER \
      -d '{"allowedTools": ["list_issues"], "allowedScopes": [{"owner": "acme", "repo": "payments-api"}], "label": "confidential"}'
 curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" localhost:8080/api/v0/nodes/$BOT/tools   # active, holderHasCredential

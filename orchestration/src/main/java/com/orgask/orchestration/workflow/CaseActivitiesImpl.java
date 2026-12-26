@@ -739,6 +739,12 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 .list();
         List<ToolAccess> accesses = new ArrayList<>();
         for (Row row : rows) {
+            if (!ToolCredential.allowedReference(row.secretRef())) {
+                // Checked again here: a row may predate the rule or come from SQL. Never resolved, so never sent.
+                log.warn("Tool server {} left out for node {}: its credential reference isn't {}*", row.name(), nodeId,
+                        ToolCredential.REFERENCE_PREFIX);
+                continue;
+            }
             try {
                 ToolServer server = new ToolServer(row.serverId(), row.name(), endpoint(row.endpoint()),
                         serverHeaders(tx, row.serverId()));

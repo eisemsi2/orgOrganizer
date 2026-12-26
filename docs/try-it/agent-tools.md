@@ -29,13 +29,18 @@ CEO (Maya)                         ← tenant admin: registers the GitHub server
 - a short expiry (7 days).
 
 Never paste the token into a chat, a file in the repo or the database. OrgAsk stores only the name of the
-environment variable that holds it (`env:GITHUB_MCP_TOKEN`) and reads the value when the agent runs.
+environment variable that holds it (`env:ORGASK_TOOL_GITHUB_TOKEN`) and reads the value when the agent runs. Tool
+token variables must start with `ORGASK_TOOL_`: any other name is refused, so an admin can't point a credential at
+a server secret such as the database password.
+
+**Coming from an earlier run of this guide?** Your credential still names `env:GITHUB_MCP_TOKEN`, which is no longer
+resolved: the bot answers from its charter. Export `ORGASK_TOOL_GITHUB_TOKEN` instead, and bind it again as in step 2.
 
 Start the app on this branch, in the terminal where you export the token:
 
 ```bash
 git checkout feature/agent-tools
-export GITHUB_MCP_TOKEN=...       # typed or pasted here only; gone when this terminal closes
+export ORGASK_TOOL_GITHUB_TOKEN=...       # typed or pasted here only; gone when this terminal closes
 # same environment as the LLM guide, with MODEL_API_KEY set
 ./gradlew :app:bootRun
 ```
@@ -77,7 +82,7 @@ SERVER=$(curl -s "${H[@]}" -H "X-OrgAsk-User: $MAYA" localhost:8080/api/v0/mcp-s
   "name": "GitHub", "endpoint": "https://api.githubcopilot.com/mcp/",
   "headers": {"X-MCP-Readonly": "true", "X-MCP-Toolsets": "repos,issues"}}' | jq -r .id)
 curl -s "${H[@]}" -H "X-OrgAsk-User: $MAYA" -X PUT -w '%{http_code}\n' \
-     localhost:8080/api/v0/mcp-servers/$SERVER/credentials/$PRIYA -d '{"secretRef": "env:GITHUB_MCP_TOKEN"}'
+     localhost:8080/api/v0/mcp-servers/$SERVER/credentials/$PRIYA -d '{"secretRef": "env:ORGASK_TOOL_GITHUB_TOKEN"}'
 ```
 
 Expect `204`. `X-MCP-Readonly: true` asks GitHub's server to offer read tools only.
@@ -95,7 +100,7 @@ curl -s "${H[@]}" -H "X-OrgAsk-User: $MAYA" localhost:8080/api/v0/mcp-servers \
 curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" -o /dev/null -w '%{http_code}\n' localhost:8080/api/v0/mcp-servers
 ```
 
-`GET /api/v0/mcp-servers` as Maya lists the reference (`env:GITHUB_MCP_TOKEN`), never a value. OrgAsk never
+`GET /api/v0/mcp-servers` as Maya lists the reference (`env:ORGASK_TOOL_GITHUB_TOKEN`), never a value. OrgAsk never
 resolves it here.
 
 ## 3. Priya switches GitHub on for her bot, scoped to one repository
@@ -205,7 +210,7 @@ The text is rebuilt from your decisions, never the bot's own prose.
 
 ```bash
 curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" -X DELETE -w '%{http_code}\n' localhost:8080/api/v0/nodes/$BOT/tools/$SERVER
-unset GITHUB_MCP_TOKEN
+unset ORGASK_TOOL_GITHUB_TOKEN
 ```
 
 Then revoke the token on GitHub when you're done.
@@ -219,7 +224,7 @@ outcomes and counts, never content:
 ORGASK_LIVE_LLM=true GITHUB_MCP_REPO=$OWNER/$REPO ./gradlew :tools-mcp:test --tests '*AgentWithGithubLiveIT' --rerun -i
 ```
 
-Without `ORGASK_LIVE_LLM=true`, `MODEL_API_KEY` and `GITHUB_MCP_TOKEN` it is reported as **skipped**, not passed.
+Without `ORGASK_LIVE_LLM=true`, `MODEL_API_KEY` and `ORGASK_TOOL_GITHUB_TOKEN` it is reported as **skipped**, not passed.
 
 ## Not in this milestone
 

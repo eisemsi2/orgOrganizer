@@ -694,9 +694,19 @@ class CaseFlowIT {
 
     @Test
     void aHolderWithoutACredentialOrWhoseSecretIsMissingGetsNoTools() {
-        givenGitHubGrantedBy("zoe", "zoe", "env:NOT_SET_" + org.tenant().value().toString().replace("-", "").toUpperCase(java.util.Locale.ROOT));
+        givenGitHubGrantedBy("zoe", "zoe", "env:ORGASK_TOOL_NOT_SET_" + org.tenant().value().toString().replace("-", "").toUpperCase(java.util.Locale.ROOT));
 
         assertAnsweredFromTheCharterOnly();
+    }
+
+    @Test
+    void aCredentialNamingAnyOtherEnvironmentVariableIsNeverResolved() {   // review finding: no server secrets out
+        String name = "DATABASE_PASSWORD_" + org.tenant().value().toString().replace("-", "").toUpperCase(java.util.Locale.ROOT);
+        secrets.put(name, "server-secret");
+        givenGitHubGrantedBy("zoe", "zoe", "env:" + name);   // a row written before the rule, or by SQL
+
+        assertAnsweredFromTheCharterOnly();
+        assertThat(tools.calls()).noneMatch(c -> c.token().equals("server-secret"));
     }
 
     @Test
@@ -1060,7 +1070,7 @@ class CaseFlowIT {
 
     /** {@code user}'s GitHub token's reference in this test; the secret is set. */
     private String tokenOf(String user) {
-        String name = user.toUpperCase(java.util.Locale.ROOT) + "_GITHUB_"
+        String name = "ORGASK_TOOL_" + user.toUpperCase(java.util.Locale.ROOT) + "_GITHUB_"
                 + org.tenant().value().toString().replace("-", "").toUpperCase(java.util.Locale.ROOT);
         secrets.put(name, "github_pat_" + user);
         return "env:" + name;

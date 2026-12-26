@@ -274,7 +274,7 @@ class ApplicationIT {
                          "headers": {"X-MCP-Readonly": "true"}}""")));
         assertThat(registered.statusCode()).as(registered.body()).isEqualTo(201);
         String serverId = json.readTree(registered.body()).get("id").asString();
-        String secret = "SAM_GITHUB_" + org.tenant.value().toString().replace("-", "").toUpperCase(java.util.Locale.ROOT);
+        String secret = "ORGASK_TOOL_SAM_GITHUB_" + org.tenant.value().toString().replace("-", "").toUpperCase(java.util.Locale.ROOT);
         HttpResponse<String> bound = send(as(org, org.zoe, HttpRequest.newBuilder(
                 url("/api/v0/mcp-servers/" + serverId + "/credentials/" + org.sam)))
                 .header("Content-Type", "application/json")

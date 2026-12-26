@@ -150,6 +150,11 @@ class ToolSetupIT {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> setup.setCredential(tenant, user("ada"), github.id(), id("zoe"), "env:NO-DASHES"))
                 .isInstanceOf(IllegalArgumentException.class);
+        for (String serverSecret : List.of("env:DATABASE_PASSWORD", "env:MODEL_API_KEY", "env:ORGASK_DB_PASSWORD",
+                "env:ORGASK_TOOL_")) {   // review finding: only variables set aside for tool tokens
+            assertThatThrownBy(() -> setup.setCredential(tenant, user("ada"), github.id(), id("zoe"), serverSecret))
+                    .as(serverSecret).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("ORGASK_TOOL_");
+        }
         assertThatThrownBy(() -> setup.setCredential(tenant, user("ada"), github.id(), UUID.randomUUID(),
                 "env:" + tokenName("ZOE"))).isInstanceOf(NotFoundException.class);
         assertThatThrownBy(() -> setup.setCredential(tenant, user("ada"), UUID.randomUUID(), id("zoe"),
@@ -263,7 +268,7 @@ class ToolSetupIT {
 
     /** An env name unique to this test's tenant: a reference belongs to one user across tenants (V13). */
     private String tokenName(String person) {
-        return person.toUpperCase(java.util.Locale.ROOT) + "_" + tenant.value().toString().replace("-", "").toUpperCase(
+        return "ORGASK_TOOL_" + person.toUpperCase(java.util.Locale.ROOT) + "_" + tenant.value().toString().replace("-", "").toUpperCase(
                 java.util.Locale.ROOT);
     }
 

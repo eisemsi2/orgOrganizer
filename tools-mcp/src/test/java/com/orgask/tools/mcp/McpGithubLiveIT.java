@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Timeout;
 
 /**
  * ADR-0025 against GitHub's hosted MCP server, through {@link McpToolGateway} and {@link ToolPolicy}. Opt-in: skipped
- * unless {@code GITHUB_MCP_TOKEN} (a fine-grained, read-only token) and {@code GITHUB_MCP_REPO} ({@code owner/repo})
+ * unless {@code ORGASK_TOOL_GITHUB_TOKEN} (a fine-grained, read-only token) and {@code GITHUB_MCP_REPO} ({@code owner/repo})
  * are set; optional {@code GITHUB_MCP_URL}. CI never sets them. Prints names, counts and sizes only, never repository
  * content or the token.
  */
@@ -42,8 +42,8 @@ class McpGithubLiveIT {
 
     @BeforeAll
     static void connect() {
-        token = System.getenv("GITHUB_MCP_TOKEN");
-        assumeTrue(token != null && !token.isBlank(), "set GITHUB_MCP_TOKEN to run against GitHub");
+        token = System.getenv("ORGASK_TOOL_GITHUB_TOKEN");
+        assumeTrue(token != null && !token.isBlank(), "set ORGASK_TOOL_GITHUB_TOKEN to run against GitHub");
         String fullRepo = System.getenv("GITHUB_MCP_REPO");
         assumeTrue(fullRepo != null && fullRepo.matches("[\\w.-]+/[\\w.-]+"), "set GITHUB_MCP_REPO=owner/repo");
         owner = fullRepo.split("/")[0];

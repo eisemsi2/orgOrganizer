@@ -40,7 +40,7 @@ Run on 2026-12-23 against GitHub's hosted MCP server and Meta's `muse-spark-1.3`
   with kind `holder` at the time of the call. Delegates never count: their cover doesn't extend to someone else's
   credentials (as with private graphs, ADR-0010).
 - **In v1 each holder's token is registered per MCP server** in `user_credentials`, as a `secret_ref` such as
-  `env:PRIYA_GITHUB_TOKEN`, never the token itself (NFR-17). A new `mcp_servers.auth_kind` value, `user_token`,
+  `env:ORGASK_TOOL_PRIYA_GITHUB`, never the token itself (NFR-17). A new `mcp_servers.auth_kind` value, `user_token`,
   marks servers used this way. Later, OAuth (after login) fills the same table, and nothing else changes.
 - **A token the holder made can't exceed the holder's access** (FR-E4, NFR-18). Shared server tokens
   (`static_secret`) are refused for agent tools: a service account sees more than any one person.
@@ -51,7 +51,7 @@ Run on 2026-12-23 against GitHub's hosted MCP server and Meta's `muse-spark-1.3`
   only while `granted_by` is still the node's holder, so after a reorg the new holder must grant again: fail
   closed.
 - **Registering a token reference is a tenant-admin action in v1.** `env:NAME` names an environment variable on
-  the OrgAsk server, which only an operator controls. A person registering `env:BOB_GITHUB_TOKEN` as their own
+  the OrgAsk server, which only an operator controls. A person registering `env:ORGASK_TOOL_BOB_GITHUB` as their own
   would act as Bob. So:
   - an admin binds each reference to exactly one user;
   - the database refuses two users sharing a `secret_ref`.
@@ -214,8 +214,16 @@ As built (`ToolSetupService`):
 - **Headers:** reserved headers are refused, and so are names that look like they carry a secret (`auth`,
   `token`, `secret`, `key`, `cookie`, `password`, `session`, `credential`).
 - **Names:** server names are unique per tenant (409).
-- **References:** a reference must be `env:NAME` and bound to an active user of the tenant. One that already
-  belongs to someone else is 409. It is never resolved by the setup API, and only admins see references.
+- **References:** a reference must be `env:ORGASK_TOOL_<NAME>` and bound to an active user of the tenant. One that
+  already belongs to someone else is 409. It is never resolved by the setup API, and only admins see references.
+  - Why the prefix (amendment 2026-12-26, from review): a tenant admin chooses both the reference and the server
+    it is sent to. With any `env:NAME`, they could send the database password or a model key to a server of their
+    own. The operator sets aside `ORGASK_TOOL_*` variables for tool tokens.
+  - The agent checks the prefix again before resolving, so a row from before the rule, or from SQL, is never
+    resolved. There is no database check: V13 is already applied on development databases, and changing it would
+    break their Flyway checksum.
+  - Model keys (`llm_providers.secret_ref`, ADR-0019) have no such rule. They're set by SQL only, so only someone
+    with database access can choose them.
 - **Grants:** checked like `ToolGrant` (at least one tool, scopes naming the same arguments, a known label). A
   grant is an upsert per node and server, with `granted_by` set to the caller.
 - **The node view** says whether each grant is `active` (made by the current holder) and whether that holder has a
