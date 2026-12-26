@@ -58,16 +58,51 @@ final class ToolLoop implements AutoCloseable {
                 session = gateway.open(access.server(), access.credential(), ToolPolicy.CALL_TIMEOUT);
                 List<ToolSpec> tools = session.tools();
                 Server server = new Server(access, session, new ToolPolicy(access.grant()), tools);
+                List<ToolSpec> allowed = server.policy().offered(tools);
                 servers.add(server);
-                for (ToolSpec tool : server.policy().offered(tools)) {
-                    String name = offered.containsKey(tool.name()) ? "s" + servers.size() + "_" + tool.name() : tool.name();
-                    offered.put(name, new Offered(server, tool));
+                for (ToolSpec tool : allowed) {
+                    offered.put(alias(tool.name()), new Offered(server, tool));
                 }
             } catch (ToolGatewayException e) {
                 log.warn("Tool server {} skipped for this answer: {}", access.server().name(), e.kind());
-                if (session != null) {
-                    session.close();
-                }
+                close(session);
+            } catch (RuntimeException e) {
+                // Not the gateway's contract (a bug, or a tool list the policy can't read): skip this server too,
+                // rather than fail the answer and leave the sessions already open behind.
+                log.warn("Tool server {} skipped for this answer: {}", access.server().name(),
+                        e.getClass().getSimpleName());
+                close(session);
+            }
+        }
+    }
+
+    /** Longest function name OpenAI-compatible providers accept. */
+    static final int MAX_TOOL_NAME = 64;
+
+    /**
+     * The name the model knows a tool by: providers accept only {@code [a-zA-Z0-9_-]{1,64}}, and MCP names may hold
+     * dots or be longer, or repeat across servers. Calls are resolved through {@code offered}, so the real name is
+     * what reaches the server.
+     */
+    private String alias(String name) {
+        String safe = name.replaceAll("[^a-zA-Z0-9_-]", "_");
+        if (safe.isEmpty()) {
+            safe = "tool";
+        }
+        String candidate = safe.substring(0, Math.min(safe.length(), MAX_TOOL_NAME));
+        for (int n = 2; offered.containsKey(candidate); n++) {
+            String suffix = "_" + n;
+            candidate = safe.substring(0, Math.min(safe.length(), MAX_TOOL_NAME - suffix.length())) + suffix;
+        }
+        return candidate;
+    }
+
+    private static void close(ToolSession session) {
+        if (session != null) {
+            try {
+                session.close();
+            } catch (RuntimeException e) {
+                log.warn("Tool session didn't close cleanly: {}", e.getClass().getSimpleName());
             }
         }
     }

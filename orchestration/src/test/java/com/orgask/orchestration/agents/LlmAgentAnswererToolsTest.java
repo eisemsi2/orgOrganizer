@@ -94,6 +94,49 @@ class LlmAgentAnswererToolsTest {
         assertThat(gateway.openSessions()).as("closed after the answer").isZero();
     }
 
+    @Test
+    void toolNamesTheProviderWouldRejectAreOfferedUnderSafeNamesAndCalledByTheirRealOnes() {   // review finding
+        String long64 = "a".repeat(64);
+        ToolServer jira = new ToolServer(UUID.randomUUID(), "Jira", URI.create("https://jira.test/mcp"), Map.of());
+        ToolGrant jiraGrant = new ToolGrant(jira.id(), "Jira", Set.of("jira.search_issues", long64),
+                List.of(Map.of("owner", "acme", "repo", "payments-api")), SensitivityLabel.CONFIDENTIAL);
+        ToolGrant githubGrant = new ToolGrant(GITHUB.id(), "GitHub", Set.of(long64),
+                List.of(Map.of("owner", "acme", "repo", "payments-api")), SensitivityLabel.CONFIDENTIAL);
+        gateway.server("Jira", List.of(tool("jira.search_issues", "owner", "repo"), tool(long64, "owner", "repo")),
+                        (name, args) -> ok("from jira"))
+                .server("GitHub", List.of(tool(long64, "owner", "repo")), (name, args) -> ok(ISSUES));
+        FakeLlmClient model = FakeLlmClient.answering(answer(List.of()));
+        model.toolTurns(firstRoundCalls(call("c1", "jira_search_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+        answerer(model).answer(request(List.of(new ToolAccess(jira, jiraGrant, HOLDER, new ToolCredential(TOKEN)),
+                new ToolAccess(GITHUB, githubGrant, HOLDER, new ToolCredential(TOKEN)))));
+
+        List<String> names = model.conversations().getFirst().tools().stream().map(LlmTool::name).toList();
+        assertThat(names).hasSize(3).doesNotHaveDuplicates()
+                .allSatisfy(name -> assertThat(name).matches("[a-zA-Z0-9_-]{1,64}"));
+        assertThat(gateway.calls()).singleElement().satisfies(c -> {
+            assertThat(c.server()).isEqualTo("Jira");
+            assertThat(c.tool()).isEqualTo("jira.search_issues");
+        });
+    }
+
+    @Test
+    void aServerFailingInAnUnexpectedWayIsSkippedAndNoSessionIsLeft() {   // review finding
+        ToolServer other = new ToolServer(UUID.randomUUID(), "Broken", URI.create("https://broken.test/mcp"), Map.of());
+        ToolGrant otherGrant = new ToolGrant(other.id(), "Broken", Set.of("list_issues"),
+                List.of(Map.of("owner", "acme", "repo", "payments-api")), SensitivityLabel.CONFIDENTIAL);
+        gateway.broken("Broken");
+        FakeLlmClient model = FakeLlmClient.answering(answer(List.of()));
+
+        AgentAnswer answer = answerer(model).answer(request(List.of(ACCESS,
+                new ToolAccess(other, otherGrant, HOLDER, new ToolCredential(TOKEN)))));
+
+        assertThat(answer.declined()).isFalse();
+        assertThat(model.conversations().getFirst().tools()).extracting(LlmTool::name).containsExactly("list_issues");
+        assertThat(gateway.sessionsOpened()).isEqualTo(2);
+        assertThat(gateway.openSessions()).as("both closed").isZero();
+    }
+
     // ------------------------------------------------------------------ AC3: refusals never reach the server
 
     @Test

@@ -25,6 +25,7 @@ public final class FakeToolGateway implements ToolGateway {
     private final Map<String, List<ToolSpec>> tools = new LinkedHashMap<>();
     private final Map<String, BiFunction<String, Map<String, Object>, ToolCallResult>> results = new LinkedHashMap<>();
     private final Set<String> unreachable = new java.util.HashSet<>();
+    private final Set<String> broken = new java.util.HashSet<>();
     private final List<Call> calls = new CopyOnWriteArrayList<>();
     private final AtomicInteger open = new AtomicInteger();
     private final AtomicInteger opened = new AtomicInteger();
@@ -33,6 +34,12 @@ public final class FakeToolGateway implements ToolGateway {
             BiFunction<String, Map<String, Object>, ToolCallResult> result) {
         tools.put(name, List.copyOf(serverTools));
         results.put(name, result);
+        return this;
+    }
+
+    /** The server's session opens, then listing its tools fails with something other than ToolGatewayException. */
+    public FakeToolGateway broken(String name) {
+        broken.add(name);
         return this;
     }
 
@@ -51,6 +58,9 @@ public final class FakeToolGateway implements ToolGateway {
         return new ToolSession() {
             @Override
             public List<ToolSpec> tools() {
+                if (broken.contains(server.name())) {
+                    throw new IllegalStateException("malformed tool list");
+                }
                 return tools.getOrDefault(server.name(), List.of());
             }
 
