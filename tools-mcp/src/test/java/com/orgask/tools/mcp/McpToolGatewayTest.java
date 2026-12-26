@@ -1,6 +1,7 @@
 package com.orgask.tools.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import com.orgask.orchestration.agents.ToolCallResult;
@@ -65,6 +66,20 @@ class McpToolGatewayTest {
             assertThat(session.tools().getFirst().inputSchema()).containsKey("properties");
             assertThat(session.tools().getFirst().description()).isEqualTo("Does list_issues");
         }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(30)
+    void aServerThatNeverStopsPagingIsAProtocolFailureNotAnEndlessLoop() {   // review finding
+        for (boolean repeat : List.of(true, false)) {
+            stub.endlessPages(repeat);
+            try (ToolSession session = open(Map.of())) {
+                assertThatThrownBy(session::tools).isInstanceOfSatisfying(ToolGatewayException.class,
+                        e -> assertThat(e.kind()).isEqualTo(ToolGatewayException.Kind.PROTOCOL));
+            }
+        }
+        assertThat(stub.requests().stream().filter(r -> r.rpcMethod().equals("tools/list")).count())
+                .as("bounded").isLessThanOrEqualTo(2L * (McpToolGateway.MAX_TOOL_PAGES + 1));
     }
 
     @Test

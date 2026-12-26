@@ -41,6 +41,7 @@ final class StubMcpServer implements AutoCloseable {
     private final List<Recorded> requests = new CopyOnWriteArrayList<>();
     private volatile List<Map<String, Object>> tools = List.of();
     private volatile int pageSize = Integer.MAX_VALUE;
+    private volatile String endless = "";
     private volatile Function<JsonNode, Map<String, Object>> onCall = params -> text("ok", false);
     private volatile int status = 200;
     private volatile Duration callDelay = Duration.ZERO;
@@ -73,6 +74,11 @@ final class StubMcpServer implements AutoCloseable {
 
     void pageSize(int size) {
         pageSize = size;
+    }
+
+    /** Every page says there is another: with the same cursor ({@code repeat}) or always a new one. */
+    void endlessPages(boolean repeat) {
+        endless = repeat ? "repeat" : "new";
     }
 
     void onCall(Function<JsonNode, Map<String, Object>> handler) {
@@ -141,6 +147,10 @@ final class StubMcpServer implements AutoCloseable {
     }
 
     private Map<String, Object> page(String cursor) {
+        if (!endless.isEmpty()) {
+            int n = cursor.isEmpty() ? 0 : Integer.parseInt(cursor);
+            return Map.of("tools", tools, "nextCursor", endless.equals("repeat") ? "1" : String.valueOf(n + 1));
+        }
         int start = cursor.isEmpty() ? 0 : Integer.parseInt(cursor);
         int end = (int) Math.min((long) start + pageSize, tools.size());
         Map<String, Object> page = new LinkedHashMap<>();

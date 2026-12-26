@@ -33,6 +33,9 @@ import org.slf4j.LoggerFactory;
  */
 public final class McpToolGateway implements ToolGateway {
 
+    /** Pages of tools read from one server: far more than any real server sends, so a hostile one can't loop us. */
+    static final int MAX_TOOL_PAGES = 20;
+
     private static final Logger log = LoggerFactory.getLogger(McpToolGateway.class);
 
     /** The largest single message read from a server; tool output is cut far below this anyway (ADR-0025 §3). */
@@ -80,19 +83,31 @@ public final class McpToolGateway implements ToolGateway {
         @Override
         public List<ToolSpec> tools() {
             List<ToolSpec> tools = new ArrayList<>();
+            java.util.Set<String> seen = new java.util.HashSet<>();
             try {
                 String cursor = null;
-                do {
-                    McpSchema.ListToolsResult page = cursor == null ? client.listTools() : client.listTools(cursor);
+                for (int pages = 1; ; pages++) {
+                    // listTools() with no cursor follows every page itself, unbounded: ask page by page instead.
+                    McpSchema.ListToolsResult page = client.listTools(cursor);
                     for (McpSchema.Tool tool : page.tools()) {
                         tools.add(new ToolSpec(tool.name(), tool.description(), tool.inputSchema()));
                     }
                     cursor = page.nextCursor();
-                } while (cursor != null && !cursor.isEmpty());
+                    if (cursor == null || cursor.isEmpty()) {
+                        return tools;
+                    }
+                    if (pages >= MAX_TOOL_PAGES || !seen.add(cursor)) {
+                        // A cursor seen before, or more pages than any real server sends: don't loop forever.
+                        log.warn("Tool server {} kept paging its tool list; skipped", server.name());
+                        throw new ToolGatewayException(ToolGatewayException.Kind.PROTOCOL,
+                                "tool server %s never finished listing its tools".formatted(server.name()));
+                    }
+                }
+            } catch (ToolGatewayException e) {
+                throw e;
             } catch (RuntimeException e) {
                 throw failure(server, "listing tools", e);
             }
-            return tools;
         }
 
         @Override
