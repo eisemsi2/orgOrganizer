@@ -188,8 +188,9 @@ curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" localhost:8080/api/v0/inbox/$REQUES
   {"claimId": "'$C'", "action": "withhold"}]}'                                   # 202
 ```
 
-`approve` and `rewrite` on such a review are 409, and so is `/claims` on any other review. A hybrid draft's claims
-carry their `evidence` too. Withheld statements reach the asker as a gap with reason `withheld`.
+`approve` and `rewrite` on such a review are 409, and so is `/claims` on any other review. Once any tool call returned
+data, every claim of the answer is held, cited or not (Q18), and the model's decline reason and gap texts are
+replaced with fixed wording. A hybrid draft's claims carry their `evidence` too. Withheld statements reach the asker as a gap with reason `withheld`.
 
 How a case runs (routing rules, escalation, deadlines, aggregation) is described in [ADR-0018](docs/adr/0018-case-flow-v0.md).
 

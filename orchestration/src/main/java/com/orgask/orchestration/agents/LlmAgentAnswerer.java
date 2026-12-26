@@ -37,6 +37,16 @@ import java.util.function.Function;
 public final class LlmAgentAnswerer implements AgentAnswerer {
 
     private static final int MAX_OUTPUT_TOKENS = 16_000;
+    /**
+     * What goes up instead of the model's decline reason once a tool returned data (Q18): the model writes that reason,
+     * so it could repeat what the tools read, and a decline isn't held for review.
+     */
+    public static final String DECLINED_AFTER_TOOL_DATA =
+            "the agent didn't answer (its reason isn't sent: it could repeat what its tools read)";
+    /** What a gap says once a tool returned data (Q18), for the same reason: the model's own text isn't sent. */
+    public static final String GAP_AFTER_TOOL_DATA =
+            "part of the question isn't covered (the agent's description isn't sent: it could repeat what its tools read)";
+
     /** At most this many gaps per answer (ADR-0024 §1); a longer list means the charter barely covers the question. */
     static final int MAX_GAPS = 10;
     /** The longest evidence quote: enough to support a claim, short enough to show a reviewer. */
@@ -156,8 +166,14 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
                         TOOL_INSTRUCTIONS, input(request) + tools.results(), TOOL_SCHEMA, MAX_OUTPUT_TOKENS));
                 List<AgentAnswer.Evidence> evidence = new ArrayList<>();
                 AgentAnswer answer = parse(request, result, tools.records(), evidence);
-                return new AgentAnswer(answer.declined(), answer.text(), answer.confidence(), answer.model(),
-                        answer.claims(), tools.usage().plus(answer.usage()), answer.gaps(), tools.records(),
+                // Statements are held for the holder after tool data; a decline reason and gap texts aren't, so the
+                // model's words in them don't go up (Q18).
+                boolean readData = tools.records().stream().anyMatch(ToolCallRecord::returnedData);
+                String text = answer.declined() && readData ? DECLINED_AFTER_TOOL_DATA : answer.text();
+                List<Gap> gaps = !readData ? answer.gaps() : answer.gaps().stream()
+                        .map(gap -> new Gap(gap.node(), gap.reason(), GAP_AFTER_TOOL_DATA)).toList();
+                return new AgentAnswer(answer.declined(), text, answer.confidence(), answer.model(),
+                        answer.claims(), tools.usage().plus(answer.usage()), gaps, tools.records(),
                         answer.declined() ? List.of() : evidence);
             } catch (LlmException e) {
                 if (e.retryable()) {

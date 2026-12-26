@@ -13,6 +13,7 @@ import com.orgask.core.TenantId;
 import com.orgask.core.UserId;
 import com.orgask.core.Uuid7;
 import com.orgask.orchestration.agents.LlmAgentAnswerer;
+import com.orgask.orchestration.agents.ToolCallResult;
 import com.orgask.orchestration.aggregation.Aggregator;
 import com.orgask.orchestration.notify.CaseResultNotice;
 import com.orgask.orchestration.notify.HumanTaskNotice;
@@ -734,7 +735,7 @@ class CaseFlowIT {
         assertThat(hold).containsEntry("triggered", "{tool_data}").containsEntry("on_timeout", "withhold_held")
                 .containsEntry("state", "awaiting_review");
         assertThat(heldClaims(caseId)).extracting(row -> row.get("text"))
-                .containsExactly("A security issue is open (#42).");
+                .containsExactly("Alice is on call this week.", "A security issue is open (#42).");
         assertThat(org.query("select ordinal, quote from claim_evidence where claim_id = ?", heldClaimId(caseId)))
                 .as("the quote the review shows").singleElement()
                 .satisfies(row -> assertThat(row).containsEntry("ordinal", 1).containsEntry("quote", "Card numbers logged"));
@@ -742,7 +743,8 @@ class CaseFlowIT {
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).toString()).as("nothing held shows above")
                 .doesNotContain("#42").doesNotContain("card numbers").doesNotContain("Alice is on call");
 
-        decide(caseId, "zoe", review, Map.of(heldClaimId(caseId), new String[] {"approve", null}));
+        decide(caseId, "zoe", review, Map.of(heldClaimId(caseId), new String[] {"approve", null},
+                charterClaimId(caseId), new String[] {"approve", null}));
 
         assertThat(result(caseId).kind()).isEqualTo("answer");
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
@@ -752,7 +754,7 @@ class CaseFlowIT {
         assertThat(backendHold(caseId)).containsEntry("state", "resolved").containsEntry("decision", "per_claim")
                 .containsEntry("decided_by", org.id("zoe"));
         assertThat(org.query("select action, text from hold_claim_decisions where hold_id = ?", backendHold(caseId).get("id")))
-                .singleElement().satisfies(row -> assertThat(row).containsEntry("action", "approve"));
+                .hasSize(2).allSatisfy(row -> assertThat(row).containsEntry("action", "approve"));
     }
 
     @Test
@@ -760,7 +762,8 @@ class CaseFlowIT {
         UUID caseId = askWithAToolClaim();
         UUID review = awaitReview(caseId, "zoe");
 
-        decide(caseId, "zoe", review, Map.of(heldClaimId(caseId), new String[] {"rewrite", "Not ready: one security fix is open."}));
+        decide(caseId, "zoe", review, Map.of(heldClaimId(caseId), new String[] {"rewrite", "Not ready: one security fix is open."},
+                charterClaimId(caseId), new String[] {"approve", null}));
 
         assertThat(result(caseId).kind()).isEqualTo("answer");
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
@@ -790,9 +793,9 @@ class CaseFlowIT {
 
         assertThat(result(caseId).kind()).isEqualTo("partial");
         CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
-        assertThat(view.finalAnswer()).contains("Alice is on call this week.").doesNotContain("#42")
-                .doesNotContain("card numbers");
-        assertThat(view.gaps()).contains(new GapView("backend_bot", "withheld", "1 statement withheld by their reviewer"));
+        assertThat(view.finalAnswer()).as("nothing from backend_bot: every statement waited (Q18)")
+                .doesNotContain("Alice is on call this week.").doesNotContain("#42").doesNotContain("card numbers");
+        assertThat(view.gaps()).contains(new GapView("backend_bot", "withheld", "2 statements withheld by their reviewer"));
         assertThat(backendHold(caseId)).containsEntry("state", "released");
     }
 
@@ -835,7 +838,7 @@ class CaseFlowIT {
 
         assertThat(view.perClaim()).isTrue();
         assertThat(view.claims()).extracting(ReviewView.Claim::text, ReviewView.Claim::held).containsExactly(
-                tuple("Alice is on call this week.", false), tuple("A security issue is open (#42).", true));
+                tuple("Alice is on call this week.", true), tuple("A security issue is open (#42).", true));
         assertThat(view.claims().get(1).evidence()).singleElement().satisfies(evidence -> {
             assertThat(evidence.server()).isEqualTo("GitHub");
             assertThat(evidence.tool()).isEqualTo("list_issues");
@@ -855,9 +858,7 @@ class CaseFlowIT {
         UUID caseId = askWithAToolClaim();
         UUID review = awaitReview(caseId, "zoe");
         UUID claim = heldClaimId(caseId);
-        UUID charter = (UUID) org.query("""
-                select c.id from claims c join hitl_requests h on h.draft_response_id = c.response_id
-                where h.id = ? and c.text like 'Alice%'""", review).getFirst().get("id");
+        UUID charter = charterClaimId(caseId);
 
         assertThatThrownBy(() -> humans.approve(org.tenant(), org.user("zoe"), review))
                 .isInstanceOf(ConflictException.class).hasMessageContaining("claim by claim");
@@ -865,7 +866,7 @@ class CaseFlowIT {
                 .isInstanceOf(ConflictException.class);
         for (List<ClaimAction> bad : List.of(
                 List.<ClaimAction>of(),
-                List.of(new ClaimAction(charter, "approve", null)),
+                List.of(new ClaimAction(UUID.randomUUID(), "approve", null)),
                 List.of(new ClaimAction(claim, "publish", null)),
                 List.of(new ClaimAction(claim, "rewrite", " ")),
                 List.of(new ClaimAction(claim, "approve", "text")),
@@ -876,7 +877,8 @@ class CaseFlowIT {
         assertThatThrownBy(() -> humans.decideClaims(org.tenant(), org.user("priya"), review,
                 List.of(new ClaimAction(claim, "approve", null)))).isInstanceOf(NotFoundException.class);
 
-        humans.decideClaims(org.tenant(), org.user("zoe"), review, List.of(new ClaimAction(claim, "withhold", null)));
+        humans.decideClaims(org.tenant(), org.user("zoe"), review, List.of(new ClaimAction(claim, "withhold", null),
+                new ClaimAction(charter, "approve", null)));
 
         assertThat(result(caseId).kind()).isEqualTo("partial");
         assertThat(backendHold(caseId)).containsEntry("state", "resolved").containsEntry("decided_by", org.id("zoe"));
@@ -885,7 +887,7 @@ class CaseFlowIT {
                        details ->> 'withheld' as withheld, details::text as details
                 from audit_events where action = 'hold.resolved' and object_id = ?""", backendHold(caseId).get("id")))
                 .singleElement().satisfies(row -> {
-                    assertThat(row).containsEntry("approved", "0").containsEntry("rewritten", "0")
+                    assertThat(row).containsEntry("approved", "1").containsEntry("rewritten", "0")
                             .containsEntry("withheld", "1");
                     assertThat((String) row.get("details")).as("counts, never the statements").doesNotContain("#42");
                 });
@@ -915,11 +917,46 @@ class CaseFlowIT {
     }
 
     @Test
-    void anAnswerWhoseClaimsCiteNoToolGoesUpAtOnce() {
+    void anAnswerAfterAToolReturnedDataIsHeldEvenIfNoClaimCitesIt() {   // Q18, decided 2026-12-26
         givenGitHubGrantedBy("zoe", "zoe", tokenOf("zoe"));
         model.toolTurns(conversation -> conversation.exchanges().isEmpty()
                 ? FakeLlmClient.calling(new LlmToolCall("c1", "list_issues", "{}",
                         Optional.of(Map.of("owner", "acme", "repo", "payments-api"))))
+                : FakeLlmClient.done());
+        agent = request -> Map.of("answered", true, "answer", "Card numbers are logged; Alice is on call.",
+                "confidence", 0.7, "declineReason", "", "gaps", List.of(), "claims", List.of(Map.of(
+                        "text", "Card numbers are logged in debug mode.", "label", "internal", "categories", List.of(),
+                        "evidence", List.of())));
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Who is on call?",
+                new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        answer("carol", "None on frontend.");
+
+        assertThat(awaitInbox("zoe").kind()).isEqualTo("review");
+        assertThat(backendHold(caseId).get("triggered")).isEqualTo("{tool_data}");
+        assertThat(heldClaims(caseId)).extracting(row -> row.get("text"))
+                .as("uncited, and held all the same").containsExactly("Card numbers are logged in debug mode.");
+        temporal.sleep(Duration.ofDays(1));
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
+                .doesNotContainIgnoringCase("card numbers");
+    }
+
+    @Test
+    void everyStatementOfAnAnswerBuiltOnToolDataIsHeldCitedOrNot() {   // Q18
+        UUID caseId = askWithAToolClaim();
+        awaitInbox("zoe");
+
+        assertThat(heldClaims(caseId)).extracting(row -> row.get("text"))
+                .containsExactly("Alice is on call this week.", "A security issue is open (#42).");
+    }
+
+    @Test
+    void anAnswerWhoseToolCallsReturnedNoDataGoesUpAtOnce() {   // Q18: refused or timed out, nothing was read
+        givenGitHubGrantedBy("zoe", "zoe", tokenOf("zoe"));
+        model.toolTurns(conversation -> conversation.exchanges().isEmpty()
+                ? FakeLlmClient.calling(new LlmToolCall("c1", "list_issues", "{}",
+                        Optional.of(Map.of("owner", "acme", "repo", "hr-data"))))
                 : FakeLlmClient.done());
         agent = request -> Map.of("answered", true, "answer", "Alice is on call.", "confidence", 0.7,
                 "declineReason", "", "gaps", List.of(), "claims", List.of(Map.of("text", "Alice is on call this week.",
@@ -957,7 +994,7 @@ class CaseFlowIT {
     }
 
     @Test
-    void anUnapprovedHybridDraftGoesUpWithoutItsToolClaimsAndIsNeverEscalated() {
+    void anUnapprovedHybridDraftBuiltOnToolDataSendsNothingUpAndIsNeverEscalated() {   // Q18
         UUID caseId = askHybridWithAToolClaim();
         HumanTaskView request = awaitInbox("carol");
 
@@ -973,9 +1010,9 @@ class CaseFlowIT {
 
         assertThat(result(caseId).kind()).isEqualTo("partial");
         CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
-        assertThat(view.finalAnswer()).contains("The checkout UI is done.").contains("Not reviewed")
+        assertThat(view.finalAnswer()).doesNotContain("The checkout UI is done.")
                 .doesNotContain("#42").doesNotContain("card numbers");
-        assertThat(view.gaps()).contains(new GapView("frontend_lead", "withheld", "1 statement withheld by their reviewer"));
+        assertThat(view.gaps()).contains(new GapView("frontend_lead", "withheld", "2 statements withheld by their reviewer"));
     }
 
     @Test
@@ -989,6 +1026,39 @@ class CaseFlowIT {
 
         assertThat(result(caseId).kind()).isEqualTo("partial");
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).doesNotContain("#42");
+    }
+
+    @Test
+    void aHybridDraftWhoseToolReadNothingEscalatesAsUsual() {   // review finding: no tool data, no reason to stop
+        tools.server("GitHub", List.of(FakeToolGateway.tool("list_issues", "owner", "repo", "state")),
+                (name, arguments) -> new ToolCallResult(ToolCallResult.Outcome.TIMED_OUT, ""));
+        UUID caseId = askHybridWithAToolClaimCitingNothing();
+        HumanTaskView request = awaitInbox("carol");
+        assertThat(request.kind()).isEqualTo("approve_draft");
+
+        temporal.sleep(HOUR.plusMinutes(1));
+        temporal.sleep(HOUR.plusMinutes(1));
+
+        await(() -> org.query("""
+                select 1 from hitl_requests h join tasks t on t.id = h.task_id
+                where t.case_id = ? and t.assignee_node_id = ? and h.recipient_user_id = ?""",
+                caseId, org.id("frontend_lead"), org.id("priya")).size() == 1, "escalated to priya");
+    }
+
+    /** frontend_lead is hybrid at L2 with GitHub granted by carol; its agent calls a tool and cites nothing. */
+    private UUID askHybridWithAToolClaimCitingNothing() {
+        hybrid("frontend_lead", 2);
+        givenGitHubOn("frontend_lead", "carol", "carol", tokenOf("carol"));
+        model.toolTurns(conversation -> conversation.exchanges().isEmpty()
+                ? FakeLlmClient.calling(new LlmToolCall("c1", "list_issues", "{}",
+                        Optional.of(Map.of("owner", "acme", "repo", "payments-api"))))
+                : FakeLlmClient.done());
+        agent = request -> !request.input().contains("frontend_lead") ? defaultAgentAnswer() : Map.of("answered", true,
+                "answer", "The checkout UI is done.", "confidence", 0.7, "declineReason", "", "gaps", List.of(),
+                "claims", List.of(Map.of("text", "The checkout UI is done.", "label", "internal",
+                        "categories", List.of(), "evidence", List.of())));
+        return cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?",
+                new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
     }
 
     /** frontend_lead is hybrid at L2 with GitHub granted by carol; its agent drafts a charter and a tool claim. */
@@ -1044,7 +1114,13 @@ class CaseFlowIT {
                 where t.case_id = ? and t.assignee_node_id = ? order by c.ordinal""", caseId, org.id("backend_bot"));
     }
 
+    /** The held claim that cites the tool call (askWithAToolClaim's second claim). */
     private UUID heldClaimId(UUID caseId) {
+        return (UUID) heldClaims(caseId).get(1).get("id");
+    }
+
+    /** The held claim from the charter alone, held too because a tool returned data (Q18). */
+    private UUID charterClaimId(UUID caseId) {
         return (UUID) heldClaims(caseId).getFirst().get("id");
     }
 

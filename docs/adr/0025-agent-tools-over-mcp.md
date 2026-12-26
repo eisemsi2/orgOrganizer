@@ -128,8 +128,15 @@ admin who lists one on `allowed_tools` is relying on the server's read-only mode
   - **Always on.** It isn't part of the node's hold policy, and policies can't turn it off.
   - **It applies to agent and hybrid nodes.** Under ADR-0022 these never hold, and that stays true for every other
   condition.
-  - **Held claims:** the ones that cite a tool call. Charter claims are not held, and an answer with no tool claims
-  goes up at once.
+  - **Held claims:** once any tool call returned data, **every claim** of the answer, cited or not (Q18, decided
+    2026-12-26). The model decides what it cites, and a mistake or a prompt injection in tool output could leave
+    tool data in a claim that cites nothing. An answer whose calls returned nothing (refused, timed out, or empty)
+    holds nothing and goes up at once.
+  - **The model's other words:** a decline reason and gap texts aren't held, so after tool data they're replaced
+    with fixed wording (`LlmAgentAnswerer.DECLINED_AFTER_TOOL_DATA`, `GAP_AFTER_TOOL_DATA`). The reason and the
+    number of gaps are kept. Proposed: the asker loses the model's description of what's missing.
+  - **Hybrid drafts** follow the same rule: after tool data the draft is shown only to the holder whose token read
+    it, and if nobody approves it by the deadline, none of it goes up.
 - **Only that holder may review.** The reviewer must be the `fetched_as_user_id` of every call a claim cites.
   - **No escalation:** a reminder at the SLA, then wait until the deadline. Escalating would show someone else data
     read with this holder's access.
@@ -270,10 +277,10 @@ As built (`ToolSetupService`):
   (FR-H) must cover it.
 - **The model provider sees tool data,** as it sees charters today. It's the tenant's own key and contract; the
   docs say so.
-- **Open question (Q18):** a model could restate tool data in a claim that cites no call, or in an answer whose
-  claims cite nothing. When any claim is held, the text going up is rebuilt from the claims, so prose can't carry
-  it. But an answer with tool calls and no citing claims goes up unreviewed. The leaning is to hold every claim
-  whenever a call returned data.
+- **Q18, decided 2026-12-26:** every claim is held once a call returned data (section 4). Before, an answer with
+  tool calls and no citing claims went up unreviewed.
+- **Escalation** is blocked only for what shows tool data: a `tool_data` hold, or a draft or notes attached after a
+  tool returned data. A plain question, or a draft whose tools read nothing, escalates as usual (fixed in review).
 - **Not covered:**
   - tools for human nodes (L1 context from tools);
   - write tools;

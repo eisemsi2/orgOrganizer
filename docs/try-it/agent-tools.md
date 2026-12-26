@@ -152,7 +152,9 @@ curl -s "${H[@]}" -H "X-OrgAsk-User: $PRIYA" localhost:8080/api/v0/inbox/$REQUES
 - `perClaim: true`: decided statement by statement.
 - Each held claim's `evidence` names the tool, its arguments and the passage it quotes. The database checked that
   the passage really is in that call's output.
-- Claims from the charter alone aren't held.
+- Every claim is held, including ones from the charter alone: once a tool returned data, the bot could have
+  repeated it anywhere, cited or not. They have no evidence to show. A question where the bot's tool calls
+  returned nothing (refused, or timed out) isn't held.
 - Only Priya sees this. Carol, or Maya, gets 404 for the same request.
 
 ## 6. Decide: approve one, rewrite one, withhold the rest
@@ -180,9 +182,8 @@ The text is rebuilt from your decisions, never the bot's own prose.
    - `POST .../approve` or `.../rewrite` is **409**: tool data is never decided as a whole;
    - `/claims` with an unknown action, a rewrite without text, a claim that isn't held, or the same claim twice is
      **400**, with a message saying which.
-2. **Withhold everything.** Decide every held claim with `"action": "withhold"`. Maya gets only what came from the
-   charter, plus a gap: "N statement(s) withheld by their reviewer". If nothing else was left, the bot's answer goes
-   up as declined.
+2. **Withhold everything.** Decide every held claim with `"action": "withhold"`. Maya gets nothing from the bot
+   but a gap: "N statements withheld by their reviewer", and the bot's answer goes up as declined.
 3. **Don't decide.** Ask with `"timeout": "PT3M"` and leave the review alone. Priya gets a reminder, but it never
    escalates to Maya: she would see data fetched with Priya's token. After about 3 minutes the held statements are
    withheld and the case closes.

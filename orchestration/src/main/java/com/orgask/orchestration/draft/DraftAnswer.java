@@ -62,12 +62,13 @@ public record DraftAnswer(String text, List<ClaimDraft> claims) {
     }
 
     /**
-     * Nobody approved the L2 draft before the deadline, and some of its claims cite tool data (ADR-0025 §4): those
+     * Nobody approved the L2 draft before the deadline, and some of its claims must stay behind (ADR-0025 §4; since Q18
+     * all of them once a tool returned data, so nothing goes up): those
      * never go up unreviewed. The rest goes up marked, with the text rebuilt from it, because the agent's own text may
      * repeat what was left behind. The caller counts the left-out claims in a {@code withheld} gap. With every claim
      * left out, nothing goes up (no claims).
      *
-     * @param toolClaims indexes of the draft's claims that cite tool data
+     * @param toolClaims indexes of the draft's claims that stay behind
      */
     public static DraftAnswer released(Draft draft, Set<Integer> toolClaims) {
         if (toolClaims.isEmpty()) {

@@ -360,6 +360,40 @@ class LlmAgentAnswererToolsTest {
         assertThat(answerer(refused).answer(request(List.of(ACCESS))).declined()).isTrue();
     }
 
+    // ------------------------------------------------------------------ Q18: the model's own words after tool data
+
+    @Test
+    void afterToolDataTheModelsDeclineReasonAndGapTextsAreReplacedWithFixedWording() {
+        Map<String, Object> declined = answer(List.of());
+        declined.put("answered", false);
+        declined.put("declineReason", "Issue #42 says card numbers are logged");
+        FakeLlmClient decliner = FakeLlmClient.answering(declined);
+        decliner.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+        Map<String, Object> partial = answer(List.of(claim("Alice is on call.", "internal", List.of())));
+        partial.put("gaps", List.of("Whether issue #42 (card numbers) is fixed"));
+        FakeLlmClient partialModel = FakeLlmClient.answering(partial);
+        partialModel.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+        AgentAnswer declinedAnswer = answerer(decliner).answer(request(List.of(ACCESS)));
+        AgentAnswer partialAnswer = answerer(partialModel).answer(request(List.of(ACCESS)));
+
+        assertThat(declinedAnswer.declined()).isTrue();
+        assertThat(declinedAnswer.text()).doesNotContain("#42").isEqualTo(LlmAgentAnswerer.DECLINED_AFTER_TOOL_DATA);
+        assertThat(partialAnswer.gaps()).singleElement().satisfies(gap ->
+                assertThat(gap.text()).doesNotContain("#42").isEqualTo(LlmAgentAnswerer.GAP_AFTER_TOOL_DATA));
+    }
+
+    @Test
+    void withoutToolDataTheModelsDeclineReasonIsKept() {
+        Map<String, Object> declined = answer(List.of());
+        declined.put("answered", false);
+        declined.put("declineReason", "The charter doesn't cover payments");
+        FakeLlmClient model = FakeLlmClient.answering(declined);
+        model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "hr-data"))));
+
+        assertThat(answerer(model).answer(request(List.of(ACCESS))).text()).isEqualTo("The charter doesn't cover payments");
+    }
+
     // ------------------------------------------------------------------ failures
 
     @Test

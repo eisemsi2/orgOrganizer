@@ -59,6 +59,11 @@ public record AgentAnswer(boolean declined, String text, Optional<BigDecimal> co
         return new AgentAnswer(true, reason, Optional.empty(), Optional.empty(), List.of(), TokenUsage.NONE, List.of());
     }
 
+    /** Whether any tool call returned data: then nothing the agent wrote goes up without its holder (Q18). */
+    public boolean readToolData() {
+        return toolCalls.stream().anyMatch(ToolCallRecord::returnedData);
+    }
+
     /** The response's kind: {@code declined}, {@code partial} when something isn't covered, else {@code answer}. */
     public String kind() {
         return declined ? "declined" : gaps.isEmpty() ? "answer" : "partial";

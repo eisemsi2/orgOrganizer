@@ -46,4 +46,12 @@ public record ToolCallRecord(UUID id, int ordinal, UUID serverId, String serverN
     public boolean citable() {
         return outcome == Outcome.OK || outcome == Outcome.ERROR;
     }
+
+    /**
+     * Whether the agent read data through this call (Q18): it ran and its output isn't empty. After such a call every
+     * statement of the answer is held for the holder, cited or not (ADR-0025 §4).
+     */
+    public boolean returnedData() {
+        return citable() && !output.isBlank();
+    }
 }

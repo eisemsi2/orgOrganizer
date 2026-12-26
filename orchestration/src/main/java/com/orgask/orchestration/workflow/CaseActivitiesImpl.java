@@ -473,10 +473,13 @@ public final class CaseActivitiesImpl implements CaseActivities {
             // A held answer's review (ADR-0022): the task delegated, so its routing SLA is 0; use the node's.
             Optional<UUID> draft = tx.sql("select draft_response_id from holds where task_id = ?")
                     .param(task.id()).query(UUID.class).optional();
-            // A task that read tool data is only ever its holder's (ADR-0025 §4): a tool-data hold, or a hybrid draft
-            // or notes built on it. Remind them; never hand it to anyone else, who would see what their token read.
-            boolean toolHold = tx.sql("select count(*) > 0 from tool_calls where task_id = ? and outcome <> 'refused'")
-                    .param(task.id()).query(Boolean.class).single();
+            // What shows tool data is only ever its holder's (ADR-0025 §4): a tool-data hold, or a draft or notes
+            // attached after a tool returned data. Remind them; never hand it to anyone else, who would see what
+            // their token read. A plain question, or a draft from tools that read nothing, escalates as usual.
+            boolean toolHold = tx.sql("select exists (select 1 from holds where task_id = ? and 'tool_data' = any (triggered))")
+                    .param(task.id()).query(Boolean.class).single()
+                    || pending.map(Pending::draftId).isPresent()
+                            && tx.sql("select " + READ_TOOL_DATA).param(task.id()).query(Boolean.class).single();
             long sla = draft.isPresent() ? humanSla(tx, task.assigneeNode(), input) : task.slaMillis();
             if (draft.isPresent()) {
                 tx.sql("update holds set state = 'escalated' where task_id = ? and state in ('awaiting_review', 'escalated')")
@@ -563,9 +566,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
             }
             insertToolCalls(tx, tenant, task.id(), answer.toolCalls());
             List<ClaimDraft> claims = answer.declined() ? List.of() : agentClaims(task, answer);
-            Set<Integer> toolClaims = toolClaims(claims);
-            if (!toolClaims.isEmpty()) {
-                return holdToolClaims(tx, tenant, task, input, answer, claims, toolClaims, mayHold);
+            Set<Integer> held = heldForToolData(answer, claims);
+            if (!held.isEmpty()) {
+                return holdToolClaims(tx, tenant, task, input, answer, claims, held, mayHold);
             }
             String kind = answer.kind();
             UUID responseId = insertResponse(tx, tenant, task, kind, answer.text(), "agent", null,
@@ -579,13 +582,19 @@ public final class CaseActivitiesImpl implements CaseActivities {
         });
     }
 
-    /** Indexes of the claims that cite a tool call (ADR-0025 §3): the ones a {@code tool_data} hold holds. */
-    private static Set<Integer> toolClaims(List<ClaimDraft> claims) {
-        return IntStream.range(0, claims.size())
-                .filter(i -> claims.get(i).sources().stream().anyMatch(source -> "tool".equals(source.get("type"))))
-                .boxed()
-                .collect(Collectors.toSet());
+    /**
+     * Indexes of the claims a {@code tool_data} hold holds: once any tool call returned data, every claim, cited or not
+     * (Q18, decided 2026-12-26). The model chooses what it cites, so a claim without a citation may still repeat what
+     * the tools read. Without tool data, none.
+     */
+    private static Set<Integer> heldForToolData(AgentAnswer answer, List<ClaimDraft> claims) {
+        return !answer.readToolData() ? Set.of()
+                : IntStream.range(0, claims.size()).boxed().collect(Collectors.toSet());
     }
+
+    /** The SQL condition for "this task read tool data", as {@link ToolCallRecord#returnedData()}; binds the task id. */
+    private static final String READ_TOOL_DATA = """
+            exists (select 1 from tool_calls where task_id = ? and outcome in ('ok', 'error') and btrim(output) <> '')""";
 
     /**
      * Stores the agent's answer as a draft nobody above can read and holds its tool-based claims (ADR-0025 §4): the
@@ -683,8 +692,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 List<UUID> claimIds = insertClaims(tx, tenant, task.graphId(), draftId, claims);
                 insertEvidence(tx, tenant, claimIds, answer.evidence());
                 // Tool data is shown only to the holder whose token read it (ADR-0025 §4). If that isn't who the
-                // request goes to, the draft isn't shown: they get the plain question.
-                if (!toolClaims(claims).isEmpty()) {
+                // request goes to, the draft isn't shown: they get the plain question. Every claim counts once a
+                // tool returned data (Q18), cited or not.
+                if (answer.readToolData()) {
                     Set<UUID> fetchedBy = answer.toolCalls().stream().map(ToolCallRecord::fetchedAsUserId)
                             .filter(Objects::nonNull).collect(Collectors.toSet());
                     usable = fetchedBy.equals(Set.of(routed.recipient()))
@@ -869,12 +879,10 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 return TaskOutcome.withoutResponse(task.id(), "timed_out");
             }
             Draft draft = draft(tx, task, draftId.get());
-            // Which of the draft's claims (in the order draft() lists them) cite tool data.
-            List<Boolean> citesTools = tx.sql("""
-                            select sources @> '[{"type": "tool"}]' from claims where response_id = ? order by ordinal""")
-                    .param(draftId.get()).query(Boolean.class).list();
-            Set<Integer> toolIndexes = IntStream.range(0, citesTools.size()).filter(citesTools::get).boxed()
-                    .collect(Collectors.toSet());
+            // After tool data, none of the draft's claims go up unreviewed, cited or not (Q18).
+            boolean readToolData = tx.sql("select " + READ_TOOL_DATA).param(task.id()).query(Boolean.class).single();
+            Set<Integer> toolIndexes = !readToolData ? Set.of()
+                    : IntStream.range(0, draft.claims().size()).boxed().collect(Collectors.toSet());
             DraftAnswer released = DraftAnswer.released(draft, toolIndexes);
             record Model(BigDecimal confidence, String model) {}
             Model model = tx.sql("select confidence, model from responses where id = ?").param(draftId.get())
