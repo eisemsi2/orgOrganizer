@@ -119,6 +119,31 @@ class SlackViewsTest {
     }
 
     @Test
+    void theWorstToolReviewStillFitsSlacksHundredBlocks() {   // review finding: evidence per claim is unbounded
+        List<ReviewView.Claim> claims = new java.util.ArrayList<>();
+        List<ReviewView.Group> groups = new java.util.ArrayList<>();
+        for (int i = 0; i < SlackViews.MAX_TOOL_REVIEW_CLAIMS; i++) {
+            UUID id = UUID.randomUUID();
+            List<com.orgask.orchestration.EvidenceView> evidence = new java.util.ArrayList<>();
+            for (int e = 0; e < 15; e++) {
+                evidence.add(new com.orgask.orchestration.EvidenceView("GitHub", "list_issues", "{}", "quote " + e));
+            }
+            claims.add(new ReviewView.Claim(id, "Statement " + i, "confidential", List.of(), List.of(), true, null,
+                    evidence, "Summary " + i, "g" + (i + 1)));
+            groups.add(new ReviewView.Group("g" + (i + 1), "GitHub · acme/repo" + i, List.of(id), 1));
+        }
+        ReviewView review = new ReviewView(REQUEST, UUID.randomUUID(), UUID.randomUUID(), "backend_bot",
+                "Is checkout ready?", "pending", Instant.now(), Instant.now(), claims, 0, true, groups,
+                new com.orgask.orchestration.GoesUpTo(List.of("vp_eng"), "priya", "Note."));
+
+        View modal = SlackViews.toolReview("meta", review);
+
+        assertThat(modal.getBlocks()).hasSizeLessThanOrEqualTo(100);
+        assertThat(modal.getSubmit()).as("still decidable here").isNotNull();
+        assertThat(json(modal)).contains("quote 9").doesNotContain("quote 10").contains("5 more");
+    }
+
+    @Test
     void toolDataIsShownAsPlainTextNeverAsMarkup() {   // AC28
         ReviewView.Claim hostile = new ReviewView.Claim(ISSUE, "<!here> *bold* <https://evil.test|click>",
                 "confidential", List.of(), List.of(), true, null,

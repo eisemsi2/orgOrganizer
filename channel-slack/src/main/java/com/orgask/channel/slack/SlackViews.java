@@ -5,6 +5,7 @@ import static com.orgask.channel.slack.SlackText.MAX_SECTION;
 import com.orgask.graph.GraphNode;
 import com.orgask.orchestration.ReviewView;
 import com.slack.api.model.block.ContextBlock;
+import com.slack.api.model.block.ContextBlockElement;
 import com.slack.api.model.block.InputBlock;
 import com.slack.api.model.block.LayoutBlock;
 import com.slack.api.model.block.SectionBlock;
@@ -40,6 +41,9 @@ public final class SlackViews {
     static final int MAX_REVIEW_CLAIMS = 25;
     /** Held statements a tool review modal shows; each takes up to five blocks of Slack's 100 (ADR-0025 §8d). */
     static final int MAX_TOOL_REVIEW_CLAIMS = 10;
+    /** Slack's limits: blocks in a modal, and elements in a context block. */
+    static final int MAX_BLOCKS = 100;
+    private static final int MAX_EVIDENCE_LINES = 10;
     /** Slack's limit for a context element's text. */
     private static final int MAX_CONTEXT = 2000;
     /** Slack shows at most 100 options in a static select. */
@@ -207,12 +211,7 @@ public final class SlackViews {
         SlackText.chunks(review.question(), MAX_SECTION).stream().limit(2)
                 .forEach(chunk -> blocks.add(SectionBlock.builder().text(markdown(chunk)).build()));
         if (held.size() > MAX_TOOL_REVIEW_CLAIMS) {
-            blocks.add(context(held.size() + " statements wait for you: too many to decide here. Decide them in the "
-                    + "web inbox, or close this and use *Approve all* or *Withhold all* on the message."));
-            return View.builder().type("modal").callbackId(TOOL_REVIEW_CALLBACK).privateMetadata(metadata)
-                    .title(ViewTitle.builder().type("plain_text").text("Review").build())
-                    .close(ViewClose.builder().type("plain_text").text("Close").build())
-                    .blocks(blocks).build();
+            return toolReviewTooBig(metadata, review, held.size());
         }
         if (review.goesUpTo() != null) {
             blocks.add(context(goesUpTo(review.goesUpTo())));
@@ -235,9 +234,18 @@ public final class SlackViews {
                     .element(RadioButtonsElement.builder().actionId("group").options(groupChoices).build()).build());
             for (ReviewView.Claim claim : claims) {
                 blocks.add(SectionBlock.builder().text(plain(truncate(claim.text(), MAX_SECTION))).build());
-                for (com.orgask.orchestration.EvidenceView evidence : claim.evidence()) {
-                    blocks.add(ContextBlock.builder().elements(List.of(plain(truncate(evidence.tool() + " · \u201c"
-                            + evidence.quote() + "\u201d", MAX_CONTEXT)))).build());
+                // One context block per statement, at most 10 lines (Slack's limit per block), so the modal's size
+                // depends on the number of statements only.
+                if (!claim.evidence().isEmpty()) {
+                    List<String> lines = new ArrayList<>(claim.evidence().stream().limit(MAX_EVIDENCE_LINES)
+                            .map(evidence -> evidence.tool() + " · \u201c" + evidence.quote() + "\u201d").toList());
+                    int more = claim.evidence().size() - lines.size();
+                    if (more > 0) {
+                        lines.set(lines.size() - 1, lines.getLast() + " \u2026 and " + more + " more in the web inbox");
+                    }
+                    blocks.add(ContextBlock.builder()
+                            .elements(lines.stream().<ContextBlockElement>map(line -> plain(truncate(line, MAX_CONTEXT)))
+                                    .toList()).build());
                 }
                 if (claim.summary() != null) {
                     blocks.add(ContextBlock.builder().elements(List.of(
@@ -263,7 +271,24 @@ public final class SlackViews {
             blocks.add(context(plural(notHeld, "other statement") + " from the charter go up as written."));
         }
         blocks.add(context("Statements you leave undecided, here and in their group, are withheld."));
+        if (blocks.size() > MAX_BLOCKS) {
+            // Not reachable with the caps above; Slack would refuse the whole modal, so point to the web inbox.
+            return toolReviewTooBig(metadata, review, held.size());
+        }
         return modal(TOOL_REVIEW_CALLBACK, "Review", "Decide", metadata, blocks);
+    }
+
+    private static View toolReviewTooBig(String metadata, ReviewView review, int held) {
+        List<LayoutBlock> blocks = new ArrayList<>();
+        blocks.add(SectionBlock.builder()
+                .text(markdown("Your agent at *" + SlackText.escape(review.nodeTitle()) + "* answered with data it "
+                        + "fetched using your access.")).build());
+        blocks.add(context(held + " statements wait for you: too many to decide here. Decide them in the web inbox, "
+                + "or close this and use *Approve all* or *Withhold all* on the message."));
+        return View.builder().type("modal").callbackId(TOOL_REVIEW_CALLBACK).privateMetadata(metadata)
+                .title(ViewTitle.builder().type("plain_text").text("Review").build())
+                .close(ViewClose.builder().type("plain_text").text("Close").build())
+                .blocks(blocks).build();
     }
 
     private static String goesUpTo(com.orgask.orchestration.GoesUpTo path) {

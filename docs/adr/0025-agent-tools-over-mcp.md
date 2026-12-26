@@ -316,7 +316,9 @@ the holder who fetched it, checked again by the workflow.
   evidence, whichever row is written last.
 - Summaries are stored only for tool-data holds, not hybrid drafts: an approved hybrid draft goes up as the same
   row.
-- Slack: `SlackViews.toolReview` and `SlackInteractions.onToolReviewSubmitted`.
+- Slack: `SlackViews.toolReview` and `SlackInteractions.onToolReviewSubmitted`. A statement's evidence is one context block
+  of at most 10 lines ("… and N more in the web inbox"), so 10 statements fit Slack's 100 blocks; past 100 the
+  modal points to the web inbox.
 
 **Alternatives considered (8):**
 - **Group by tool call** instead of by scope: more groups, all naming the same repository, which isn't how people
