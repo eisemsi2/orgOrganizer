@@ -157,14 +157,15 @@ class SlackMessagesTest {
         assertThat(json).contains("vp_eng").contains("Is engineering ready?")
                 .contains("your access").contains("2 statements")
                 .contains("<!date^" + WINDOW.getEpochSecond() + "^").contains("they are withheld")
-                .contains("web inbox")
+                .contains("one by one")
                 .contains("\"action_id\":\"" + SlackMessages.APPROVE_ALL_ACTION + "\"")
                 .contains("\"action_id\":\"" + SlackMessages.WITHHOLD_ALL_ACTION + "\"")
-                .doesNotContain("\"action_id\":\"" + SlackMessages.REVIEW_ACTION + "\"")
+                .contains("\"action_id\":\"" + SlackMessages.REVIEW_ACTION + "\"")   // ADR-0025 §8d
                 .doesNotContain("\"action_id\":\"" + SlackMessages.APPROVE_ACTION + "\"")
                 .doesNotContain("conflict");
         ActionsBlock actions = (ActionsBlock) message.blocks().getLast();
-        assertThat(actions.getElements()).hasSize(2).allSatisfy(button ->
+        assertThat(actions.getElements()).hasSize(3);
+        assertThat(actions.getElements().subList(1, 3)).as("Approve all and Withhold all").allSatisfy(button ->
                 assertThat(json(List.of(ActionsBlock.builder().elements(List.of(button)).build()))).contains("\"confirm\""));
     }
 

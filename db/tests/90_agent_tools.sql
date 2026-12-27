@@ -221,6 +221,42 @@ values (test.id('r_bl2'), test.id('acme'), test.id('acme_org'), test.id('t_bl'),
 select test.assert(true, 'a withheld gap is valid');
 
 ------------------------------------------------------------------------------
+-- V14: the scope a call ran under, and suggested safe summaries (ADR-0025 §8)
+------------------------------------------------------------------------------
+
+update tool_calls set scope = '{"owner": "acme", "repo": "payments-api"}' where id = test.id('call1');
+select test.assert((select scope ->> 'repo' = 'payments-api' from tool_calls where id = test.id('call1')),
+                   'a call records the grant scope it ran under');
+select test.assert((select scope is null from tool_calls where id = test.id('call2')),
+                   'a call under a grant without scopes has none');
+
+select test.assert_fails(format($q$update tool_calls set scope = %L where id = %L$q$, bad.scope, test.id(bad.call)),
+                         '23514', 'rejects a scope: ' || bad.label)
+from (values
+    ('not an object', '["acme/web"]', 'call1'),
+    ('empty', '{}', 'call1'),
+    ('a value that is not text', '{"owner": "acme", "repo": 7}', 'call1'),
+    ('on a refused call, which ran under nothing', '{"owner": "acme", "repo": "other"}', 'call3')
+) as bad (label, scope, call);
+
+update claims set safe_summary = 'Load testing finished.' where id = test.id('k_tool2');
+select test.assert((select safe_summary is not null from claims where id = test.id('k_tool2')),
+                   'a tool-based claim may carry a suggested summary');
+
+select test.assert_fails(format($q$update claims set safe_summary = %L where id = %L$q$, bad.summary, test.id(bad.claim)),
+                         '23514', 'rejects a summary: ' || bad.label)
+from (values
+    ('blank', '   ', 'k_tool2'),
+    ('over 300 characters', repeat('y', 301), 'k_tool2'),
+    ('quoting its evidence, case and spacing aside', E'CARD numbers in\n debug logs remain', 'k_tool1'),
+    ('quoting another quote of the same claim', 'It says "number": 42 somewhere', 'k_tool1')
+) as bad (label, summary, claim);
+
+update claims set safe_summary = 'The output was xxxxxxxx long.' where id = test.id('k_tool2');
+select test.assert_fails($q$select pg_temp.evidence('k_tool2', 7, 'call4', 'xxxxxxxx')$q$, '23514',
+                         'evidence added later can''t be quoted by the summary either');
+
+------------------------------------------------------------------------------
 -- Tenant isolation
 ------------------------------------------------------------------------------
 

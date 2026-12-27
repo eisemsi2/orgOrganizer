@@ -55,7 +55,7 @@ public final class ToolPolicy {
             boolean matches = scope.entrySet().stream()
                     .allMatch(e -> e.getValue().equals(arguments.get(e.getKey())));
             if (matches) {
-                return Verdict.allow();
+                return Verdict.allow(scope);
             }
         }
         return Verdict.refuse("arguments " + grant.scopedArguments() + " are not in this node's scopes");
@@ -78,19 +78,32 @@ public final class ToolPolicy {
         return tool.inputSchema().get("properties") instanceof Map<?, ?> props ? (Map<String, Object>) props : Map.of();
     }
 
-    /** Whether a call may run; {@code reason} says why not. */
-    public record Verdict(boolean allowed, String reason) {
+    /**
+     * Whether a call may run; {@code reason} says why not.
+     *
+     * @param scope the grant's scope entry the arguments matched, which the review groups by (ADR-0025 §8a); empty
+     *              for a grant without scopes and for a refusal
+     */
+    public record Verdict(boolean allowed, String reason, Map<String, String> scope) {
 
         public Verdict {
             Objects.requireNonNull(reason, "reason");
+            scope = Map.copyOf(scope);
+            if (!allowed && !scope.isEmpty()) {
+                throw new IllegalArgumentException("a refused call runs under no scope");
+            }
         }
 
         public static Verdict allow() {
-            return new Verdict(true, "");
+            return allow(Map.of());
+        }
+
+        public static Verdict allow(Map<String, String> scope) {
+            return new Verdict(true, "", scope);
         }
 
         public static Verdict refuse(String reason) {
-            return new Verdict(false, reason);
+            return new Verdict(false, reason, Map.of());
         }
     }
 

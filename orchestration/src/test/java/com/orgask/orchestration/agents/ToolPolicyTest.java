@@ -64,8 +64,12 @@ class ToolPolicyTest {
     void allowsACallMatchingOneScopeExactly() {
         ToolPolicy policy = policy(Set.of("list_issues"), PAYMENTS_AND_WEB);
 
-        assertThat(policy.check(SERVER, "list_issues", Map.of("owner", "acme", "repo", "web", "state", "open")))
-                .isEqualTo(ToolPolicy.Verdict.allow());
+        ToolPolicy.Verdict verdict = policy.check(SERVER, "list_issues",
+                Map.of("owner", "acme", "repo", "web", "state", "open"));
+
+        assertThat(verdict.allowed()).isTrue();
+        assertThat(verdict.scope()).as("the scope it ran under (ADR-0025 §8a)")
+                .isEqualTo(Map.of("owner", "acme", "repo", "web"));
     }
 
     @Test
@@ -127,6 +131,7 @@ class ToolPolicyTest {
         ToolPolicy policy = policy(Set.of("search_code"), List.of());
 
         assertThat(policy.check(SERVER, "search_code", Map.of("query", "anything")).allowed()).isTrue();
+        assertThat(policy.check(SERVER, "search_code", Map.of("query", "anything")).scope()).isEmpty();
     }
 
     // --- Output cap and limits (AC7) ---

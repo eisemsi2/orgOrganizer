@@ -191,6 +191,10 @@ class ApplicationIT {
         assertThat(send(as(org, org.sam, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/claims")))
                 .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(claims)))
                 .statusCode()).as("decided claim by claim only in a tool review").isEqualTo(409);
+        assertThat(send(as(org, org.sam, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/claims")))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"groups\": {\"g1\": \"approve\"}}"))).statusCode())
+                .as("groups are accepted, and refused the same way").isEqualTo(409);
 
         // Someone it wasn't sent to doesn't learn that it exists.
         assertThat(send(as(org, org.zoe, HttpRequest.newBuilder(url("/api/v0/inbox/" + question + "/review"))))

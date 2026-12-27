@@ -656,14 +656,16 @@ class CaseFlowIT {
         assertThat(tools.openSessions()).isZero();
         assertThat(org.query("""
                 select tc.ordinal, tc.tool, tc.arguments ->> 'repo' as repo, tc.outcome, tc.fetched_as_user_id,
-                       tc.output, tc.label from tool_calls tc join tasks t on t.id = tc.task_id
+                       tc.output, tc.label, coalesce(tc.scope ->> 'repo', 'none') as scope
+                from tool_calls tc join tasks t on t.id = tc.task_id
                 where t.case_id = ? order by tc.ordinal""", caseId))
                 .extracting(row -> List.of(row.get("ordinal"), row.get("tool"), row.get("repo"), row.get("outcome"),
-                        String.valueOf(row.get("fetched_as_user_id")), row.get("output"), row.get("label")))
+                        String.valueOf(row.get("fetched_as_user_id")), row.get("output"), row.get("label"),
+                        row.get("scope")))
                 .containsExactly(
                         List.of(1, "list_issues", "payments-api", "ok", org.id("zoe").toString(), ISSUES,
-                                "confidential"),
-                        List.of(2, "list_issues", "hr-data", "refused", "null", "", "confidential"));
+                                "confidential", "payments-api"),
+                        List.of(2, "list_issues", "hr-data", "refused", "null", "", "confidential", "none"));
         UUID callId = (UUID) org.query("select tc.id from tool_calls tc join tasks t on t.id = tc.task_id"
                 + " where t.case_id = ? and tc.ordinal = 1", caseId).getFirst().get("id");
         assertThat(org.query("""
@@ -830,6 +832,78 @@ class CaseFlowIT {
     }
 
     @Test
+    void theAgentsSuggestedSummaryIsKeptOnTheHeldDraftAndNeverGoesUpUnchosen() {   // ADR-0025 §8b
+        UUID caseId = askWithAToolClaim();
+        UUID review = awaitReview(caseId, "zoe");
+
+        assertThat(org.query("select safe_summary from claims where id = ?", heldClaimId(caseId)).getFirst())
+                .containsEntry("safe_summary", "One security issue is open.");
+
+        decide(caseId, "zoe", review, Map.of(heldClaimId(caseId), new String[] {"approve", null},
+                charterClaimId(caseId), new String[] {"approve", null}));
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
+                .contains("#42").doesNotContain("One security issue is open.");
+        assertThat(org.query("""
+                select count(*) as n from claims c join responses r on r.id = c.response_id
+                join tasks t on t.id = r.task_id
+                where t.case_id = ? and r.status = 'submitted' and c.safe_summary is not null""", caseId).getFirst())
+                .as("what went up carries no summary").containsEntry("n", 0L);
+    }
+
+    @Test
+    void theReviewGroupsHeldClaimsBySourceOffersSummariesAndSaysWhereTheyGo() {   // ADR-0025 §8, AC18, AC23-24
+        UUID caseId = askWithAToolClaim();
+        UUID review = awaitReview(caseId, "zoe");
+
+        ReviewView view = humans.review(org.tenant(), org.user("zoe"), review);
+
+        assertThat(view.groups()).extracting(ReviewView.Group::id, ReviewView.Group::label, ReviewView.Group::claimIds,
+                ReviewView.Group::withSummary).containsExactly(
+                        tuple("g1", "No source cited", List.of(charterClaimId(caseId)), 0),   // held too (Q18)
+                        tuple("g2", "GitHub · acme/payments-api", List.of(heldClaimId(caseId)), 1));
+        assertThat(view.claims()).extracting(ReviewView.Claim::text, ReviewView.Claim::groupId, ReviewView.Claim::summary)
+                .containsExactly(tuple("Alice is on call this week.", "g1", null),
+                        tuple("A security issue is open (#42).", "g2", "One security issue is open."));
+        assertThat(view.goesUpTo().positions()).containsExactly("vp_eng");
+        assertThat(view.goesUpTo().asker()).isEqualTo("priya");
+    }
+
+    @Test
+    void sendingAGroupsSummaryReleasesTheSummaryInsteadOfTheStatement() {   // AC20
+        UUID caseId = askWithAToolClaim();
+        UUID review = awaitReview(caseId, "zoe");
+
+        humans.decideClaims(org.tenant(), org.user("zoe"), review, Map.of("g1", "approve", "g2", "summary"), List.of());
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer())
+                .contains("One security issue is open.").doesNotContain("#42");
+        assertThat(org.query("select action, text from hold_claim_decisions where hold_id = ? and claim_id = ?",
+                backendHold(caseId).get("id"), heldClaimId(caseId))).singleElement()
+                .satisfies(row -> assertThat(row).containsEntry("action", "rewrite")
+                        .containsEntry("text", "One security issue is open."));
+    }
+
+    @Test
+    void aClaimsOwnActionOverridesItsGroupAndBadGroupDecisionsAreRefused() {   // AC19, AC21
+        UUID caseId = askWithAToolClaim();
+        UUID review = awaitReview(caseId, "zoe");
+        UUID claim = heldClaimId(caseId);
+
+        for (Map<String, String> bad : List.of(Map.of("g9", "approve"), Map.of("g2", "rewrite"))) {
+            assertThatThrownBy(() -> humans.decideClaims(org.tenant(), org.user("zoe"), review, bad, List.of()))
+                    .as(bad.toString()).isInstanceOf(IllegalArgumentException.class);
+        }
+        humans.decideClaims(org.tenant(), org.user("zoe"), review, Map.of("g1", "approve", "g2", "withhold"),
+                List.of(new ClaimAction(claim, "approve", null)));
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).contains("#42");
+    }
+
+    @Test
     void theReviewShowsEachHeldClaimWithItsEvidenceToTheHolderOnly() {
         UUID caseId = askWithAToolClaim();
         UUID review = awaitReview(caseId, "zoe");
@@ -912,6 +986,8 @@ class CaseFlowIT {
         UUID review = awaitReview(caseId, "priya");
 
         assertThat(humans.review(org.tenant(), org.user("priya"), review).perClaim()).isFalse();
+        assertThat(humans.review(org.tenant(), org.user("priya"), review).goesUpTo())
+                .as("only a tool review names the asker (ADR-0025 §8c)").isNull();
         assertThatThrownBy(() -> humans.decideClaims(org.tenant(), org.user("priya"), review,
                 List.of(new ClaimAction(UUID.randomUUID(), "approve", null)))).isInstanceOf(ConflictException.class);
     }
@@ -1093,7 +1169,8 @@ class CaseFlowIT {
                         Map.of("text", "Alice is on call this week.", "label", "internal", "categories", List.of(),
                                 "evidence", List.of()),
                         Map.of("text", "A security issue is open (#42).", "label", "internal", "categories", List.of(),
-                                "evidence", List.of(Map.of("call", 1, "quote", "Card numbers logged")))));
+                                "evidence", List.of(Map.of("call", 1, "quote", "Card numbers logged")),
+                                "summary", "One security issue is open.")));
         UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?",
                 new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
         answer("carol", "None on frontend.");

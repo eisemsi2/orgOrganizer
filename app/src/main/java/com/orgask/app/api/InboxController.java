@@ -6,6 +6,7 @@ import com.orgask.orchestration.HumanTaskService;
 import com.orgask.orchestration.HumanTaskView;
 import com.orgask.orchestration.ReviewView;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,8 +36,12 @@ class InboxController {
     /** @param answer the statement that goes up instead of the held claims the reviewer can see */
     record RewriteRequest(String answer) {}
 
-    /** @param claims one choice per held statement: {@code {"claimId", "action": approve|rewrite|withhold, "text"}} */
-    record ClaimsRequest(List<ClaimAction> claims) {}
+    /**
+     * @param groups by group id from the review: {@code approve}, {@code summary} or {@code withhold} (ADR-0025 §8a)
+     * @param claims per held statement, overriding its group: {@code {"claimId", "action": approve|summary|rewrite|withhold,
+     *               "text"}}
+     */
+    record ClaimsRequest(Map<String, String> groups, List<ClaimAction> claims) {}
 
     @GetMapping
     List<HumanTaskView> inbox(Caller caller) {
@@ -86,7 +91,8 @@ class InboxController {
     @PostMapping("/{requestId}/claims")
     ResponseEntity<Void> decideClaims(Caller caller, @PathVariable UUID requestId,
             @RequestBody ClaimsRequest request) {
-        humans.decideClaims(caller.tenant(), caller.user(), requestId, request == null ? null : request.claims());
+        humans.decideClaims(caller.tenant(), caller.user(), requestId, request == null ? null : request.groups(),
+                request == null ? null : request.claims());
         return ResponseEntity.accepted().build();
     }
 }

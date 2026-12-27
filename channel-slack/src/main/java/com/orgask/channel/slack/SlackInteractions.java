@@ -10,6 +10,7 @@ import com.orgask.core.TenantId;
 import com.orgask.core.UserId;
 import com.orgask.graph.GraphNode;
 import com.orgask.graph.OrgGraphQueries;
+import com.orgask.orchestration.ClaimAction;
 import com.orgask.orchestration.ConflictException;
 import com.orgask.orchestration.NotFoundException;
 import com.orgask.orchestration.ReviewView;
@@ -34,6 +35,9 @@ public final class SlackInteractions {
     public static final String NO_LONGER_OPEN = "This question is no longer open.";
     /** Shown when a review was decided, released at its deadline, or escalated before the person acted. */
     public static final String REVIEW_NO_LONGER_OPEN = "This review is no longer open.";
+
+    /** A tool review modal always has group g1 (ADR-0025 §8a): where errors not about one statement are shown. */
+    private static final String FIRST_GROUP = "group:g1";
 
     static final String HELP = "Ask a question at your node: `/orgask <your question>`";
     static final String NOT_SET_UP =
@@ -73,6 +77,9 @@ public final class SlackInteractions {
         void rewrite(TenantId tenant, UserId user, UUID requestId, String text);
 
         void decideAllClaims(TenantId tenant, UserId user, UUID requestId, String action);
+
+        void decideClaims(TenantId tenant, UserId user, UUID requestId, Map<String, String> groups,
+                List<ClaimAction> claims);
     }
 
     private final WorkspaceTenants tenants;
@@ -341,7 +348,8 @@ public final class SlackInteractions {
             }
         });
         String metadata = request.get() + "|" + press.channelId() + "|" + press.messageTs();
-        slack.openModal(press.triggerId(), review.map(view -> SlackViews.review(metadata, view))
+        slack.openModal(press.triggerId(), review.map(view -> view.perClaim()
+                        ? SlackViews.toolReview(metadata, view) : SlackViews.review(metadata, view))
                 .orElseGet(() -> SlackViews.noLongerOpen(REVIEW_NO_LONGER_OPEN)));
     }
 
@@ -389,6 +397,76 @@ public final class SlackInteractions {
         }
         closeDm(tenant.get(), request.get(), press.channelId(), press.messageTs(), action.equals("approve")
                 ? "Approved: every statement goes up as it is" : "Withheld: none of these statements go up", true);
+    }
+
+    /**
+     * The tool review modal was submitted (ADR-0025 §8d): one decision, through the same service call as REST. Field
+     * errors by block id, empty when recorded. Text is used exactly for Rewrite, so a typed version is never dropped
+     * or sent by mistake.
+     */
+    public Map<String, String> onToolReviewSubmitted(ModalSubmission submission) {
+        Optional<TenantId> tenant = tenants.tenantFor(submission.teamId());
+        if (tenant.isEmpty()) {
+            return Map.of();
+        }
+        Optional<UserId> user = identities.user(tenant.get(), submission.userId());
+        if (user.isEmpty()) {
+            return Map.of(FIRST_GROUP, NOT_SET_UP);
+        }
+        Map<String, String> groups = new java.util.TreeMap<>();
+        Map<UUID, String> actions = new java.util.LinkedHashMap<>();
+        Map<UUID, String> texts = new java.util.LinkedHashMap<>();
+        for (String block : submission.values().keySet()) {
+            Optional<String> value = submission.value(block);
+            if (value.isEmpty()) {
+                continue;
+            }
+            if (block.startsWith("group:")) {
+                groups.put(block.substring("group:".length()), value.get());
+            } else if (block.startsWith("claim:")) {
+                uuid(block.substring("claim:".length())).ifPresent(id -> actions.put(id, value.get()));
+            } else if (block.startsWith("text:")) {
+                uuid(block.substring("text:".length())).ifPresent(id -> texts.put(id, value.get()));
+            }
+        }
+        Map<String, String> errors = new java.util.LinkedHashMap<>();
+        for (Map.Entry<UUID, String> text : texts.entrySet()) {
+            if (!"rewrite".equals(actions.get(text.getKey()))) {
+                errors.put("text:" + text.getKey(), "Choose Rewrite for this statement to send your version, or "
+                        + "clear the text.");
+            } else if (text.getValue().length() > MAX_SECTION) {
+                errors.put("text:" + text.getKey(), TOO_LONG);
+            }
+        }
+        actions.forEach((id, action) -> {
+            if (action.equals("rewrite") && !texts.containsKey(id)) {
+                errors.put("text:" + id, "Write your version, or choose another action.");
+            }
+        });
+        if (!errors.isEmpty()) {
+            return errors;
+        }
+        if (groups.isEmpty() && actions.isEmpty()) {
+            return Map.of(FIRST_GROUP, "Choose for a group or a statement. Statements left undecided are withheld.");
+        }
+        String[] metadata = Optional.ofNullable(submission.privateMetadata()).orElse("").split("\\|", -1);
+        Optional<UUID> request = uuid(metadata[0]);
+        if (request.isEmpty()) {
+            return Map.of(FIRST_GROUP, REVIEW_NO_LONGER_OPEN);
+        }
+        List<ClaimAction> claims = actions.entrySet().stream()
+                .map(e -> new ClaimAction(e.getKey(), e.getValue(), texts.get(e.getKey()))).toList();
+        try {
+            reviewing.decideClaims(tenant.get(), user.get(), request.get(), groups, claims);
+        } catch (NotFoundException | ConflictException e) {
+            return Map.of(FIRST_GROUP, REVIEW_NO_LONGER_OPEN);
+        } catch (IllegalArgumentException e) {
+            return Map.of(FIRST_GROUP, e.getMessage());
+        }
+        if (metadata.length == 3) {
+            closeDm(tenant.get(), request.get(), metadata[1], metadata[2], "You decided each statement", true);
+        }
+        return Map.of();
     }
 
     /** The review modal was submitted with the reviewer's answer: field errors by block id, empty when recorded. */

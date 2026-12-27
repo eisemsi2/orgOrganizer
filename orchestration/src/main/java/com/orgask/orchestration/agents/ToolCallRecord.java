@@ -13,10 +13,19 @@ import java.util.UUID;
  * @param fetchedAsUserId whose credential made the call; null when refused (no server was reached)
  * @param output          the output as the model saw it, at most {@link ToolPolicy#MAX_OUTPUT_CHARS}
  * @param outputChars     the output's full length before the cut
+ * @param scope           the grant scope entry the call ran under (ADR-0025 §8a); empty when refused or unscoped
  */
 public record ToolCallRecord(UUID id, int ordinal, UUID serverId, String serverName, String tool,
         Map<String, Object> arguments, Outcome outcome, UUID fetchedAsUserId, String output, int outputChars,
-        boolean truncated, SensitivityLabel label) {
+        boolean truncated, SensitivityLabel label, Map<String, String> scope) {
+
+    /** A call recorded without the scope it ran under. */
+    public ToolCallRecord(UUID id, int ordinal, UUID serverId, String serverName, String tool,
+            Map<String, Object> arguments, Outcome outcome, UUID fetchedAsUserId, String output, int outputChars,
+            boolean truncated, SensitivityLabel label) {
+        this(id, ordinal, serverId, serverName, tool, arguments, outcome, fetchedAsUserId, output, outputChars,
+                truncated, label, Map.of());
+    }
 
     public enum Outcome {
         OK, ERROR, REFUSED, TIMED_OUT;
@@ -37,6 +46,10 @@ public record ToolCallRecord(UUID id, int ordinal, UUID serverId, String serverN
         Objects.requireNonNull(outcome, "outcome");
         Objects.requireNonNull(output, "output");
         Objects.requireNonNull(label, "label");
+        scope = Map.copyOf(scope);
+        if (outcome == Outcome.REFUSED && !scope.isEmpty()) {
+            throw new IllegalArgumentException("a refused call runs under no scope");
+        }
         if ((outcome == Outcome.REFUSED) != (fetchedAsUserId == null)) {
             throw new IllegalArgumentException("a call is made as someone exactly when it isn't refused");
         }

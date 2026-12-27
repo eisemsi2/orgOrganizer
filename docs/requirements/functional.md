@@ -75,6 +75,7 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 | FR-E6 | Agent evaluation: run a node's agent against sample questions before enabling. | P1 |
 | FR-E7 | **Partial agent answers:** an agent answers the part of a question its charter supports and lists the rest as gaps, instead of declining the whole question ([ADR-0024](../adr/0024-partial-answers-and-gaps.md)). | P1 |
 | FR-E8 | **Tool data is held for its holder:** every claim built on tool data waits at its node for the holder whose credentials fetched it, who approves, rewrites or withholds it; without a decision it is withheld, and the asker sees a gap ([ADR-0025](../adr/0025-agent-tools-over-mcp.md)). | P0 |
+| FR-E9 | **Reviewing tool data is quick:** held statements are grouped by source with one decision per group that can be overridden per statement, each offers an agent-written safe summary to send instead, the review shows who the answer goes up to, and it can be done in Slack ([ADR-0025 §8](../adr/0025-agent-tools-over-mcp.md)). | P1 |
 
 ## FR-F: Scheduled flows
 
