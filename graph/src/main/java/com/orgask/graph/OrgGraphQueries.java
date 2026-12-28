@@ -33,6 +33,7 @@ public final class OrgGraphQueries {
         return tx.sql("""
                         select n.id, n.graph_id, n.parent_id, n.title, n.status
                         from nodes n join node_assignments a on a.node_id = n.id
+                        join users u on u.id = a.user_id and u.status = 'active'
                         where a.user_id = ? and a.kind = 'holder' and n.status = 'active'
                           and a.starts_at <= now() and (a.ends_at is null or a.ends_at > now())
                         order by n.title, n.id
@@ -42,12 +43,16 @@ public final class OrgGraphQueries {
                 .list();
     }
 
-    /** The user holding the node right now, if any. */
+    /**
+     * The user holding the node right now, if any. A deactivated person holds nothing, even if their assignment was
+     * never ended: the node is vacant (#21, FR-A7).
+     */
     public Optional<UUID> currentHolder(JdbcClient tx, UUID nodeId) {
         return tx.sql("""
-                        select user_id from node_assignments
-                        where node_id = ? and kind = 'holder'
-                          and starts_at <= now() and (ends_at is null or ends_at > now())
+                        select a.user_id from node_assignments a
+                        join users u on u.id = a.user_id and u.status = 'active'
+                        where a.node_id = ? and a.kind = 'holder'
+                          and a.starts_at <= now() and (a.ends_at is null or a.ends_at > now())
                         """)
                 .param(nodeId)
                 .query(UUID.class)

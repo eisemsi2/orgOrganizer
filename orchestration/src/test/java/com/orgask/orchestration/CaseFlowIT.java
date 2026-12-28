@@ -306,6 +306,20 @@ class CaseFlowIT {
     }
 
     @Test
+    void aDeactivatedHolderIsNotAskedTheirNodeIsVacant() {   // #21
+        org.run(jdbc -> jdbc.sql("update users set status = 'deactivated', deactivated_at = now() where id = ?")
+                .param(org.id("carol")).update());
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Release blockers?",
+                new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+
+        result(caseId);
+        assertThat(org.query("select 1 from hitl_requests where recipient_user_id = ?", org.id("carol")))
+                .as("nobody waits on a person who has left").isEmpty();
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).gaps())
+                .anySatisfy(gap -> assertThat(gap.node()).isEqualTo("frontend_lead"));
+    }
+
+    @Test
     void deadlineClosesTheCaseWithAPartialAnswer() {
         UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Status?",
                 new CaseLimits(4, 8, Duration.ofHours(3).toMillis(), Duration.ofHours(2).toMillis()));
