@@ -1426,6 +1426,44 @@ class CaseFlowIT {
     }
 
     @Test
+    void aConflictAtANodeTheAskerHoldsIsNotHeldForTheAsker() {   // #28
+        // maya holds vp_eng too (a small org): her own question must not wait for her own review there.
+        org.run(jdbc -> {
+            jdbc.sql("update node_assignments set ends_at = now() where node_id = ?").param(org.id("vp_eng")).update();
+            jdbc.sql("""
+                            insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at)
+                            values (?, ?, ?, ?, 'holder', now())""")
+                    .params(Uuid7.generate(), org.tenant().value(), org.id("vp_eng"), org.id("maya")).update();
+        });
+        UUID caseId = conflictAtVpEng(new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(org.query("select h.id from holds h join tasks t on t.id = h.task_id where t.case_id = ?", caseId))
+                .as("no hold anywhere").isEmpty();
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).finalAnswer()).contains("Conflicting answers");
+    }
+
+    @Test
+    void aNodeHandedToTheAskerAfterRoutingDoesNotHoldForThem() {   // #28, review finding
+        scriptConflict();
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        awaitInbox("carol");   // vp_eng has routed, with priya holding it: its hold policy is taken
+        org.run(jdbc -> {
+            jdbc.sql("update node_assignments set ends_at = now() where node_id = ?").param(org.id("vp_eng")).update();
+            jdbc.sql("""
+                            insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at)
+                            values (?, ?, ?, ?, 'holder', now())""")
+                    .params(Uuid7.generate(), org.tenant().value(), org.id("vp_eng"), org.id("maya")).update();
+        });
+        answer("carol", "The web app is on track.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(org.query("select h.id from holds h join tasks t on t.id = h.task_id where t.case_id = ?", caseId))
+                .as("maya holds vp_eng now: her question doesn't wait for her").isEmpty();
+    }
+
+    @Test
     void aHoldNobodyDecidesIsRemindedEscalatedAndReleasedMarkedWhenTheWindowEnds() {
         UUID caseId = conflictAtVpEng(new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
         UUID review = awaitReview(caseId, "priya");

@@ -259,8 +259,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
      * "Now" is when Temporal scheduled this attempt: the same clock the workflow's deadlines are counted on.
      */
     private long childDeadline(JdbcClient tx, Task task, TaskInput input) {
-        boolean canHold = HoldPolicy.nodeCanHold(graph.binding(tx, task.assigneeNode()).kind(),
-                graph.currentHolder(tx, task.assigneeNode()).isPresent(), input.depth() == 0);
+        Optional<UUID> holder = graph.currentHolder(tx, task.assigneeNode());
+        boolean canHold = HoldPolicy.nodeCanHold(graph.binding(tx, task.assigneeNode()).kind(), holder.isPresent(),
+                holder.equals(Optional.of(task.asker())), input.depth() == 0);
         if (!canHold) {
             return input.childDeadlineEpochMillis();
         }
@@ -985,11 +986,13 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 return existing.get();
             }
             // 4. Hold? Code decides, from the policy the task routed with (ADR-0022 §1, §2). Someone must be there to
-            // review: if the node lost its holder since routing, the answer goes up with the conflict marked.
+            // review: if the node lost its holder since routing, the answer goes up with the conflict marked. Nor the
+            // asker, if the node passed to them since routing (#28): they see the conflict in their answer.
             if (mayHold) {
                 Optional<Hold> hold = holdPolicies.snapshotOf(tx, task.id())
                         .flatMap(policy -> policy.check(HoldInput.of(aggregated)));
-                Optional<UUID> reviewer = graph.currentHolder(tx, task.assigneeNode());
+                Optional<UUID> reviewer = graph.currentHolder(tx, task.assigneeNode())
+                        .filter(holder -> !holder.equals(task.asker()));
                 if (hold.isPresent() && reviewer.isPresent()) {
                     return hold(tx, tenant, task, input, aggregation, hold.get(), reviewer.get());
                 }
