@@ -57,7 +57,8 @@ CI (`.github/workflows/`): `java.yml` (gradle build), `db.yml` (Postgres 16 and 
 - Undecided items go in `docs/open-questions.md`, not into code as silent assumptions.
 - Area-specific rules live in `.claude/rules/` and load when you touch matching files.
 - Skills (`.claude/skills/`): `/feature` for any new behaviour (spec → failing test → code, unit by unit),
-  `/verify` before saying anything works, `/explain` to teach a part of the system. The user is learning the
+  `/verify` before saying anything works, `/explain` to teach a part of the system, `/try-it-review <guide>` to
+  run a try-it guide live as a critical reviewer (UI, DB, Temporal, logs) when one is added or changed. The user is learning the
   codebase: explain the why, link the ADR or rule, and let them make design calls.
 
 # Engineering Principles
