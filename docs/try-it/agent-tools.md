@@ -143,6 +143,10 @@ What the bot did, as recorded (run this yourself; it shows tool names and sizes,
 select ordinal, tool, outcome, output_chars, truncated, label from tool_calls order by created_at desc limit 8;
 ```
 
+If it read a file (`get_file_contents`), `output_chars` is about the size of that file, and `truncated` is true above
+16,000 characters. A value near 100 for every file means the file's text was lost
+([#52](https://github.com/eisemsi2/orgOrganizer/issues/52)).
+
 ## 5. Priya reviews: each statement with its evidence
 
 ```bash

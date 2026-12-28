@@ -166,6 +166,22 @@ class ToolPolicyTest {
     }
 
     @Test
+    void removesTheZeroCharactersThatPostgresCannotStore() {   // #52: a UTF-16 file arrives as text full of them
+        ToolPolicy.Output output = ToolPolicy.cap("h\0i\0");
+
+        assertThat(output.text()).as("readable, so it can be quoted").isEqualTo("hi");
+        assertThat(output.fullChars()).isEqualTo(2);
+    }
+
+    @Test
+    void zeroCharactersDoNotUseUpTheCap() {   // #52, review finding
+        ToolPolicy.Output output = ToolPolicy.cap("x\0".repeat(ToolPolicy.MAX_OUTPUT_CHARS));
+
+        assertThat(output.text()).hasSize(ToolPolicy.MAX_OUTPUT_CHARS);
+        assertThat(output.truncated()).isFalse();
+    }
+
+    @Test
     void cutsAtTheCapInCharactersNeverInsideOne() {
         String text = "x".repeat(ToolPolicy.MAX_OUTPUT_CHARS - 1) + "😀" + "tail";
 

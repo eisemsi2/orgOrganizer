@@ -132,13 +132,19 @@ public final class McpToolGateway implements ToolGateway {
         }
     }
 
-    /** The text content, one item per line; anything else (images, resources) is counted, not passed on. */
+    /**
+     * The text content, one item per line, including the text of embedded resources: that is how GitHub sends a file
+     * (#52). Anything else (images, binary files, links) is counted, not passed on.
+     */
     private static String text(McpSchema.CallToolResult result) {
         List<String> parts = new ArrayList<>();
         int other = 0;
         for (McpSchema.Content content : result.content()) {
             if (content instanceof McpSchema.TextContent text) {
                 parts.add(text.text());
+            } else if (content instanceof McpSchema.EmbeddedResource embedded
+                    && embedded.resource() instanceof McpSchema.TextResourceContents file) {
+                parts.add(file.text());
             } else {
                 other++;
             }

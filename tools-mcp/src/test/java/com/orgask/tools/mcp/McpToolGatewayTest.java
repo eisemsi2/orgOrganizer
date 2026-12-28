@@ -118,6 +118,35 @@ class McpToolGatewayTest {
     }
 
     @Test
+    void passesOnAFilesTextWhichComesAsAnEmbeddedResource() {   // #52: how GitHub answers get_file_contents
+        stub.onCall(params -> Map.of("content", List.of(
+                Map.of("type", "text", "text", "successfully downloaded text file (SHA: abc123)"),
+                Map.of("type", "resource", "resource", Map.of(
+                        "uri", "repo://acme/web/contents/README.md",
+                        "mimeType", "text/plain; charset=utf-8",
+                        "text", "# Web\nRuns on port 8080.")))));
+
+        try (ToolSession session = open(Map.of())) {
+            assertThat(session.call("get_file_contents", Map.of()).text())
+                    .isEqualTo("successfully downloaded text file (SHA: abc123)\n# Web\nRuns on port 8080.");
+        }
+    }
+
+    @Test
+    void leavesOutAnEmbeddedFileThatIsNotText() {   // #52
+        stub.onCall(params -> Map.of("content", List.of(
+                Map.of("type", "text", "text", "successfully downloaded binary file (SHA: abc123)"),
+                Map.of("type", "resource", "resource", Map.of(
+                        "uri", "repo://acme/web/contents/logo.png", "mimeType", "image/png", "blob", "aGk=")))));
+
+        try (ToolSession session = open(Map.of())) {
+            assertThat(session.call("get_file_contents", Map.of()).text())
+                    .isEqualTo("successfully downloaded binary file (SHA: abc123)\n[1 non-text item left out]")
+                    .doesNotContain("aGk=");
+        }
+    }
+
+    @Test
     void aSlowCallTimesOutAsAResult() {
         stub.callDelay(Duration.ofSeconds(3));
 
