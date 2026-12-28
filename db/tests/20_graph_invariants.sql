@@ -95,6 +95,17 @@ select test.assert_fails(
 insert into node_bindings (node_id, tenant_id, kind, autonomy_level, llm_provider_id, model)
 values (test.id('backend_lead'), test.id('acme'), 'hybrid', 2, test.id('llm'), 'some-model');
 
+-- #30: a binding may set its agent's reasoning effort; empty means the default (low from the charter, medium with tools).
+select test.assert((select reasoning_effort is null from node_bindings where node_id = test.id('backend_lead')),
+                   'no reasoning effort set: the default applies');
+update node_bindings set reasoning_effort = 'high' where node_id = test.id('backend_lead');
+select test.assert_fails(
+    format($q$update node_bindings set reasoning_effort = 'none' where node_id = %L$q$, test.id('backend_lead')),
+    '23514', 'only the reasoning efforts OrgAsk sends are allowed');
+select test.assert_fails(
+    format($q$update node_bindings set reasoning_effort = 'HIGH' where node_id = %L$q$, test.id('backend_lead')),
+    '23514', 'reasoning effort is stored lower case, as sent on the wire');
+
 
 -- I7: an active node's parent is active (#23). Checked at commit, so a subtree can be archived in one transaction;
 -- made immediate here because the test never commits.

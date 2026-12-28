@@ -178,8 +178,10 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
                 return charterOnly(client, model.get(), request);
             }
             try {
-                tools.run(client, model.get(), input(request));
-                LlmResult result = client.complete(new LlmRequest(model.get(), ReasoningEffort.MEDIUM,
+                // Reading tool data takes more reasoning than looking up a charter (#30): medium unless the node says.
+                ReasoningEffort effort = request.effort().orElse(ReasoningEffort.MEDIUM);
+                tools.run(client, model.get(), effort, input(request));
+                LlmResult result = client.complete(new LlmRequest(model.get(), effort,
                         TOOL_INSTRUCTIONS, input(request) + tools.results(), TOOL_SCHEMA, MAX_OUTPUT_TOKENS));
                 List<AgentAnswer.Evidence> evidence = new ArrayList<>();
                 List<AgentAnswer.Summary> summaries = new ArrayList<>();
@@ -258,8 +260,8 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
             List<Problem> problems) {
         LlmResult result;
         try {
-            result = client.complete(new LlmRequest(model, ReasoningEffort.MEDIUM, TOOL_INSTRUCTIONS,
-                    input(request) + tools.results() + feedback(first, problems), TOOL_SCHEMA, MAX_OUTPUT_TOKENS));
+            result = client.complete(new LlmRequest(model, request.effort().orElse(ReasoningEffort.MEDIUM),
+                    TOOL_INSTRUCTIONS, input(request) + tools.results() + feedback(first, problems), TOOL_SCHEMA, MAX_OUTPUT_TOKENS));
         } catch (LlmException e) {
             log.warn("Agent answer at node {}: the retry failed ({}); keeping the first answer", request.nodeId(),
                     e.kind());
@@ -283,8 +285,9 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
 
     private AgentAnswer charterOnly(LlmClient client, String model, AgentRequest request) {
         try {
-            LlmResult result = client.complete(new LlmRequest(model, ReasoningEffort.MEDIUM, INSTRUCTIONS,
-                    input(request), SCHEMA, MAX_OUTPUT_TOKENS));
+            // An answer from the charter alone is mostly a lookup (#30): low unless the node says otherwise.
+            LlmResult result = client.complete(new LlmRequest(model, request.effort().orElse(ReasoningEffort.LOW),
+                    INSTRUCTIONS, input(request), SCHEMA, MAX_OUTPUT_TOKENS));
             return parse(request, result, List.of(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         } catch (LlmException e) {
             if (e.retryable()) {

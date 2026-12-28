@@ -9,6 +9,7 @@ import com.orgask.core.SensitivityLabel;
 import com.orgask.llm.LlmException;
 import com.orgask.llm.LlmTool;
 import com.orgask.llm.LlmToolCall;
+import com.orgask.llm.ReasoningEffort;
 import com.orgask.llm.ToolConversation;
 import com.orgask.llm.ToolResult;
 import com.orgask.orchestration.ClaimDraft;
@@ -610,6 +611,24 @@ class LlmAgentAnswererToolsTest {
 
         assertThat(model.conversations()).isEmpty();
         assertThat(answer.toolCalls()).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ #30: reasoning effort
+
+    @Test
+    void anAnswerWithToolsKeepsMediumEffortUnlessTheBindingSaysOtherwise() {
+        FakeLlmClient model = FakeLlmClient.answering(answer(List.of()));
+        model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+        answerer(model).answer(request(List.of(ACCESS)));
+        assertThat(model.conversations()).extracting(ToolConversation::effort).containsOnly(ReasoningEffort.MEDIUM);
+        assertThat(model.lastRequest().effort()).isEqualTo(ReasoningEffort.MEDIUM);
+
+        FakeLlmClient low = FakeLlmClient.answering(answer(List.of()));
+        low.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+        answerer(low).answer(request(List.of(ACCESS)).withEffort(ReasoningEffort.LOW));
+        assertThat(low.conversations()).extracting(ToolConversation::effort).containsOnly(ReasoningEffort.LOW);
+        assertThat(low.lastRequest().effort()).isEqualTo(ReasoningEffort.LOW);
     }
 
     // ------------------------------------------------------------------ helpers

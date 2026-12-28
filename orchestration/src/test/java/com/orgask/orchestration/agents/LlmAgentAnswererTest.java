@@ -55,15 +55,26 @@ class LlmAgentAnswererTest {
     }
 
     @Test
-    void asksWithMediumEffortTheBindingsModelOrTheProviderDefault() {
+    void asksTheBindingsModelOrTheProviderDefault() {
         FakeLlmClient model = FakeLlmClient.answering(answered("A.", 0.5, List.of()));
 
         answerer(model).answer(request(Optional.empty(), Optional.of(PROVIDER)));
         assertThat(model.lastRequest().model()).isEqualTo("muse-spark-1.3");
-        assertThat(model.lastRequest().effort()).isEqualTo(ReasoningEffort.MEDIUM);
 
         answerer(model).answer(request(Optional.of("muse-ember-1.1"), Optional.of(PROVIDER)));
         assertThat(model.lastRequest().model()).isEqualTo("muse-ember-1.1");
+    }
+
+    @Test
+    void anAnswerFromTheCharterAloneUsesLowEffortUnlessTheBindingSaysOtherwise() {   // #30
+        FakeLlmClient model = FakeLlmClient.answering(answered("A.", 0.5, List.of()));
+
+        answerer(model).answer(request(Optional.empty(), Optional.of(PROVIDER)));
+        assertThat(model.lastRequest().effort()).as("looking up a charter needs little reasoning")
+                .isEqualTo(ReasoningEffort.LOW);
+
+        answerer(model).answer(request(Optional.empty(), Optional.of(PROVIDER)).withEffort(ReasoningEffort.HIGH));
+        assertThat(model.lastRequest().effort()).isEqualTo(ReasoningEffort.HIGH);
     }
 
     @Test

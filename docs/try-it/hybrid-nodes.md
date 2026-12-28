@@ -8,8 +8,8 @@ You'll also see:
 - how the draft escalates to Priya;
 - what goes up when nobody acts.
 
-Time: about 25 minutes, plus about 8 minutes of waiting in experiment 4. Cost: one model call per draft, well under
-one cent.
+Time: about 25 minutes, plus about 8 minutes of waiting in experiment 4. Cost: one model call per draft, about half a
+cent.
 
 ## 0. Before you start
 
