@@ -82,6 +82,15 @@ class SlackMessagesTest {
     }
 
     @Test
+    void anUnansweredCaseSaysNobodyCouldAnswerNotThatSomethingFailed() {   // #16
+        SlackMessage message = SlackMessages.result("unanswered", Optional.of("No answer from: frontend_lead"));
+
+        assertThat(message.text()).startsWith("Nobody could answer your question.");
+        assertThat(json(message.blocks())).contains("Nobody could answer your question.")
+                .doesNotContain("could not be answered");
+    }
+
+    @Test
     void theResultStatesTheOutcomeAndCarriesTheAnswer() {
         assertThat(SlackMessages.result("answered", Optional.of("Alice is on call.")).text()).contains("Alice is on call.");
         assertThat(json(SlackMessages.result("partially_answered", Optional.of("Some.")).blocks()))

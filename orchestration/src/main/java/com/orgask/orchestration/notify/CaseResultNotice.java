@@ -11,7 +11,7 @@ import java.util.UUID;
 /**
  * A closed case, for the person who asked (FR-B13).
  *
- * @param status     the case's final status: answered, partially_answered, cancelled or failed
+ * @param status     the case's final status: answered, partially_answered, unanswered, cancelled or failed
  * @param answer     the final answer's text, if there is one
  * @param channelRef where the question was asked ({@code cases.channel_ref}), e.g. provider, team, channel, ts
  * @param gaps       what the final answer doesn't cover (ADR-0024)
