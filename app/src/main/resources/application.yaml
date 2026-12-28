@@ -23,6 +23,12 @@ management:
       probes:
         enabled: true
 
+logging:
+  level:
+    # The MCP SDK logs each tool server's initialize response at INFO, including the server's instructions:
+    # untrusted external text, and content at INFO (.claude/rules/security.md). Its warnings and errors still show.
+    io.modelcontextprotocol: WARN
+
 orgask:
   spicedb:
     endpoint: ${ORGASK_SPICEDB_ENDPOINT:localhost:50051}
