@@ -61,6 +61,39 @@ class FinalAnswerTest {
     }
 
     @Test
+    void aClaimThatWasAsideStaysUnderAlsoSaidAfterAReview() {   // #29, review finding
+        HeldDraft full = draft(List.of());
+        List<ClaimDraft> claims = new java.util.ArrayList<>(full.claims());
+        ClaimDraft alice = claims.get(2);
+        claims.set(2, new ClaimDraft(alice.text(), alice.label(), alice.categories(), alice.sources(),
+                alice.derivedFrom(), false));
+        HeldDraft withAside = new HeldDraft(full.kind(), full.text(), claims, full.heldClaims(), full.nodeTitle(),
+                full.gaps());
+
+        assertThat(FinalAnswer.rewrite(withAside, "Two blockers; launch slips a week.", PRIYA).text()).isEqualTo("""
+                - Two blockers; launch slips a week. (reviewed at vp_eng)
+
+                Also said (1):
+                - Alice is on call this week. (backend_bot)""");
+        // With every answering claim withheld, only the aside is left: listed plainly, as the aggregator does.
+        assertThat(FinalAnswer.release(withAside, TimeoutAction.WITHHOLD_HELD).text())
+                .startsWith("- Alice is on call this week.").doesNotContain("Also said");
+    }
+
+    @Test
+    void aStatementReplacingOnlyAsideClaimsIsAsideToo() {   // #29, review finding
+        HeldDraft full = draft(List.of());
+        List<ClaimDraft> claims = full.claims().stream().map(claim -> new ClaimDraft(claim.text(), claim.label(),
+                claim.categories(), claim.sources(), claim.derivedFrom(), false)).toList();
+        HeldDraft allAside = new HeldDraft(full.kind(), full.text(), claims, full.heldClaims(), full.nodeTitle(),
+                full.gaps());
+
+        assertThat(FinalAnswer.rewrite(allAside, "Settled.", PRIYA).claims().getLast().answersQuestion()).isFalse();
+        assertThat(FinalAnswer.rewrite(draft(List.of()), "Settled.", PRIYA).claims().getLast().answersQuestion())
+                .as("it replaces claims that answered").isTrue();
+    }
+
+    @Test
     void theReviewersStatementIsNeverLessSensitiveThanWhatItReplaces() {
         ClaimDraft reviewed = FinalAnswer.rewrite(draft(List.of()), "Two blockers; launch slips a week.", PRIYA)
                 .claims().getLast();

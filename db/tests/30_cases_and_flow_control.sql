@@ -54,6 +54,11 @@ select test.assert_fails(
 -- Claims and derivation
 insert into claims (id, tenant_id, graph_id, response_id, ordinal, text, label, categories)
 values (test.id('k1a'), test.id('acme'), test.id('acme_org'), test.id('r1a'), 0, 'Bob is on leave next month', 'internal', '{hr}');
+select test.assert((select answers_question from claims where id = test.id('k1a')),
+                   'a claim answers its question unless the merge put it under "Also said" (#29)');
+select test.assert_fails(
+    format($q$update claims set answers_question = null where id = %L$q$, test.id('k1a')),
+    '23502', 'whether a claim answers its question is always known');
 
 insert into responses (id, tenant_id, graph_id, task_id, author_node_id, answer, produced_by)
 values (test.id('r1'), test.id('acme'), test.id('acme_org'), test.id('t1'), test.id('vp_eng'), 'Draft summary', 'agent');

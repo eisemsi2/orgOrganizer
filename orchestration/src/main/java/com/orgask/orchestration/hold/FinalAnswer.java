@@ -71,7 +71,8 @@ public record FinalAnswer(String kind, String text, List<ClaimDraft> claims, Lis
                 SensitivityLabel.strictest(held.stream().map(ClaimDraft::label).toList()),
                 ClaimDraft.CATEGORIES.stream().filter(categories::contains).toList(),
                 List.of(Map.of("type", "human", "userId", reviewer.toString()), node(draft.nodeTitle())),
-                List.copyOf(derivedFrom));
+                // It answers the question if anything it replaces did; replacing only asides keeps it aside (#29).
+                List.copyOf(derivedFrom), held.stream().anyMatch(ClaimDraft::answersQuestion));
 
         // Unseen held claims stay where they were: nobody reviewed them, and the note says so.
         Set<Integer> keptIndexes = new LinkedHashSet<>(notHeld(draft));
@@ -196,9 +197,9 @@ public record FinalAnswer(String kind, String text, List<ClaimDraft> claims, Lis
             ClaimChoice choice = choices.getOrDefault(i, ClaimChoice.withhold());
             switch (choice.action()) {
                 case APPROVE -> claims.add(new ClaimDraft(claim.text(), claim.label(), claim.categories(),
-                        reviewed(claim, reviewer), claim.derivedFrom()));
+                        reviewed(claim, reviewer), claim.derivedFrom(), claim.answersQuestion()));
                 case REWRITE -> claims.add(new ClaimDraft(choice.text(), claim.label(), claim.categories(),
-                        reviewed(claim, reviewer), List.of(claimIds.get(i))));
+                        reviewed(claim, reviewer), List.of(claimIds.get(i)), claim.answersQuestion()));
                 case WITHHOLD -> withheld++;
             }
         }
@@ -251,15 +252,26 @@ public record FinalAnswer(String kind, String text, List<ClaimDraft> claims, Lis
 
     /** One line per claim, as the aggregator writes them, then the note as a paragraph. */
     private static String render(List<ClaimDraft> claims, HeldDraft draft, String note) {
+        // As the aggregator shows it (#29): what answers the question, then the rest under "Also said".
         StringBuilder text = new StringBuilder();
-        for (ClaimDraft claim : claims) {
-            text.append("\n- ").append(claim.text()).append(" (").append(attribution(claim, draft.nodeTitle()))
-                    .append(')');
+        List<ClaimDraft> answering = claims.stream().filter(ClaimDraft::answersQuestion).toList();
+        List<ClaimDraft> aside = answering.isEmpty() ? List.of()
+                : claims.stream().filter(claim -> !claim.answersQuestion()).toList();
+        for (ClaimDraft claim : answering.isEmpty() ? claims : answering) {
+            line(text, claim, draft.nodeTitle());
+        }
+        if (!aside.isEmpty()) {
+            text.append("\n\nAlso said (").append(aside.size()).append("):");
+            aside.forEach(claim -> line(text, claim, draft.nodeTitle()));
         }
         if (note != null) {
             text.append("\n\n").append(note);
         }
         return text.toString().stripLeading();
+    }
+
+    private static void line(StringBuilder text, ClaimDraft claim, String nodeTitle) {
+        text.append("\n- ").append(claim.text()).append(" (").append(attribution(claim, nodeTitle)).append(')');
     }
 
     private static String attribution(ClaimDraft claim, String nodeTitle) {

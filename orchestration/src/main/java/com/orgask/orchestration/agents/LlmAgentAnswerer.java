@@ -59,7 +59,8 @@ public final class LlmAgentAnswerer implements AgentAnswerer {
 
     private static final String INSTRUCTIONS = """
             You are the AI agent for one position in a company's org chart. Answer the question using only what the \
-            position's charter says: do not guess, and do not use outside knowledge about the company.
+            position's charter says: do not guess, and do not use outside knowledge about the company. Answer only \
+            what the question asks: leave out everything else you know, however true or relevant to the position.
             - If the charter answers all of the question, answer it and leave gaps empty.
             - If it answers only part of the question, answer that part, and list in gaps each part of the question \
             it does not answer, as a short phrase that restates that part of the question, for example "the outcome \

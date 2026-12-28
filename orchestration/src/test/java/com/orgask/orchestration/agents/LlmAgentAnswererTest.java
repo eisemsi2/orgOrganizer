@@ -78,6 +78,15 @@ class LlmAgentAnswererTest {
     }
 
     @Test
+    void theAgentIsToldToAnswerOnlyWhatWasAsked() {   // #29
+        FakeLlmClient model = FakeLlmClient.answering(answered("A.", 0.5, List.of()));
+
+        answerer(model).answer(request(Optional.empty(), Optional.of(PROVIDER)));
+
+        assertThat(model.lastRequest().instructions()).containsIgnoringCase("answer only what the question asks");
+    }
+
+    @Test
     void theRequestDelimitsUntrustedTextAndAsksToDeclineRatherThanGuess() {
         FakeLlmClient model = FakeLlmClient.answering(answered("A.", 0.5, List.of()));
 
