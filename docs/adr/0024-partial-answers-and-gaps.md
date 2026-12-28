@@ -110,6 +110,11 @@ both.
 (12 of 12), but on ordinary questions it missed the right node twice in 66 and asked only the right one in 50 of 66
 (54 for the chosen design), and its answers are longer.
 
+**Known limit: half a sentence can be listed.** 3 of the 33 notes were a condition of a question that was passed on ("that
+we could show someone today"), all from one question. The case is then partial although the answer covers it. A sentence in
+the prompt against this didn't help: half sentences still came, and ordinary questions got worse (the right node missed in
+3 of 165, one false note). So it isn't used.
+
 **Not covered here:** a report left out because of the fan-out limit (still only in the routing reason), and asking
 another report when the first says a part isn't covered (#48, second step).
 
