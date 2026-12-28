@@ -94,7 +94,7 @@ Most guarantees are **structural**: the database refuses invalid states regardle
 - **Row-level security** on every tenant-scoped table, `FORCE`d so it applies to the owner role too. The app runs `SET LOCAL app.tenant_id = '<uuid>'` at the start of each transaction. Without it, queries see nothing. The catch-all test fails if any table with a `tenant_id` column lacks forced RLS and a policy.
 - `tenants` has no RLS: background workers iterate tenants and set the context per tenant.
 
-### Graph structure (authz invariants I1–I5)
+### Graph structure (authz invariants I1–I5, I7)
 | Invariant | Mechanism |
 |---|---|
 | I1 parent in the same graph | Composite FK `(tenant_id, graph_id, parent_id) → nodes (tenant_id, graph_id, id)` |
@@ -103,6 +103,7 @@ Most guarantees are **structural**: the database refuses invalid states regardle
 | I3 consult links in one graph | Composite FKs including `graph_id` |
 | I4 canonical graphs have no owner/members | CHECK constraints + `graph_shares_check` trigger |
 | I5 browser/structure_admin only on canonical | Emitted only for `kind = 'canonical'` in `authz_relationships` |
+| I7 an active node's parent is active | `nodes_parent_active` constraint trigger (V15), deferred to commit so a subtree can be archived in one transaction; same per-graph advisory lock as I2 |
 | One holder at a time, with history | `EXCLUDE USING gist (node_id WITH =, tstzrange(starts_at, ends_at) WITH &&)` |
 | Delegation always expires; never inside private graphs | CHECK + trigger |
 | Private graph anchored at a canonical node the owner holds | `graphs_check_private` trigger; owner/anchor/kind immutable |

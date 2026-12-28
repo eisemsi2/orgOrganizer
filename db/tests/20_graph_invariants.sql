@@ -95,4 +95,56 @@ select test.assert_fails(
 insert into node_bindings (node_id, tenant_id, kind, autonomy_level, llm_provider_id, model)
 values (test.id('backend_lead'), test.id('acme'), 'hybrid', 2, test.id('llm'), 'some-model');
 
+
+-- I7: an active node's parent is active (#23). Checked at commit, so a subtree can be archived in one transaction;
+-- made immediate here because the test never commits.
+insert into nodes (id, tenant_id, graph_id, parent_id, title) values
+    (test.id('team_x'),   test.id('acme'), test.id('acme_org'), test.id('vp_sales'), 'Team X'),
+    (test.id('member_x'), test.id('acme'), test.id('acme_org'), test.id('team_x'),   'Member X');
+set constraints nodes_parent_active immediate;
+select test.assert_fails(
+    format($q$update nodes set status = 'archived', archived_at = now() where id = %L$q$, test.id('team_x')),
+    '23514', 'a node with active reports cannot be archived (I7)');
+update nodes set status = 'archived', archived_at = now() where id = test.id('member_x');
+update nodes set status = 'archived', archived_at = now() where id = test.id('team_x');
+select test.assert((select status from nodes where id = test.id('team_x')) = 'archived',
+                   'archiving the reports first, then the node, succeeds');
+select test.assert_fails(
+    format($q$insert into nodes (id, tenant_id, graph_id, parent_id, title) values (%L, %L, %L, %L, 'New')$q$,
+           test.id('new_x'), test.id('acme'), test.id('acme_org'), test.id('team_x')),
+    '23514', 'no new active node under an archived one (I7)');
+select test.assert_fails(
+    format($q$update nodes set parent_id = %L where id = %L$q$, test.id('team_x'), test.id('eng_mgr_2')),
+    '23514', 'no moving an active node under an archived one (I7)');
+select test.assert_fails(
+    format($q$update nodes set status = 'active', archived_at = null where id = %L$q$, test.id('member_x')),
+    '23514', 'no reactivating a node under an archived parent (I7)');
+
+-- Deferred: a whole subtree archived in one statement, checked when constraints are checked.
+insert into nodes (id, tenant_id, graph_id, parent_id, title) values
+    (test.id('team_y'),   test.id('acme'), test.id('acme_org'), test.id('vp_sales'), 'Team Y'),
+    (test.id('member_y'), test.id('acme'), test.id('acme_org'), test.id('team_y'),   'Member Y'),
+    (test.id('team_z'),   test.id('acme'), test.id('acme_org'), test.id('vp_sales'), 'Team Z'),
+    (test.id('member_z'), test.id('acme'), test.id('acme_org'), test.id('team_z'),   'Member Z');
+set constraints nodes_parent_active deferred;
+update nodes set status = 'archived', archived_at = now() where id in (test.id('team_y'), test.id('member_y'));
+set constraints nodes_parent_active immediate;
+select test.assert((select count(*) from nodes where id in (test.id('team_y'), test.id('member_y'))
+                    and status = 'archived') = 2, 'a subtree archives in one statement');
+set constraints nodes_parent_active deferred;
+update nodes set status = 'archived', archived_at = now() where id = test.id('team_z');
+select test.assert_fails('set constraints nodes_parent_active immediate', '23514',
+                         'a deferred archive that leaves active reports fails at the check (I7)');
+
+-- The deferred check runs as the changed row's tenant, whatever the session has set by then (review finding).
+insert into nodes (id, tenant_id, graph_id, parent_id, title) values
+    (test.id('team_w'),   test.id('acme'), test.id('acme_org'), test.id('vp_sales'), 'Team W'),
+    (test.id('member_w'), test.id('acme'), test.id('acme_org'), test.id('team_w'),   'Member W');
+set constraints nodes_parent_active deferred;
+update nodes set status = 'archived', archived_at = now() where id = test.id('team_w');
+select set_config('app.tenant_id', '', true);
+select test.assert_fails('set constraints nodes_parent_active immediate', '23514',
+                         'a deferred check with no tenant set still sees the active reports (I7)');
+select test.assert(coalesce(current_setting('app.tenant_id', true), '') = '', 'the session''s tenant setting is put back');
+
 rollback;
