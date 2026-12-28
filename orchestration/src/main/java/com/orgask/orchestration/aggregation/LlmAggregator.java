@@ -22,6 +22,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * LLM aggregation with cited claims (ADR-0021). The model merges the children's claims into claims and conflicts,
@@ -120,14 +122,23 @@ public final class LlmAggregator {
 
     // ------------------------------------------------------------------ the request
 
-    /** A child claim and the node that said it. */
-    private record Source(StoredClaim claim, String nodeTitle) {}
+    /**
+     * A child claim and the node that said it.
+     *
+     * @param origins the nodes whose own answers the claim comes from (#27): a child's node ids when known, else the
+     *                child itself ("answer:i"), since two children may share a title
+     */
+    private record Source(StoredClaim claim, String nodeTitle, Set<String> origins) {}
 
     private static Map<String, Source> aliases(List<ChildResult> answered) {
         Map<String, Source> aliases = new LinkedHashMap<>();
-        for (ChildResult child : answered) {
+        for (int i = 0; i < answered.size(); i++) {
+            ChildResult child = answered.get(i);
             for (StoredClaim claim : child.claims()) {
-                aliases.put("c" + (aliases.size() + 1), new Source(claim, child.nodeTitle()));
+                Set<String> origins = child.origins().getOrDefault(claim.id(), Set.of()).stream()
+                        .map(UUID::toString).collect(Collectors.toUnmodifiableSet());
+                aliases.put("c" + (aliases.size() + 1), new Source(claim, child.nodeTitle(),
+                        origins.isEmpty() ? Set.of("answer:" + i) : origins));
             }
         }
         return aliases;
@@ -165,7 +176,13 @@ public final class LlmAggregator {
     private static AggregatedAnswer merged(Map<String, Object> json, List<ChildResult> children,
             List<ChildResult> answered, Map<String, Source> aliases) throws Rejected {
         List<Cited> claims = cited(json.get("claims"), aliases, false, "claim");
-        List<Cited> conflicts = cited(json.get("conflicts"), aliases, true, "conflict");
+        // A conflict is between answers (ADR-0021 AC4, #27): one whose claims all come from a single node is dropped, its
+        // claims stay, and the merge stands. Otherwise one agent's nuance would hold the whole question for review.
+        // Origins are traced through merges below, so two reports' claims carried up by one manager still conflict.
+        List<Cited> conflicts = cited(json.get("conflicts"), aliases, true, "conflict").stream()
+                .filter(conflict -> conflict.sources().stream().flatMap(source -> source.origins().stream())
+                        .distinct().count() >= 2)
+                .toList();
         if (claims.isEmpty()) {
             throw new Rejected("no claims");
         }

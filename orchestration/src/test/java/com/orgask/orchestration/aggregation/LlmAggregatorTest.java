@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -148,6 +149,58 @@ class LlmAggregatorTest {
         // Conflict claims come after the three merged claims: indexes 3 and 4.
         assertThat(answer.conflicts()).containsExactly(new Conflict(3, 0.9), new Conflict(4, 0.35));
         assertThat(answer.claims().get(3).text()).isEqualTo("Ready versus blockers.");
+    }
+
+    @Test
+    void aConflictWithinOneNodesAnswerIsDroppedAndItsClaimsKept() {   // #27, ADR-0021 AC4: between two answers
+        StoredClaim askerSees = claim("The asker and the origin's holder see the answer", SensitivityLabel.INTERNAL, List.of());
+        StoredClaim managersSee = claim("Managers see what reaches their team", SensitivityLabel.INTERNAL, List.of());
+        ChildResult docs = answered("Docs bot", "Who sees what.", askerSees, managersSee);
+        FakeLlmClient model = FakeLlmClient.answering(merged(
+                List.of(cited("The checkout UI is ready.", "c1"), cited("The asker and the origin's holder see it.", "c2"),
+                        cited("Managers see what reaches their team.", "c3")),
+                List.of(conflict("Docs bot says two things about who sees answers.", 0.7, "c2", "c3"))));
+
+        Aggregation aggregation = aggregator(model).aggregate(QUESTION, List.of(frontend, docs));
+
+        assertThat(aggregation.answer().conflicts()).as("one node can't conflict with itself").isEmpty();
+        assertThat(aggregation.answer().claims()).extracting(ClaimDraft::text).containsExactly(
+                "The checkout UI is ready.", "The asker and the origin's holder see it.",
+                "Managers see what reaches their team.");
+        assertThat(aggregation.answer().text()).doesNotContain("Conflicting answers");
+    }
+
+    @Test
+    void aConflictBetweenTwoNodesThatCameUpThroughOneManagerIsKept() {   // #27, review finding
+        UUID frontendNode = UUID.randomUUID();
+        UUID backendNode = UUID.randomUUID();
+        StoredClaim ready = claim("The web app is on track", SensitivityLabel.INTERNAL, List.of());
+        StoredClaim blocked = claim("Backend has two blockers", SensitivityLabel.INTERNAL, List.of());
+        ChildResult vpEng = new ChildResult("VP Engineering", "answer", Optional.of("Mixed."), List.of(ready, blocked),
+                List.of(), Map.of(ready.id(), Set.of(frontendNode), blocked.id(), Set.of(backendNode)));
+        FakeLlmClient model = FakeLlmClient.answering(merged(
+                List.of(cited("The checkout UI is ready.", "c1"), cited("The web app is on track.", "c2"),
+                        cited("Backend has two blockers.", "c3")),
+                List.of(conflict("On track versus blockers.", 0.8, "c2", "c3"))));
+
+        AggregatedAnswer answer = aggregator(model).aggregate(QUESTION, List.of(frontend, vpEng)).answer();
+
+        assertThat(answer.conflicts()).as("two nodes said these, though one answer carried them").hasSize(1);
+    }
+
+    @Test
+    void aConflictWhoseClaimsAllComeFromOneNodeDeepDownIsDropped() {   // #27
+        UUID docsNode = UUID.randomUUID();
+        StoredClaim one = claim("The asker sees the answer", SensitivityLabel.INTERNAL, List.of());
+        StoredClaim two = claim("Managers see their team's", SensitivityLabel.INTERNAL, List.of());
+        ChildResult lead = new ChildResult("Docs lead", "answer", Optional.of("Who sees what."), List.of(one, two),
+                List.of(), Map.of(one.id(), Set.of(docsNode), two.id(), Set.of(docsNode)));
+        FakeLlmClient model = FakeLlmClient.answering(merged(
+                List.of(cited("The checkout UI is ready.", "c1"), cited("The asker sees the answer.", "c2"),
+                        cited("Managers see their team's.", "c3")),
+                List.of(conflict("Two statements about who sees answers.", 0.6, "c2", "c3"))));
+
+        assertThat(aggregator(model).aggregate(QUESTION, List.of(frontend, lead)).answer().conflicts()).isEmpty();
     }
 
     @Test

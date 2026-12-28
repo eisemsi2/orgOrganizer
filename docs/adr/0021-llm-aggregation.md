@@ -141,6 +141,10 @@ now `route` had 30 s, shorter than a model call may take (`orgask.llm.timeout`, 
    `{financial}`, **then** it is stored as `confidential` with `{hr, financial}`, deriving from both.
 4. **Given** the model reports a conflict between two answers, **then** the answer has a "Conflicting answers"
    section, and the conflict is stored as a claim deriving from both sides.
+   *(#27, 2026-12-28, Proposed)* A reported conflict whose claims all come from **one node** is dropped, its claims
+   kept and the merge accepted: one node can't disagree with itself, and holding the question for it is noise. "From
+   one node" follows `derived_from_claim_ids` down to the claims each node answered with, so two reports' claims that
+   reach a parent inside one manager's answer still conflict.
 5. **Given** a child claim that no merged claim cites, **then** the deterministic answer is used, and the audit
    event says `fallback` with the reason.
 6. **Given** an answer citing an unknown alias, a claim citing nothing, a conflict citing fewer than two claims, a

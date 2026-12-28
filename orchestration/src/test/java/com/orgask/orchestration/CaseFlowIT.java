@@ -1629,6 +1629,42 @@ class CaseFlowIT {
      * maya asks at ceo; ceo asks vp_eng, which asks frontend_lead (carol answers) and backend_bot (the agent). Their
      * answers contradict each other, and the model reports the conflict at vp_eng with confidence 0.8.
      */
+    @Test
+    void aConflictBetweenTwoNodesInsideOneManagersAnswerIsKept() {   // #27, review finding
+        useRouterModel("muse-ember-1.1");
+        routing = request -> offers(request, "vp_sales")
+                ? delegate(Map.of("vp_eng", "Is engineering ready?", "vp_sales", "Is sales ready?"), "Both sides.")
+                : delegate(Map.of("frontend_lead", "Is the web app ready?", "backend_bot", "Is the backend ready?"),
+                        "Both teams ship.");
+        agent = request -> Map.of("answered", true, "answer", "Backend has two blockers.", "confidence", 0.8,
+                "declineReason", "", "claims", List.of(Map.of("text", "Backend has two blockers.", "label",
+                        "internal", "categories", List.of())));
+        // vp_eng's merge gets nothing usable, so carol's and backend_bot's claims go up in one answer (rules); ceo's
+        // model sees them both under vp_eng and reports the conflict.
+        aggregation = request -> request.input().contains("<question>Is the launch on track?</question>")
+                ? Map.of("claims", List.of(
+                        Map.of("text", "The web app is on track.",
+                                "sources", List.of(alias(request, "The web app is on track."))),
+                        Map.of("text", "Backend has two blockers.",
+                                "sources", List.of(alias(request, "Backend has two blockers."))),
+                        Map.of("text", "Sales is ready.", "sources", List.of(alias(request, "Sales is ready.")))),
+                        "conflicts", List.of(Map.of("text", "Frontend says on track; backend reports two blockers.",
+                                "sources", List.of(alias(request, "The web app is on track."),
+                                        alias(request, "Backend has two blockers.")),
+                                "confidence", 0.8)))
+                : Map.of("claims", List.of(), "conflicts", List.of());
+
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                CaseLimits.defaults());
+        answer("carol", "The web app is on track.");
+        answer("sam", "Sales is ready.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).finalAnswer())
+                .as("frontend_lead and backend_bot are two nodes, though both reached ceo through vp_eng")
+                .contains("Conflicting answers");
+    }
+
     private UUID conflictAtVpEng(CaseLimits limits) {
         scriptConflict();
         UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?", limits);

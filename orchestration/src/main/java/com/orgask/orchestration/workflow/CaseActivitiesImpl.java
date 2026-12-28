@@ -1322,6 +1322,36 @@ public final class CaseActivitiesImpl implements CaseActivities {
         return id;
     }
 
+    /**
+     * Per claim, the nodes whose own answers it comes from (#27): follows {@code derived_from_claim_ids} down to claims
+     * that derive from nothing, and takes the node of the task each was answered in. {@code union} drops repeats, so a
+     * claim cited twice is walked once.
+     */
+    private static Map<UUID, Set<UUID>> claimOrigins(JdbcClient tx, List<UUID> claimIds) {
+        if (claimIds.isEmpty()) {
+            return Map.of();
+        }
+        return tx.sql("""
+                        with recursive walk (top, id, derived) as (
+                            select c.id, c.id, c.derived_from_claim_ids from claims c where c.id = any (?::uuid[])
+                            union
+                            select w.top, d.id, d.derived_from_claim_ids
+                            from walk w join claims d on d.id = any (w.derived)
+                        )
+                        select w.top, t.assignee_node_id
+                        from walk w
+                        join claims c on c.id = w.id
+                        join responses r on r.id = c.response_id
+                        join tasks t on t.id = r.task_id
+                        where cardinality(w.derived) = 0""")
+                .param(uuidArray(claimIds))
+                .query((rs, row) -> Map.entry(rs.getObject("top", UUID.class),
+                        rs.getObject("assignee_node_id", UUID.class)))
+                .list().stream()
+                .collect(Collectors.groupingBy(Map.Entry::getKey,
+                        Collectors.mapping(Map.Entry::getValue, Collectors.toSet())));
+    }
+
     private List<ChildResult> childResults(JdbcClient tx, UUID taskId) {
         record Child(UUID taskId, String title, String state, String reason, UUID responseId, String kind, String answer) {}
         List<Child> children = tx.sql("""
@@ -1354,12 +1384,16 @@ public final class CaseActivitiesImpl implements CaseActivities {
 
         // Every gap below a child is in its response's gaps (ADR-0024 §3): this is how they travel up.
         Map<UUID, List<Gap>> gaps = GapQueries.of(tx, responseIds);
+        Map<UUID, Set<UUID>> origins = claimOrigins(tx, claims.values().stream().flatMap(List::stream)
+                .map(StoredClaim::id).toList());
 
         return children.stream().map(child -> {
             if (child.responseId() != null) {
-                return new ChildResult(child.title(), child.kind(), Optional.of(child.answer()),
-                        claims.getOrDefault(child.responseId(), List.of()),
-                        gaps.getOrDefault(child.responseId(), List.of()));
+                List<StoredClaim> own = claims.getOrDefault(child.responseId(), List.of());
+                Map<UUID, Set<UUID>> ownOrigins = new HashMap<>();
+                own.forEach(claim -> ownOrigins.put(claim.id(), origins.getOrDefault(claim.id(), Set.of())));
+                return new ChildResult(child.title(), child.kind(), Optional.of(child.answer()), own,
+                        gaps.getOrDefault(child.responseId(), List.of()), ownOrigins);
             }
             String outcome = switch (child.state()) {
                 case "declined" -> "declined";
