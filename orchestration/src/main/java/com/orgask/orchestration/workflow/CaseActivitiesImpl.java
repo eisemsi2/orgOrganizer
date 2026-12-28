@@ -45,6 +45,7 @@ import com.orgask.orchestration.notify.HumanTaskNotice;
 import com.orgask.orchestration.notify.CaseResultNotice;
 import com.orgask.orchestration.notify.CaseResultNotifier;
 import com.orgask.orchestration.notify.HumanTaskNotifier;
+import com.orgask.orchestration.notify.RequestClosed;
 import com.orgask.orchestration.models.Aggregators;
 import com.orgask.orchestration.models.LlmProviderQueries;
 import com.orgask.orchestration.models.ProviderConfig;
@@ -344,7 +345,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
     @Override
     public TaskOutcome recordHumanAnswer(TaskInput input, HumanAnswer answer) {
         TenantId tenant = new TenantId(input.tenantId());
-        return transactions.inTenant(tenant, tx -> {
+        List<RequestClosed> closed = new ArrayList<>();
+        return afterCommit(closed, transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
             Optional<TaskOutcome> existing = submittedOutcome(tx, task.id());
             if (existing.isPresent()) {
@@ -417,15 +419,15 @@ public final class CaseActivitiesImpl implements CaseActivities {
             }
             tx.sql("update hitl_requests set status = 'completed', completed_at = now() where id = ?")
                     .param(answer.requestId()).update();
-            tx.sql("update hitl_requests set status = 'cancelled' where task_id = ? and status in ('pending', 'escalated')")
-                    .param(task.id()).update();
+            closing(tx.sql("update hitl_requests set status = 'cancelled' where task_id = ? and status in ('pending', 'escalated') returning id")
+                    .param(task.id()).query(UUID.class).list(), tenant, RequestClosed.Reason.CANCELLED, closed);
             setState(tx, task.id(), kind.equals("declined") ? "declined" : "submitted");
             details.put("kind", kind);
             details.put("producedBy", producedBy);
             audit(tx, tenant, "user", answer.userId(), task.assigneeNode(), "response.submitted", "response", responseId,
                     details);
             return new TaskOutcome(task.id(), kind, responseId);
-        });
+        }));
     }
 
     /** Whether {@code user} may let tool data up from this task: they made every call and still hold the node. */
@@ -502,6 +504,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     if (already.isPresent()) {
                         return new Escalation(already.get(), false, sla);
                     }
+                    // Not a close (#17): the original recipient can still answer until someone does.
                     tx.sql("update hitl_requests set status = 'escalated' where task_id = ? and status = 'pending'")
                             .param(task.id()).update();
                     // A hybrid node's request keeps its kind and draft (ADR-0023 AC7): the manager sees what the
@@ -523,6 +526,30 @@ public final class CaseActivitiesImpl implements CaseActivities {
             }
             return Escalation.exhausted();
         });
+    }
+
+    // ------------------------------------------------------------------ requests closed without their recipient (#17)
+
+    private static void closing(List<UUID> requestIds, TenantId tenant, RequestClosed.Reason reason,
+            List<RequestClosed> closed) {
+        requestIds.forEach(id -> closed.add(new RequestClosed(tenant.value(), id, reason)));
+    }
+
+    /** Tells the notifier about requests closed in a transaction that has committed: chat calls hold no connection. */
+    private <T> T afterCommit(List<RequestClosed> closed, T result) {
+        notifyClosed(closed);
+        return result;
+    }
+
+    /** Best effort: the change is committed; a message that keeps its buttons still answers "no longer open". */
+    private void notifyClosed(List<RequestClosed> closed) {
+        for (RequestClosed request : closed) {
+            try {
+                notifier.closed(request);
+            } catch (RuntimeException e) {
+                log.warn("Could not update the message for request {} ({})", request.requestId(), e.toString());
+            }
+        }
     }
 
     // ------------------------------------------------------------------ agents
@@ -869,14 +896,15 @@ public final class CaseActivitiesImpl implements CaseActivities {
     @Override
     public TaskOutcome timeOut(TaskInput input) {
         TenantId tenant = new TenantId(input.tenantId());
-        return transactions.inTenant(tenant, tx -> {
+        List<RequestClosed> closed = new ArrayList<>();
+        return afterCommit(closed, transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
             Optional<TaskOutcome> existing = submittedOutcome(tx, task.id());
             if (existing.isPresent()) {
                 return existing.get();
             }
-            tx.sql("update hitl_requests set status = 'expired' where task_id = ? and status in ('pending', 'escalated')")
-                    .param(task.id()).update();
+            closing(tx.sql("update hitl_requests set status = 'expired' where task_id = ? and status in ('pending', 'escalated') returning id")
+                    .param(task.id()).query(UUID.class).list(), tenant, RequestClosed.Reason.EXPIRED, closed);
             // ADR-0023 §3: an L2 draft nobody approved goes up as it is, marked. L1 notes never go up.
             Optional<UUID> draftId = tx.sql("""
                             select draft_response_id from hitl_requests
@@ -918,7 +946,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
             audit(tx, tenant, "system", null, task.assigneeNode(), "response.submitted", "response", responseId,
                     Map.of("kind", kind, "producedBy", "agent", "draftOutcome", "released"));
             return new TaskOutcome(task.id(), kind, responseId);
-        });
+        }));
     }
 
     @Override
@@ -926,6 +954,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
         if (!state.equals("timed_out") && !state.equals("cancelled")) {
             throw new IllegalArgumentException("unexpected state " + state);
         }
+        List<RequestClosed> closed = new ArrayList<>();
         transactions.runInTenant(new TenantId(tenantId), tx -> {
             List<UUID> subtree = tx.sql("""
                             with recursive subtree as (
@@ -939,9 +968,11 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     .query(UUID.class).list();
             tx.sql("update tasks set state = ?, updated_at = now() where id = any (?::uuid[]) and state not in " + TERMINAL_STATES)
                     .params(state, uuidArray(subtree)).update();
-            tx.sql("update hitl_requests set status = 'expired' where task_id = any (?::uuid[]) and status in ('pending', 'escalated')")
-                    .param(uuidArray(subtree)).update();
+            closing(tx.sql("update hitl_requests set status = 'expired' where task_id = any (?::uuid[]) and status in ('pending', 'escalated') returning id")
+                    .param(uuidArray(subtree)).query(UUID.class).list(), new TenantId(tenantId),
+                    state.equals("cancelled") ? RequestClosed.Reason.STOPPED : RequestClosed.Reason.EXPIRED, closed);
         });
+        notifyClosed(closed);
     }
 
     @Override
@@ -1095,7 +1126,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
                         .optional())
                 .orElse(Map.of());
         Set<UUID> unseen = visibility.unseen(heldSources, decision.userId());
-        return transactions.inTenant(tenant, tx -> {
+        List<RequestClosed> closed = new ArrayList<>();
+        return afterCommit(closed, transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
             Optional<OpenHold> hold = openHold(tx, task.id());
             boolean validRequest = tx.sql("""
@@ -1156,8 +1188,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     .params(decision.decision(), decision.userId(), finalId, hold.get().id()).update();
             tx.sql("update hitl_requests set status = 'completed', completed_at = now() where id = ?")
                     .param(decision.requestId()).update();
-            tx.sql("update hitl_requests set status = 'cancelled' where task_id = ? and status in ('pending', 'escalated')")
-                    .param(task.id()).update();
+            closing(tx.sql("update hitl_requests set status = 'cancelled' where task_id = ? and status in ('pending', 'escalated') returning id")
+                    .param(task.id()).query(UUID.class).list(), tenant, RequestClosed.Reason.CANCELLED, closed);
             setState(tx, task.id(), kind.equals("declined") ? "declined" : "submitted");
             Map<String, String> details = new LinkedHashMap<>();
             details.put("decision", decision.decision());
@@ -1176,13 +1208,14 @@ public final class CaseActivitiesImpl implements CaseActivities {
             audit(tx, tenant, "user", decision.userId(), task.assigneeNode(), "hold.resolved", "hold", hold.get().id(),
                     details);
             return new TaskOutcome(task.id(), kind, finalId);
-        });
+        }));
     }
 
     @Override
     public TaskOutcome releaseHold(TaskInput input) {
         TenantId tenant = new TenantId(input.tenantId());
-        return transactions.inTenant(tenant, tx -> {
+        List<RequestClosed> closed = new ArrayList<>();
+        return afterCommit(closed, transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
             Optional<OpenHold> hold = openHold(tx, task.id());
             if (hold.isEmpty()) {
@@ -1197,13 +1230,13 @@ public final class CaseActivitiesImpl implements CaseActivities {
             UUID finalId = supersede(tx, tenant, task, hold.get().draftId(), answer, null);
             tx.sql("update holds set state = 'released', final_response_id = ?, closed_at = now() where id = ?")
                     .params(finalId, hold.get().id()).update();
-            tx.sql("update hitl_requests set status = 'expired' where task_id = ? and status in ('pending', 'escalated')")
-                    .param(task.id()).update();
+            closing(tx.sql("update hitl_requests set status = 'expired' where task_id = ? and status in ('pending', 'escalated') returning id")
+                    .param(task.id()).query(UUID.class).list(), tenant, RequestClosed.Reason.EXPIRED, closed);
             setState(tx, task.id(), answer.kind().equals("declined") ? "declined" : "submitted");
             audit(tx, tenant, "system", null, task.assigneeNode(), "hold.released", "hold", hold.get().id(),
                     Map.of("onTimeout", hold.get().onTimeout().name(), "response", finalId.toString()));
             return new TaskOutcome(task.id(), answer.kind(), finalId);
-        });
+        }));
     }
 
     /** @param toolData whether it holds tool-based claims (ADR-0025 §4): decided claim by claim, withheld at the end */

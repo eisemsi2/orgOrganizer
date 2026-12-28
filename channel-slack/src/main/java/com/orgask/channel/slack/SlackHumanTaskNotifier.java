@@ -6,6 +6,7 @@ import com.orgask.orchestration.GapQueries;
 import com.orgask.orchestration.Gaps;
 import com.orgask.orchestration.notify.HumanTaskNotice;
 import com.orgask.orchestration.notify.HumanTaskNotifier;
+import com.orgask.orchestration.notify.RequestClosed;
 import com.orgask.persistence.TenantTransactions;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -58,20 +59,94 @@ public final class SlackHumanTaskNotifier implements HumanTaskNotifier {
         } else {
             message = question(tenant, notice);
         }
+        if (!notice.reminder()) {
+            Optional<Lapsed> lapsed = lapsed(tenant, notice.requestId());
+            if (lapsed.isPresent()) {
+                message = SlackMessages.escalatedFrom(message, lapsed.get().name(), lapsed.get().dueAt());
+            }
+        }
         try {
             Optional<String> member = identities.slackUser(tenant, new UserId(notice.recipientUserId()));
             if (member.isEmpty()) {
                 fallback.notify(notice);
                 return;
             }
+            // A reminder is a new DM; the earlier one would keep live-looking buttons, so it points to the new one (#17).
+            Optional<Posted> earlier = notice.reminder() ? posted(tenant, notice.requestId()) : Optional.empty();
             MessageRef posted = slack.post(slack.openDm(member.get()), message, Optional.empty());
             record(tenant, notice.requestId(), posted);
+            earlier.ifPresent(dm -> retire(dm, "A reminder was sent: use the newer message", notice.requestId()));
         } catch (SlackException e) {
             if (e.retryable()) {
                 throw e;
             }
             log.warn("Slack could not deliver request {} ({}); falling back", notice.requestId(), e.getMessage());
             fallback.notify(notice);
+        }
+    }
+
+    /** Who had this task before it was escalated to this request's recipient, and when it was due (#17). */
+    private record Lapsed(String name, Instant dueAt) {}
+
+    private Optional<Lapsed> lapsed(TenantId tenant, UUID requestId) {
+        return transactions.inTenant(tenant, tx -> tx.sql("""
+                        select u.display_name, e.due_at
+                        from hitl_requests r
+                        join hitl_requests e on e.task_id = r.task_id and e.id <> r.id and e.status = 'escalated'
+                                            and e.created_at < r.created_at
+                        join users u on u.id = e.recipient_user_id
+                        where r.id = ? and e.due_at is not null
+                        order by e.created_at desc limit 1""")
+                .param(requestId)
+                .query((rs, row) -> new Lapsed(rs.getString("display_name"),
+                        rs.getObject("due_at", OffsetDateTime.class).toInstant()))
+                .optional());
+    }
+
+    /** Where a request's latest DM is, and what it was about: enough to rewrite it without its buttons. */
+    private record Posted(String channel, String ts, String kind, String title, String question) {}
+
+    private Optional<Posted> posted(TenantId tenant, UUID requestId) {
+        return transactions.inTenant(tenant, tx -> tx.sql("""
+                        select h.channel_ref ->> 'channel' as channel, h.channel_ref ->> 'ts' as ts, h.kind,
+                               n.title, t.question
+                        from hitl_requests h join tasks t on t.id = h.task_id
+                        join nodes n on n.id = t.assignee_node_id
+                        where h.id = ? and h.channel = 'slack' and h.channel_ref is not null""")
+                .param(requestId)
+                .query((rs, row) -> new Posted(rs.getString("channel"), rs.getString("ts"), rs.getString("kind"),
+                        rs.getString("title"), rs.getString("question")))
+                .optional()
+                .filter(dm -> dm.channel() != null && dm.ts() != null));
+    }
+
+    /** Best effort: the DM keeps the question and says {@code outcome} instead of its buttons. */
+    private void retire(Posted dm, String outcome, UUID requestId) {
+        try {
+            slack.update(new MessageRef(dm.channel(), dm.ts()), dm.kind().equals("review")
+                    ? SlackMessages.reviewHandled(dm.title(), dm.question(), outcome)
+                    : SlackMessages.handled(dm.title(), dm.question(), outcome));
+        } catch (RuntimeException e) {
+            log.warn("Could not update the DM for request {} ({})", requestId, e.toString());
+        }
+    }
+
+    /**
+     * The request closed without its recipient (#17): its DM, if there is one, loses its buttons and says why. Best
+     * effort; never throws: the change is already committed, and a button pressed later still says it's closed.
+     */
+    @Override
+    public void closed(RequestClosed closed) {
+        String outcome = switch (closed.reason()) {
+            case EXPIRED -> "Closed: the deadline passed";
+            case CANCELLED -> "Closed: someone else answered or decided";
+            case STOPPED -> "Closed: this question could not continue";
+        };
+        try {
+            posted(new TenantId(closed.tenantId()), closed.requestId())
+                    .ifPresent(dm -> retire(dm, outcome, closed.requestId()));
+        } catch (RuntimeException e) {
+            log.warn("Could not update the DM for request {} ({})", closed.requestId(), e.toString());
         }
     }
 

@@ -101,6 +101,13 @@ can't type replies that would go nowhere.
   "Answered" or "Declined". A request that is no longer open shows "This question is no longer open", and nothing
   is recorded.
 
+- *Amendment 2026-12-28 (#17, Proposed):* a request that closes **without** its recipient is edited too, after the
+  change commits (`HumanTaskNotifier.closed`, best effort): past its deadline ("Closed: the deadline passed"),
+  answered or decided by someone else, or its part of the case stopped. Escalation doesn't close it: the original
+  recipient can still answer until someone does. A reminder edits the earlier DM to point to the new one, so only
+  one has buttons. A request that reached someone by escalation starts with "*Escalated to you:* <name> didn't reply
+  by <time>": the manager above sees who it lapsed with; nobody else does.
+
 ### The answer goes back to the asker
 
 - A new seam, `CaseResultNotifier` (`orchestration.notify`), and a new activity, `notifyAsker(tenantId, caseId)`.
