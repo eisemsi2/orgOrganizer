@@ -51,7 +51,8 @@ CI (`.github/workflows/`): `java.yml` (gradle build), `db.yml` (Postgres 16 and 
 
 ## Working agreements
 
-- One feature branch + PR per feature. The user reviews and merges; Claude never merges and asks before pushing.
+- One feature branch + PR per feature. The user reviews and merges; Claude never merges. It pushes feature branches and
+  opens PRs without asking (decided 2026-12-28), but asks before anything destructive or costly, or that uses a token.
 - Docs are part of the change: update the relevant README/ADR/`docs/` page in the same PR.
 - New decisions get an ADR (`docs/adr/NNNN-title.md`, next free number, status Proposed until the user accepts).
 - Undecided items go in `docs/open-questions.md`, not into code as silent assumptions.

@@ -1,6 +1,6 @@
 # ADR-0025: Agents with tools over MCP, and tool data held for its holder
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-29), with the amendments in it up to that day
 - **Date:** 2026-12-23
 
 ## Context
@@ -139,7 +139,7 @@ admin who lists one on `allowed_tools` is relying on the server's read-only mode
     holds nothing and goes up at once.
   - **The model's other words:** a decline reason and gap texts aren't held, so after tool data they're replaced
     with fixed wording (`LlmAgentAnswerer.DECLINED_AFTER_TOOL_DATA`, `GAP_AFTER_TOOL_DATA`). The reason and the
-    number of gaps are kept. Proposed: the asker loses the model's description of what's missing.
+    number of gaps are kept. The asker loses the model's description of what's missing.
   - **Hybrid drafts** follow the same rule: after tool data the draft is shown only to the holder whose token read
     it, and if nobody approves it by the deadline, none of it goes up.
 - **Only that holder may review.** The reviewer must be the `fetched_as_user_id` of every call a claim cites.
@@ -254,7 +254,7 @@ As built (`ToolSetupService`):
 - **Workflow:** a version marker, `tool-holds`, keeps cases already running on today's path. New agent answers
   with held claims go through the existing `review()` loop.
 
-### 8. The review, second milestone (amendment 2026-12-24, Proposed)
+### 8. The review, second milestone (amendment 2026-12-24)
 
 The first milestone made tool data safe; this one makes reviewing it quick enough to do. Nothing here lets data up
 that the first milestone would have stopped: every path still ends in a per-claim approve, rewrite or withhold by
@@ -338,7 +338,7 @@ the holder who fetched it, checked again by the workflow.
 - **Group actions inside the workflow:** a new decision shape, a version marker and replay histories, with no extra
   safety, because the service resolves them from stored, immutable evidence.
 
-### 9. Bad evidence: one retry, then leave out the claim (amendment 2026-12-28, Proposed; #15)
+### 9. Bad evidence: one retry, then leave out the claim (amendment 2026-12-28, #15)
 
 Seen live: a broad question made the agent read five outputs, two cut at 16,000 characters; one claim's quote
 didn't match, so the whole answer was thrown away, and the log didn't say why. Decided by the user: retry once, then
