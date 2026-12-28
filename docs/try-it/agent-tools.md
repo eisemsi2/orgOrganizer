@@ -208,7 +208,8 @@ in for several statements.
    but a gap: "N statements withheld by their reviewer", and the bot's answer goes up as declined.
 3. **Don't decide.** Ask with `"timeout": "PT3M"` and leave the review alone. Priya gets a reminder, but it never
    escalates to Maya: she would see data fetched with Priya's token. After about 3 minutes the held statements are
-   withheld and the case closes.
+   withheld and the case closes. The gap reads "… not reviewed before the deadline, so withheld"; asked at the bot
+   itself, the case ends `unanswered`.
 4. **The holder leaves.** Start a review, then end Priya's assignment to the bot (`update node_assignments set
    ends_at = now() where id = '01900000-0000-7000-8000-0000000000d7'`) and decide. The API still answers 202 (the
    request was sent to her), but the workflow refuses the decision and withholds the held statements: only the

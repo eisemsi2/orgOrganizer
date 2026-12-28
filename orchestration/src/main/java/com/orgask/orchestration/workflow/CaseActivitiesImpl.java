@@ -667,7 +667,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
         if (!mayHold || fetchedBy.size() != 1 || holder.isEmpty() || !fetchedBy.contains(holder.get())) {
             String nodeTitle = graph.node(tx, task.assigneeNode()).map(GraphNode::title).orElseThrow();
             HeldDraft draft = new HeldDraft(answer.kind(), answer.text(), claims, toolClaims, nodeTitle, answer.gaps());
-            FinalAnswer withheld = FinalAnswer.perClaim(draft, claimIds, Map.of(), null);
+            FinalAnswer withheld = FinalAnswer.unreviewed(draft, claimIds, FinalAnswer.Unreviewed.NO_REVIEWER);
             UUID finalId = supersede(tx, tenant, task, draftId, withheld, null);
             setState(tx, task.id(), withheld.kind().equals("declined") ? "declined" : "submitted");
             audit(tx, tenant, "system", null, task.assigneeNode(), "response.submitted", "response", finalId,
@@ -943,8 +943,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
             // A partial draft goes up partial, with its gaps (ADR-0024 §5); left-out tool claims are a withheld gap.
             List<Gap> gaps = new ArrayList<>(GapQueries.of(tx, draftId.get()));
             if (!toolIndexes.isEmpty()) {
+                // Nobody decided (#16): say so, rather than "withheld by their reviewer".
                 gaps.add(Gap.of(draft.nodeTitle(), Gap.Reason.WITHHELD, (toolIndexes.size() == 1 ? "1 statement"
-                        : toolIndexes.size() + " statements") + " withheld by their reviewer"));
+                        : toolIndexes.size() + " statements") + " not reviewed before the deadline, so withheld"));
             }
             if (released.claims().isEmpty()) {
                 UUID declinedId = insertResponse(tx, tenant, task, "declined",
@@ -1242,7 +1243,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
             }
             // Tool data nobody reviewed never goes up (ADR-0025 §4): every held claim is withheld.
             FinalAnswer answer = hold.get().toolData()
-                    ? FinalAnswer.perClaim(heldDraft(tx, task, hold.get()), draftClaimIds(tx, hold.get()), Map.of(), null)
+                    ? FinalAnswer.unreviewed(heldDraft(tx, task, hold.get()), draftClaimIds(tx, hold.get()),
+                            FinalAnswer.Unreviewed.DEADLINE)
                     : FinalAnswer.release(heldDraft(tx, task, hold.get()), hold.get().onTimeout());
             UUID finalId = supersede(tx, tenant, task, hold.get().draftId(), answer, null);
             tx.sql("update holds set state = 'released', final_response_id = ?, closed_at = now() where id = ?")
@@ -1462,6 +1464,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
         String status = switch (rootOutcome.kind()) {
             case "answer" -> "answered";
             case "partial" -> "partially_answered";
+            // The org couldn't answer: the node declined, everything was withheld, or time ran out (#16).
+            case "declined", "timed_out" -> "unanswered";
             default -> "failed";
         };
         transactions.runInTenant(new TenantId(tenantId), tx -> {
