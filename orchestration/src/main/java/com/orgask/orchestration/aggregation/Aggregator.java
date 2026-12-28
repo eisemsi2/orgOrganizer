@@ -15,12 +15,15 @@ import java.util.Map;
  */
 public final class Aggregator {
 
+    /** The answer of a node that passed the question on and got nothing back. */
+    private static final String NO_ANSWERS = "No answers.";
+
     public AggregatedAnswer aggregate(List<ChildResult> children) {
         List<ChildResult> answered = children.stream().filter(ChildResult::answered).toList();
 
         StringBuilder text = new StringBuilder();
         if (answered.isEmpty()) {
-            text.append("No answers.");
+            text.append(NO_ANSWERS);
         } else {
             text.append("Answers from %d of %d node%s:".formatted(
                     answered.size(), children.size(), children.size() == 1 ? "" : "s"));
@@ -45,6 +48,7 @@ public final class Aggregator {
     /**
      * What is missing below this node (ADR-0024 §3), in order: every child's own gaps, child by child, then one gap
      * for each child that did not answer ({@code declined} with its reason, {@code timed_out}, {@code failed}).
+     * A child that only passed the question on adds none: the gaps from below already say who didn't answer (#54).
      */
     public static List<Gap> gapsOf(List<ChildResult> children) {
         List<Gap> gaps = new ArrayList<>();
@@ -55,7 +59,7 @@ public final class Aggregator {
             // A child that went up as nothing but withheld statements (ADR-0025 §4) already says so in its own gap.
             boolean reportedAsWithheld = child.gaps().stream()
                     .anyMatch(gap -> gap.reason() == Gap.Reason.WITHHELD && gap.node().equals(child.nodeTitle()));
-            if (!child.answered() && !reportedAsWithheld) {
+            if (!child.answered() && !reportedAsWithheld && !onlyPassedOn(child)) {
                 Gap.Reason reason = switch (child.outcome()) {
                     case "declined" -> Gap.Reason.DECLINED;
                     case "timed_out" -> Gap.Reason.TIMED_OUT;
@@ -68,6 +72,12 @@ public final class Aggregator {
             }
         }
         return gaps;
+    }
+
+    /** Nobody at this child declined: its answer is the roll-up of reports that all left a gap instead. */
+    private static boolean onlyPassedOn(ChildResult child) {
+        return child.outcome().equals("declined") && !child.gaps().isEmpty()
+                && child.answer().filter(NO_ANSWERS::equals).isPresent();
     }
 
     /** A child's claims, unchanged, each deriving from the original and naming the child. */
