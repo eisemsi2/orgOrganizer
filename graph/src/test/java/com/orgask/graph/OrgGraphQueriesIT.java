@@ -67,6 +67,35 @@ class OrgGraphQueriesIT {
         assertThat(otherTenant).isEmpty();
     }
 
+    @Test
+    void aDeactivatedPersonHoldsNothingSoTheirNodeIsVacant() {   // #21, FR-A7
+        TenantId tenant = tenant();
+        UUID maya = Uuid7.generate();
+        UUID sam = Uuid7.generate();
+        UUID graphId = Uuid7.generate();
+        UUID ceo = Uuid7.generate();
+        UUID sales = Uuid7.generate();
+        transactions.runInTenant(tenant, tx -> {
+            user(tx, tenant, maya, "maya");
+            user(tx, tenant, sam, "sam");
+            tx.sql("insert into graphs (id, tenant_id, kind, name) values (?, ?, 'canonical', 'G')")
+                    .params(graphId, tenant.value()).update();
+            node(tx, tenant, graphId, ceo, null, "CEO", "active");
+            node(tx, tenant, graphId, sales, ceo, "VP Sales", "active");
+            assign(tx, tenant, ceo, maya, "holder", "now() - interval '1 day'", null);
+            assign(tx, tenant, sales, sam, "holder", "now() - interval '1 day'", null);
+            // Offboarded, but the assignment wasn't ended (nothing ends it automatically).
+            tx.sql("update users set status = 'deactivated', deactivated_at = now() where id = ?").param(sam).update();
+        });
+
+        transactions.runInTenant(tenant, tx -> {
+            assertThat(graph.currentHolder(tx, sales)).as("sam is deactivated: VP Sales is vacant").isEmpty();
+            assertThat(graph.heldNodes(tx, sam)).isEmpty();
+            assertThat(graph.currentHolder(tx, ceo)).contains(maya);
+            assertThat(graph.heldNodes(tx, maya)).extracting(GraphNode::title).containsExactly("CEO");
+        });
+    }
+
     private static TenantId tenant() {
         TenantId tenant = TenantId.generate();
         JdbcClient.create(dataSource).sql("insert into tenants (id, slug, name) values (?, ?, 'T')")

@@ -13,7 +13,7 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 | FR-A4 | **Charter assistant:** a chat interview (~5 min) drafts the charter, optionally using the owner's docs. | P0 |
 | FR-A5 | Charters are versioned and diffable (**charter-as-code**: YAML/JSON, optional Git sync). Parents can view and comment on children's charters; approval of changes is configurable. | P0 (versioning) / P1 (Git sync) |
 | FR-A6 | Reorgs: move subtrees, merge/split nodes, reassign holders. History is kept so old cases still resolve. | P1 |
-| FR-A7 | Vacant nodes escalate to their parent or a configured fallback. | P0 |
+| FR-A7 | Vacant nodes escalate to their parent or a configured fallback. A node whose holder is deactivated is vacant, even if the assignment wasn't ended (#21). | P0 |
 | FR-A8 | One user may hold multiple nodes. | P0 |
 | FR-A9 | **Projects** are first-class: link nodes and tool sources to a project so cross-cutting questions route correctly. | P0 |
 | FR-A10 | Node templates (charter + tool bindings + evaluation questions) for common roles. | P2 |

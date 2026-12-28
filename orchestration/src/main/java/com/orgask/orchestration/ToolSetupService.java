@@ -216,6 +216,7 @@ public final class ToolSetupService {
         List<Row> rows = tx.sql("""
                         select nt.mcp_server_id, s.name, nt.allowed_tools, nt.label, nt.granted_by, nt.granted_at,
                                nt.granted_by = (select a.user_id from node_assignments a
+                                                join users u on u.id = a.user_id and u.status = 'active'
                                                 where a.node_id = nt.node_id and a.kind = 'holder'
                                                   and a.starts_at <= now() and (a.ends_at is null or a.ends_at > now()))
                                    as active,
