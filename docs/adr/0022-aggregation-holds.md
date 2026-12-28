@@ -125,7 +125,8 @@ can't hold, so its answer is never held.
 A node whose policy can hold gives its children an earlier deadline:
 
 ```
-reserve        = 0                                       if the node can never hold (agent, vacant, origin, empty hold_when)
+reserve        = 0                                       if the node can never hold (agent, vacant, origin, held by
+                                                         the asker (#28), empty hold_when)
                = min(policy.reserve, ¼ of the node's remaining time)   otherwise
 child deadline = node deadline − aggregation margin − reserve
 ```
@@ -145,6 +146,10 @@ child deadline = node deadline − aggregation margin − reserve
   `task-delegated-v0.json` in `WorkflowReplayTest` checks it. Even a case whose `route` ran on the old code and
   whose delegation runs on the new code gets the old deadline, which `getVersion` alone would not ensure. The hold
   step (section 8) is new workflow logic and still needs `getVersion`.
+
+*Amendment 2026-12-28 (#28, Proposed):* a node held by the asker never holds either. In a small org one person often
+holds a node below the one they asked at (FR-A8); holding there made the asker's own question wait for the asker's
+review. They see the conflict in their answer, as at the origin.
 
 ### 5. When nobody decides: `on_timeout`
 

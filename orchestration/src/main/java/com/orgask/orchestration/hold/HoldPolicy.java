@@ -74,10 +74,11 @@ public record HoldPolicy(Set<HoldCondition> holdWhen, Optional<TimeoutAction> on
 
     /**
      * Whether a node can hold at all (ADR-0022 §4): a person must be there to review, so only a human or hybrid node
-     * with a holder, and never the node the question was asked at, whose answer goes straight to the asker.
+     * with a holder, and never the node the question was asked at, whose answer goes straight to the asker. Nor a node
+     * the asker holds (#28): they would review their own question's answer, and see its conflicts in it anyway.
      */
-    public static boolean nodeCanHold(BindingKind binding, boolean hasHolder, boolean origin) {
+    public static boolean nodeCanHold(BindingKind binding, boolean hasHolder, boolean holderIsAsker, boolean origin) {
         boolean personBound = binding == BindingKind.HUMAN || binding == BindingKind.HYBRID;
-        return personBound && hasHolder && !origin;
+        return personBound && hasHolder && !holderIsAsker && !origin;
     }
 }

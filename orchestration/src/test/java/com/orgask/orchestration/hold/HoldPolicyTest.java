@@ -84,17 +84,20 @@ class HoldPolicyTest {
 
     @Test
     void onlyAHumanOrHybridNodeWithAHolderBelowTheOriginCanHold() {
-        assertThat(HoldPolicy.nodeCanHold(BindingKind.HUMAN, true, false)).isTrue();
-        assertThat(HoldPolicy.nodeCanHold(BindingKind.HYBRID, true, false)).isTrue();
+        assertThat(HoldPolicy.nodeCanHold(BindingKind.HUMAN, true, false, false)).isTrue();
+        assertThat(HoldPolicy.nodeCanHold(BindingKind.HYBRID, true, false, false)).isTrue();
     }
 
     @Test
     void theOriginAVacantNodeAndNodesWithoutAPersonNeverHold() {
-        assertThat(HoldPolicy.nodeCanHold(BindingKind.HUMAN, true, true)).as("origin").isFalse();
-        assertThat(HoldPolicy.nodeCanHold(BindingKind.HUMAN, false, false)).as("nobody holds it").isFalse();
+        assertThat(HoldPolicy.nodeCanHold(BindingKind.HUMAN, true, false, true)).as("origin").isFalse();
+        assertThat(HoldPolicy.nodeCanHold(BindingKind.HUMAN, false, false, false)).as("nobody holds it").isFalse();
+        assertThat(HoldPolicy.nodeCanHold(BindingKind.HUMAN, true, true, false))
+                .as("held by the asker, who sees the conflict in their answer (#28)").isFalse();
+        assertThat(HoldPolicy.nodeCanHold(BindingKind.HYBRID, true, true, false)).as("hybrid, held by the asker").isFalse();
         for (BindingKind kind : new BindingKind[] {BindingKind.AGENT, BindingKind.VACANT, BindingKind.INTEGRATION,
                 BindingKind.EXTERNAL_AGENT}) {
-            assertThat(HoldPolicy.nodeCanHold(kind, true, false)).as(kind.name()).isFalse();
+            assertThat(HoldPolicy.nodeCanHold(kind, true, false, false)).as(kind.name()).isFalse();
         }
     }
 }
