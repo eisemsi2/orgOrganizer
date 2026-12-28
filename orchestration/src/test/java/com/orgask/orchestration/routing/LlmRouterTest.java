@@ -255,6 +255,50 @@ class LlmRouterTest {
 
     // ------------------------------------------------------------------ helpers
 
+    // ------------------------------------------------------------------ parts nobody is asked about (ADR-0024 AC14, #48)
+
+    @Test
+    void keepsThePartsItAskedNobodyAboutInTheWordsOfTheQuestion() {
+        assertThat(notAsked("Is checkout ready? Also, who orders the laptops?", List.of("Who orders  the laptops")))
+                .as("case, spaces and punctuation don't matter").containsExactly("Who orders  the laptops");
+    }
+
+    @Test
+    void aPartInOtherWordsCountsButItsTextIsNeverShown() {   // the router has read every charter
+        assertThat(notAsked("Is checkout ready? Also, who orders the laptops?", List.of("The CFO is leaving in May")))
+                .containsExactly("");
+        assertThat(notAsked("Is checkout ready?", List.of("check"))).as("only whole words are a copy").containsExactly("");
+    }
+
+    @Test
+    void ignoresTheWholeQuestionBlanksRepeatsAndAnythingThatIsNoList() {
+        String question = "Is checkout ready? Also, who orders the laptops?";
+
+        assertThat(notAsked(question, List.of(question, " ", "who orders the laptops?", "Who orders the laptops")))
+                .containsExactly("who orders the laptops?");
+        assertThat(notAsked(question, "none")).isEmpty();
+        assertThat(notAsked(question, null)).isEmpty();
+    }
+
+    @Test
+    void theModelIsToldAndRequiredToListWhatItAskedNobodyAbout() {
+        FakeLlmClient model = FakeLlmClient.answering(choice("delegate", List.of(target(backend, "Q?")), "r"));
+
+        router(model).route(context("Q?", BindingKind.HUMAN, 0, 8));
+
+        assertThat(model.lastRequest().instructions()).contains("never drop a part silently");
+        assertThat(model.lastRequest().output().schema().get("required")).asInstanceOf(
+                org.assertj.core.api.InstanceOfAssertFactories.LIST).contains("notAsked");
+    }
+
+    private List<String> notAsked(String question, Object raw) {
+        Map<String, Object> answer = new HashMap<>(choice("delegate", List.of(target(backend, "Ready?")), "r"));
+        answer.put("notAsked", raw);
+        RoutingDecision decision = router(FakeLlmClient.answering(answer))
+                .route(context(question, BindingKind.HUMAN, 0, 8)).decision();
+        return ((RoutingDecision.Delegate) decision).notAsked();
+    }
+
     private static LlmRouter router(FakeLlmClient model) {
         return new LlmRouter(model, MODEL, new RuleBasedRouter());
     }

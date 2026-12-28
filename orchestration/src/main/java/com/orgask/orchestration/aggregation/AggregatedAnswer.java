@@ -2,6 +2,7 @@ package com.orgask.orchestration.aggregation;
 
 import com.orgask.orchestration.ClaimDraft;
 import com.orgask.orchestration.Gap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -26,6 +27,16 @@ public record AggregatedAnswer(String kind, String text, List<ClaimDraft> claims
                         + " but the answer has " + claims.size() + " claims");
             }
         }
+    }
+
+    /** The same answer with this node's own gaps first; a full answer becomes partial (ADR-0024 §3a). */
+    public AggregatedAnswer withOwnGaps(List<Gap> own) {
+        if (own.isEmpty()) {
+            return this;
+        }
+        List<Gap> all = new ArrayList<>(own);
+        all.addAll(gaps);
+        return new AggregatedAnswer(kind.equals("answer") ? "partial" : kind, text, claims, conflicts, all);
     }
 
     /** An answer without gaps. */

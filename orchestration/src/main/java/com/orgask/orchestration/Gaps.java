@@ -20,6 +20,7 @@ public final class Gaps {
      * - Legal declined: not our area
      * - Sales: no answer before the deadline
      * - Billing: failed
+     * - Nobody was asked about: who orders the laptops?
      * - and 3 more
      * </pre>
      */
@@ -31,13 +32,16 @@ public final class Gaps {
         StringBuilder sb = new StringBuilder("Not covered:\n");
         gaps.stream().limit(MAX_SHOWN).map((gap) -> {
             String line = switch (gap.reason()) {
-                case NOT_COVERED -> gap.text().isBlank() ? ": not covered" : ": "+ gap.text();
-                case DECLINED -> gap.text().isBlank() ? " declined" : " declined: " + gap.text();
-                case TIMED_OUT -> ": no answer before the deadline";
-                case FAILED -> ": failed";
-                case WITHHELD -> ": " + gap.text();
+                case NOT_COVERED -> gap.node() + (gap.text().isBlank() ? ": not covered" : ": " + gap.text());
+                case DECLINED -> gap.node() + (gap.text().isBlank() ? " declined" : " declined: " + gap.text());
+                case TIMED_OUT -> gap.node() + ": no answer before the deadline";
+                case FAILED -> gap.node() + ": failed";
+                case WITHHELD -> gap.node() + ": " + gap.text();
+                // Without the node: it passed the rest on, and naming it would read as if it couldn't answer.
+                case NOT_ASKED -> gap.text().isBlank() ? "Nobody was asked about one part of the question"
+                        : "Nobody was asked about: " + gap.text();
             };
-            return "- " + gap.node() + line + "\n";
+            return "- " + line + "\n";
         }).forEach(sb::append);
         if (gaps.size() > MAX_SHOWN) {
             sb.append("- and ").append(gaps.size() - MAX_SHOWN).append(" more");

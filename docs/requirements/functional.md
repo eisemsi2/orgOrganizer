@@ -36,6 +36,7 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 | FR-B12 | **Graceful degradation:** if the routing model is unavailable, misconfigured or returns an invalid choice, routing falls back to deterministic rules and records why; a model never widens what authorization allows. | P0 |
 | FR-B13 | **Answer delivery:** the asker receives the outcome and final answer where they asked; from Slack, as a reply in their DM thread with the bot. Case content is never posted to shared channels. | P0 |
 | FR-B14 | **Aggregation holds:** a node's aggregated answer can be held for review by its owner before it goes up, by a per-node hold policy (tenant default). Conflicts always hold at human-owned nodes other than the origin; the owner approves or writes the answer that goes up; without a decision, a timeout action releases or withholds it ([ADR-0022](../adr/0022-aggregation-holds.md)). | P0 |
+| FR-B15 | **No part of a question is lost silently:** a part that no node was asked about is listed with the answer, in the asker's own words ([ADR-0024 §3a](../adr/0024-partial-answers-and-gaps.md)). | P0 |
 
 ## FR-C: Human-in-the-loop
 

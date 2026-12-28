@@ -150,7 +150,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 RoutingDecision fallback = router.route(prepared.context().withoutCandidates()).decision();
                 decision = withReason(fallback, "no chosen report accepts tasks from this node; " + fallback.reason());
             } else if (accepted.size() < delegate.targets().size()) {
-                decision = new RoutingDecision.Delegate(accepted, delegate.reason() + "; %d refused by authorization"
+                decision = new RoutingDecision.Delegate(accepted, delegate.notAsked(), delegate.reason() + "; %d refused by authorization"
                         .formatted(delegate.targets().size() - accepted.size()));
             }
         }
@@ -185,7 +185,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
 
     private static RoutingDecision withReason(RoutingDecision decision, String reason) {
         return switch (decision) {
-            case RoutingDecision.Delegate d -> new RoutingDecision.Delegate(d.targets(), reason);
+            case RoutingDecision.Delegate d -> new RoutingDecision.Delegate(d.targets(), d.notAsked(), reason);
             case RoutingDecision.AskHuman h -> new RoutingDecision.AskHuman(h.userId(), reason);
             case RoutingDecision.AnswerWithAgent a -> new RoutingDecision.AnswerWithAgent(reason);
             case RoutingDecision.Decline d -> new RoutingDecision.Decline(reason);
@@ -208,6 +208,11 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 children = new ArrayList<>();
                 for (RoutingDecision.Target target : delegate.targets()) {
                     children.add(insertChildTask(tx, tenant, task, target, input.depth() + 1, childDeadline));
+                }
+                if (!delegate.notAsked().isEmpty()) {
+                    // Kept for the merge, which reports each part as a gap of this node (ADR-0024 §3a).
+                    tx.sql("update tasks set routing_decision = jsonb_build_object('not_asked', ?::jsonb) where id = ?")
+                            .params(Json.value(delegate.notAsked()), task.id()).update();
                 }
             }
             case RoutingDecision.AskHuman ask -> {
@@ -1011,15 +1016,15 @@ public final class CaseActivitiesImpl implements CaseActivities {
         TenantId tenant = new TenantId(input.tenantId());
         // 1. Read the children's results, then let go of the transaction: aggregation may call a model.
         record Prepared(Optional<AggregateResult> done, String question, List<ChildResult> children,
-                Optional<ProviderConfig> provider) {}
+                List<Gap> notAsked, Optional<ProviderConfig> provider) {}
         Prepared prepared = transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
             Optional<AggregateResult> existing = aggregated(tx, task, input);
             if (existing.isPresent()) {
-                return new Prepared(existing, null, List.of(), Optional.empty());
+                return new Prepared(existing, null, List.of(), List.of(), Optional.empty());
             }
             setState(tx, task.id(), "aggregating");
-            return new Prepared(Optional.empty(), task.question(), childResults(tx, task.id()),
+            return new Prepared(Optional.empty(), task.question(), childResults(tx, task.id()), notAsked(tx, task.id()),
                     providers.routerProvider(tx));
         });
         if (prepared.done().isPresent()) {
@@ -1027,7 +1032,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
         }
 
         // 2. Aggregate, with no transaction open (ADR-0021).
-        Aggregation aggregation = aggregators.aggregate(prepared.provider(), prepared.question(), prepared.children());
+        Aggregation aggregation = aggregators.aggregate(prepared.provider(), prepared.question(), prepared.children())
+                .withOwnGaps(prepared.notAsked());
         AggregatedAnswer aggregated = aggregation.answer();
 
         // 3. Store, unless a retry of this activity got there first.
@@ -1062,6 +1068,21 @@ public final class CaseActivitiesImpl implements CaseActivities {
             audit(tx, tenant, "system", null, task.assigneeNode(), "response.submitted", "response", responseId, details);
             return AggregateResult.wentUp(new TaskOutcome(task.id(), aggregated.kind(), responseId));
         });
+    }
+
+    /** The parts of the question this node's router asked nobody about, as gaps of this node (ADR-0024 §3a). */
+    private static List<Gap> notAsked(JdbcClient tx, UUID taskId) {
+        return tx.sql("""
+                        select n.title, part.text
+                        from tasks t
+                        join nodes n on n.id = t.assignee_node_id
+                        cross join lateral jsonb_array_elements_text(t.routing_decision -> 'not_asked')
+                                with ordinality as part (text, position)
+                        where t.id = ?
+                        order by part.position""")
+                .param(taskId)
+                .query((rs, row) -> Gap.of(rs.getString("title"), Gap.Reason.NOT_ASKED, rs.getString("text")))
+                .list();
     }
 
     /** What an earlier attempt already stored: the answer that went up, or the hold it is waiting in. */

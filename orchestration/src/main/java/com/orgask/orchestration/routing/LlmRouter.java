@@ -12,6 +12,7 @@ import com.orgask.llm.LlmResult;
 import com.orgask.llm.OutputSchema;
 import com.orgask.llm.ReasoningEffort;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -48,6 +49,9 @@ public final class LlmRouter implements Router {
             answer part of the question; do not ask everyone by default. For each report, write a self-contained \
             sub-question tailored to its charter: ask only for what that report can answer, keep the asker's intent, \
             and do not add information the report does not need.
+            If the question asks several separate things and you ask no report about one of them, copy that part word \
+            for word from the question into notAsked. It is shown to the asker as not asked, so never drop a part \
+            silently. Leave notAsked empty when every part goes to some report.
             - ask_holder: the person holding this node should answer it themselves.
             - answer_with_agent: this node's AI agent answers from its charter.
             - decline: nobody here can answer; say why.
@@ -114,7 +118,7 @@ public final class LlmRouter implements Router {
         RoutingDecision decision = ruled.decision();
         String reason = why + "; " + decision.reason();
         RoutingDecision explained = switch (decision) {
-            case RoutingDecision.Delegate d -> new RoutingDecision.Delegate(d.targets(), reason);
+            case RoutingDecision.Delegate d -> new RoutingDecision.Delegate(d.targets(), d.notAsked(), reason);
             case RoutingDecision.AskHuman h -> new RoutingDecision.AskHuman(h.userId(), reason);
             case RoutingDecision.AnswerWithAgent a -> new RoutingDecision.AnswerWithAgent(reason);
             case RoutingDecision.Decline d -> new RoutingDecision.Decline(reason);
@@ -150,10 +154,13 @@ public final class LlmRouter implements Router {
         Map<String, Object> target = strictObject(Map.of(
                 "nodeId", Map.of("type", "string", "enum", candidateIds),
                 "question", Map.of("type", "string")));
-        return new OutputSchema("routing_decision", strictObject(Map.of(
-                "action", Map.of("type", "string", "enum", List.copyOf(allowed)),
-                "targets", Map.of("type", "array", "items", target),
-                "reason", Map.of("type", "string"))));
+        // In this order: a model writes the fields as listed, and what it asked nobody about comes after whom it asks.
+        Map<String, Object> decision = new LinkedHashMap<>();
+        decision.put("action", Map.of("type", "string", "enum", List.copyOf(allowed)));
+        decision.put("targets", Map.of("type", "array", "items", target));
+        decision.put("reason", Map.of("type", "string"));
+        decision.put("notAsked", Map.of("type", "array", "items", Map.of("type", "string")));
+        return new OutputSchema("routing_decision", strictObject(decision));
     }
 
     // ------------------------------------------------------------------ validating the answer
@@ -169,14 +176,14 @@ public final class LlmRouter implements Router {
                 ? "LLM router: " + text.strip()
                 : "LLM router: no reason given";
         return switch (action) {
-            case DELEGATE -> delegate(context, json.get("targets"), reason);
+            case DELEGATE -> delegate(context, json.get("targets"), json.get("notAsked"), reason);
             case ASK_HOLDER -> new RoutingDecision.AskHuman(context.holder().orElseThrow(), reason);
             case ANSWER_WITH_AGENT -> new RoutingDecision.AnswerWithAgent(reason);
             default -> new RoutingDecision.Decline(reason);
         };
     }
 
-    private static RoutingDecision delegate(RoutingContext context, Object rawTargets, String reason) {
+    private static RoutingDecision delegate(RoutingContext context, Object rawTargets, Object rawNotAsked, String reason) {
         if (!(rawTargets instanceof List<?> targets)) {
             throw new Rejected("targets is not a list");
         }
@@ -210,7 +217,31 @@ public final class LlmRouter implements Router {
         if (overFanOut > 0) {
             reason += " (capped at the fan-out limit of %d; %d not asked)".formatted(context.maxFanOut(), overFanOut);
         }
-        return new RoutingDecision.Delegate(accepted, reason);
+        return new RoutingDecision.Delegate(accepted, notAsked(rawNotAsked, context.question()), reason);
+    }
+
+    /**
+     * The parts nobody is asked about (ADR-0024 §3a). They reach the asker, and the model has read every report's
+     * charter, so only words copied from the question are kept: anything else becomes a blank part, which still counts.
+     */
+    private static List<String> notAsked(Object raw, String question) {
+        if (!(raw instanceof List<?> parts)) {
+            return List.of();
+        }
+        String whole = words(question);
+        Map<String, String> kept = new LinkedHashMap<>();
+        for (Object part : parts) {
+            if (part instanceof String text && !words(text).isBlank() && !words(text).equals(whole)) {
+                boolean copied = whole.contains(words(text));
+                kept.putIfAbsent(copied ? words(text) : "", copied ? text.strip() : "");
+            }
+        }
+        return List.copyOf(kept.values());
+    }
+
+    /** Lower-case words with one space around each, so that only whole words match and punctuation doesn't matter. */
+    private static String words(String text) {
+        return " " + text.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").strip() + " ";
     }
 
     private static String subQuestion(Object raw, String original) {

@@ -27,7 +27,8 @@ select pg_temp.respond('partial', 'partial', $j$[
     {"node": "Frontend lead", "reason": "not_covered", "text": "the accessibility review outcome"},
     {"node": "Legal", "reason": "declined", "text": "not our area"},
     {"node": "Sales", "reason": "timed_out", "text": ""},
-    {"node": "Billing", "reason": "failed", "text": ""}]$j$);
+    {"node": "Billing", "reason": "failed", "text": ""},
+    {"node": "VP Engineering", "reason": "not_asked", "text": "who orders the laptops?"}]$j$);
 select pg_temp.respond('nobody', 'declined', '[{"node": "Sales", "reason": "timed_out", "text": ""}]');
 select pg_temp.respond('declined_plain', 'declined', '[]');
 select pg_temp.respond('at_limit', 'partial',
