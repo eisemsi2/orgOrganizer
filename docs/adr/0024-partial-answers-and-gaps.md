@@ -82,9 +82,13 @@ Gaps used to come only from nodes that were asked. When a question had two parts
 other vanished, and the answer looked complete.
 
 - **The router says what it left out.** Its output gains `notAsked`: the parts of the question it asks no report about.
-- **Code accepts only a copy.** A part must appear word for word in the question (ignoring case, spaces and
-  punctuation). The router sees every report's charter, and a gap reaches the asker, so its own words are never shown:
-  a part that isn't a copy becomes a gap without text. The whole question is no part: someone was asked about it.
+- **Only the asker's own words are shown.** Routers read their reports' charters, and a gap reaches the asker. So code
+  finds the part in the question the *asker* wrote (ignoring case, spaces and punctuation) and shows that piece of it,
+  never the model's text. Below the origin, the question a node gets was itself written by a router, so a part that is
+  only in there, or in no question, becomes a gap without text.
+- **"Nobody" must be true.** The whole question is no part, nor is a part that is in a chosen report's sub-question. When
+  answers are merged, a part one child left out is dropped if another child was asked about it and didn't leave it out
+  too. *Limit:* a part without text can't be compared, so it stays, even if another branch did answer it.
 - **It becomes a gap** of the routing node, first in its list, with the new reason `not_asked` (V19), shown as "Nobody
   was asked about: …". It isn't `not_covered`, which would say that this node's holder or agent couldn't answer.
 - **Stored** in `tasks.routing_decision.not_asked`, so a retry of the merge finds it.
@@ -237,9 +241,12 @@ Database:
 
 Parts nobody was asked about (#48):
 14. **Given** a router that lists a part copied from the question in `notAsked`, **then** the decision keeps it.
-    **Given** a part in other words, **then** its text is dropped but the part still counts. **Given** the whole
-    question, a blank or a repeated part, **then** it is ignored.
+    **Given** a part that isn't in the asker's question, also one copied from a router's sub-question, **then** its text
+    is dropped but the part still counts. **Given** the whole question, a blank or repeated part, or one that a chosen
+    report is asked about, **then** it is ignored.
 15. **Given** such a part and answers to the rest, **then** the node's answer is `partial`, its first gap is
     `{node, reason: not_asked, text: the part}`, and it reaches the asker from any level.
 16. **Given** nobody answered the rest either, **then** the answer stays `declined` and the gap is still listed.
 17. **Given** a router that lists nothing, or the rules, **then** nothing changes.
+18. **Given** two children asked the same two-part question that each leave out what the other answers, **then** neither
+    part is a gap. **Given** both leave out the same part, **then** it is listed once.

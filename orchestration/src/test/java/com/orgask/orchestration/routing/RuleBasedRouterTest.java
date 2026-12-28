@@ -86,7 +86,8 @@ class RuleBasedRouterTest {
 
     private static RoutingContext context(List<GraphNode> candidates, int depth, int maxDepth, int maxFanOut,
             NodeBinding binding, Optional<UUID> holder) {
-        return new RoutingContext("Q?", node("self"), binding, holder, candidates, depth, maxDepth, maxFanOut, ASKER, Map.of());
+        return new RoutingContext("Q?", "Q?", node("self"), binding, holder, candidates, depth, maxDepth, maxFanOut, ASKER,
+                Map.of());
     }
 
     private RoutingDecision route(RoutingContext context) {

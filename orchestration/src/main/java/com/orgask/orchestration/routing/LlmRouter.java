@@ -11,6 +11,7 @@ import com.orgask.llm.LlmRequest;
 import com.orgask.llm.LlmResult;
 import com.orgask.llm.OutputSchema;
 import com.orgask.llm.ReasoningEffort;
+import com.orgask.orchestration.QuestionPart;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -217,31 +218,33 @@ public final class LlmRouter implements Router {
         if (overFanOut > 0) {
             reason += " (capped at the fan-out limit of %d; %d not asked)".formatted(context.maxFanOut(), overFanOut);
         }
-        return new RoutingDecision.Delegate(accepted, notAsked(rawNotAsked, context.question()), reason);
+        return new RoutingDecision.Delegate(accepted, notAsked(rawNotAsked, context, accepted), reason);
     }
 
     /**
-     * The parts nobody is asked about (ADR-0024 §3a). They reach the asker, and the model has read every report's
-     * charter, so only words copied from the question are kept: anything else becomes a blank part, which still counts.
+     * The parts nobody is asked about (ADR-0024 §3a). They reach the asker, and routers have read their reports'
+     * charters, so only the asker's own words are kept: anything else becomes a blank part, which still counts. Below
+     * the origin even {@code context.question()} was written by a router.
      */
-    private static List<String> notAsked(Object raw, String question) {
+    private static List<String> notAsked(Object raw, RoutingContext context, List<RoutingDecision.Target> asked) {
         if (!(raw instanceof List<?> parts)) {
             return List.of();
         }
-        String whole = words(question);
-        Map<String, String> kept = new LinkedHashMap<>();
+        List<String> kept = new ArrayList<>();
         for (Object part : parts) {
-            if (part instanceof String text && !words(text).isBlank() && !words(text).equals(whole)) {
-                boolean copied = whole.contains(words(text));
-                kept.putIfAbsent(copied ? words(text) : "", copied ? text.strip() : "");
+            if (!(part instanceof String text) || !text.codePoints().anyMatch(Character::isLetterOrDigit)
+                    || QuestionPart.copiedFrom(text, context.question()).isPresent()
+                    || asked.stream().anyMatch(target -> QuestionPart.copiedFrom(target.question(), text).isPresent())) {
+                continue;   // no part, the whole question, or a report is asked about it after all
+            }
+            String shown = QuestionPart.copiedFrom(context.originalQuestion(), text).orElse("");
+            boolean repeated = kept.contains(shown)
+                    || kept.stream().anyMatch(earlier -> QuestionPart.copiedFrom(earlier, shown).isPresent());
+            if (!repeated) {
+                kept.add(shown);
             }
         }
-        return List.copyOf(kept.values());
-    }
-
-    /** Lower-case words with one space around each, so that only whole words match and punctuation doesn't matter. */
-    private static String words(String text) {
-        return " " + text.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").strip() + " ";
+        return List.copyOf(kept);
     }
 
     private static String subQuestion(Object raw, String original) {

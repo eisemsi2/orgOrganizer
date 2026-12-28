@@ -192,6 +192,46 @@ class AggregatorTest {
     }
 
     /** A node whose own answer is the roll-up of its reports. */
+    @Test
+    void aPartAnotherChildWasAskedAboutIsNotReportedAsAskedOfNobody() {   // ADR-0024 AC18, #48
+        String both = "Is checkout ready? Also, who orders the laptops?";
+        Gap laptops = new Gap("VP Engineering", Reason.NOT_ASKED, "who orders the laptops?");
+        Gap checkout = new Gap("VP Operations", Reason.NOT_ASKED, "Is checkout ready?");
+
+        assertThat(gapsOf(partial("VP Engineering", "Ready.", laptops).asked(both),
+                partial("VP Operations", "Olga does.", checkout).asked(both))).as("each covers the other").isEmpty();
+        assertThat(gapsOf(partial("VP Engineering", "Ready.", laptops).asked(both),
+                answered("VP Sales", "Sold.").asked("What did we sell?"))).as("nobody else was asked").containsExactly(laptops);
+    }
+
+    @Test
+    void aPartEveryChildLeftOutIsReportedOnce() {
+        String both = "Is checkout ready? Also, who orders the laptops?";
+        Gap first = new Gap("VP Engineering", Reason.NOT_ASKED, "who orders the laptops?");
+        Gap second = new Gap("VP Operations", Reason.NOT_ASKED, "who orders the laptops");
+        Gap unnamed = new Gap("VP Operations", Reason.NOT_ASKED, "");
+
+        assertThat(gapsOf(partial("VP Engineering", "Ready.", first).asked(both),
+                partial("VP Operations", "Ready.", second).asked(both))).containsExactly(first);
+        assertThat(gapsOf(partial("VP Engineering", "Ready.", first).asked(both),
+                partial("VP Operations", "Ready.", unnamed).asked(both)))
+                .as("a part without text may be the same one, so nothing is dropped").containsExactly(first, unnamed);
+    }
+
+    @Test
+    void aPartWhoseOtherReportGaveNoAnswerIsThatReportsGap() {
+        String both = "Is checkout ready? Also, who orders the laptops?";
+        Gap laptops = new Gap("VP Engineering", Reason.NOT_ASKED, "who orders the laptops?");
+
+        assertThat(gapsOf(partial("VP Engineering", "Ready.", laptops).asked(both),
+                new ChildResult("VP Operations", "timed_out", Optional.empty(), List.of()).asked(both)))
+                .containsExactly(new Gap("VP Operations", Reason.TIMED_OUT, ""));
+    }
+
+    private static List<Gap> gapsOf(ChildResult... children) {
+        return Aggregator.gapsOf(List.of(children));
+    }
+
     private static ChildResult passedOn(String title, AggregatedAnswer rolledUp) {
         return new ChildResult(title, rolledUp.kind(), Optional.of(rolledUp.text()), List.of(), rolledUp.gaps());
     }

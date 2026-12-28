@@ -11,6 +11,7 @@ import java.util.UUID;
 /**
  * Everything the router may look at for one task.
  *
+ * @param originalQuestion what the asker asked; below the origin, {@code question} is what a router made of it
  * @param candidates nodes this task may delegate to, already excluding nodes on the task's path (cycle guard)
  * @param holder     the user holding {@code node} now
  * @param asker      the user who opened the case
@@ -18,6 +19,7 @@ import java.util.UUID;
  */
 public record RoutingContext(
         String question,
+        String originalQuestion,
         GraphNode node,
         NodeBinding binding,
         Optional<UUID> holder,
@@ -30,6 +32,7 @@ public record RoutingContext(
 
     public RoutingContext {
         Objects.requireNonNull(question, "question");
+        Objects.requireNonNull(originalQuestion, "originalQuestion");
         Objects.requireNonNull(node, "node");
         Objects.requireNonNull(binding, "binding");
         Objects.requireNonNull(holder, "holder");
@@ -45,7 +48,8 @@ public record RoutingContext(
 
     /** The same context without candidates: the node must handle the question itself. */
     public RoutingContext withoutCandidates() {
-        return new RoutingContext(question, node, binding, holder, List.of(), depth, maxDepth, maxFanOut, asker, charters);
+        return new RoutingContext(question, originalQuestion, node, binding, holder, List.of(), depth, maxDepth, maxFanOut,
+                asker, charters);
     }
 
     public boolean isRoot() {

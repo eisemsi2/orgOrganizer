@@ -260,7 +260,7 @@ class LlmRouterTest {
     @Test
     void keepsThePartsItAskedNobodyAboutInTheWordsOfTheQuestion() {
         assertThat(notAsked("Is checkout ready? Also, who orders the laptops?", List.of("Who orders  the laptops")))
-                .as("case, spaces and punctuation don't matter").containsExactly("Who orders  the laptops");
+                .as("cut out of the question, not what the model wrote").containsExactly("who orders the laptops");
     }
 
     @Test
@@ -268,6 +268,27 @@ class LlmRouterTest {
         assertThat(notAsked("Is checkout ready? Also, who orders the laptops?", List.of("The CFO is leaving in May")))
                 .containsExactly("");
         assertThat(notAsked("Is checkout ready?", List.of("check"))).as("only whole words are a copy").containsExactly("");
+    }
+
+    @Test
+    void belowTheOriginOnlyTheAskersOwnWordsAreShown() {   // the question there was written by a router that read charters
+        String asked = "Is checkout ready? Also, who orders the laptops?";
+        String passedOn = "Is checkout ready? Also, who covers for the CFO who leaves in May?";
+
+        assertThat(notAsked(asked, passedOn, "Ready?", List.of("who covers for the CFO who leaves in May?")))
+                .containsExactly("");
+        assertThat(notAsked(asked, "Tell me who orders the laptops, and whether checkout is ready.", "Ready?",
+                List.of("who orders the laptops"))).containsExactly("who orders the laptops");
+    }
+
+    @Test
+    void aPartThatAReportIsAskedAboutAfterAllIsNotListed() {
+        String question = "Is checkout ready? Also, who orders the laptops?";
+
+        assertThat(notAsked(question, question, "Ready? And who orders the laptops?", List.of("who orders the laptops?")))
+                .isEmpty();
+        assertThat(notAsked(question, question, " ", List.of("who orders the laptops?")))
+                .as("a blank sub-question becomes the whole question").isEmpty();
     }
 
     @Test
@@ -292,10 +313,16 @@ class LlmRouterTest {
     }
 
     private List<String> notAsked(String question, Object raw) {
-        Map<String, Object> answer = new HashMap<>(choice("delegate", List.of(target(backend, "Ready?")), "r"));
+        return notAsked(question, question, "Ready?", raw);
+    }
+
+    private List<String> notAsked(String original, String question, String subQuestion, Object raw) {
+        Map<String, Object> answer = new HashMap<>(choice("delegate", List.of(target(backend, subQuestion)), "r"));
         answer.put("notAsked", raw);
-        RoutingDecision decision = router(FakeLlmClient.answering(answer))
-                .route(context(question, BindingKind.HUMAN, 0, 8)).decision();
+        RoutingContext context = new RoutingContext(question, original, self, new NodeBinding(BindingKind.HUMAN, 0,
+                Optional.empty(), Optional.empty(), Optional.empty()), Optional.of(HOLDER), List.of(backend, frontend, qa),
+                1, 4, 8, ASKER, charters);
+        RoutingDecision decision = router(FakeLlmClient.answering(answer)).route(context).decision();
         return ((RoutingDecision.Delegate) decision).notAsked();
     }
 
@@ -308,7 +335,7 @@ class LlmRouterTest {
     }
 
     private RoutingContext context(String question, BindingKind kind, int depth, int maxFanOut, Optional<UUID> holder) {
-        return new RoutingContext(question, self, new NodeBinding(kind, 0, Optional.empty(), Optional.empty(),
+        return new RoutingContext(question, question, self, new NodeBinding(kind, 0, Optional.empty(), Optional.empty(),
                 Optional.empty()), holder, List.of(backend, frontend, qa), depth, 4, maxFanOut, ASKER, charters);
     }
 

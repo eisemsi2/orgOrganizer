@@ -34,7 +34,7 @@ class GapsTest {
                 - Billing: failed
                 - Backend bot: 2 statements withheld by their reviewer
                 - Nobody was asked about: who orders the laptops?
-                - Nobody was asked about one part of the question""");
+                - Nobody was asked about part of the question""");
     }
 
     @Test

@@ -179,8 +179,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
         for (GraphNode candidate : candidates) {
             graph.charterSummary(tx, candidate.id()).ifPresent(summary -> charters.put(candidate.id(), summary));
         }
-        return new RoutingContext(task.question(), node, graph.binding(tx, node.id()), graph.currentHolder(tx, node.id()),
-                candidates, input.depth(), input.limits().maxDepth(), input.limits().maxFanOut(), task.asker(), charters);
+        return new RoutingContext(task.question(), task.originalQuestion(), node, graph.binding(tx, node.id()),
+                graph.currentHolder(tx, node.id()), candidates, input.depth(), input.limits().maxDepth(),
+                input.limits().maxFanOut(), task.asker(), charters);
     }
 
     private static RoutingDecision withReason(RoutingDecision decision, String reason) {
@@ -1433,9 +1434,10 @@ public final class CaseActivitiesImpl implements CaseActivities {
     }
 
     private List<ChildResult> childResults(JdbcClient tx, UUID taskId) {
-        record Child(UUID taskId, String title, String state, String reason, UUID responseId, String kind, String answer) {}
+        record Child(UUID taskId, String title, String question, String state, String reason, UUID responseId, String kind,
+                String answer) {}
         List<Child> children = tx.sql("""
-                        select t.id, n.title, t.state, t.routing_decision ->> 'reason' as reason,
+                        select t.id, n.title, t.question, t.state, t.routing_decision ->> 'reason' as reason,
                                r.id as response_id, r.kind, r.answer
                         from tasks t
                         join nodes n on n.id = t.assignee_node_id
@@ -1444,9 +1446,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
                         order by t.created_at, t.id
                         """)
                 .param(taskId)
-                .query((rs, row) -> new Child(rs.getObject("id", UUID.class), rs.getString("title"), rs.getString("state"),
-                        rs.getString("reason"), rs.getObject("response_id", UUID.class), rs.getString("kind"),
-                        rs.getString("answer")))
+                .query((rs, row) -> new Child(rs.getObject("id", UUID.class), rs.getString("title"),
+                        rs.getString("question"), rs.getString("state"), rs.getString("reason"),
+                        rs.getObject("response_id", UUID.class), rs.getString("kind"), rs.getString("answer")))
                 .list();
 
         List<UUID> responseIds = children.stream().map(Child::responseId).filter(Objects::nonNull).toList();
@@ -1474,14 +1476,15 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 Map<UUID, Set<UUID>> ownOrigins = new HashMap<>();
                 own.forEach(claim -> ownOrigins.put(claim.id(), origins.getOrDefault(claim.id(), Set.of())));
                 return new ChildResult(child.title(), child.kind(), Optional.of(child.answer()), own,
-                        gaps.getOrDefault(child.responseId(), List.of()), ownOrigins);
+                        gaps.getOrDefault(child.responseId(), List.of()), ownOrigins, child.question());
             }
             String outcome = switch (child.state()) {
                 case "declined" -> "declined";
                 case "cancelled" -> "failed";
                 default -> "timed_out";
             };
-            return new ChildResult(child.title(), outcome, Optional.ofNullable(child.reason()), List.of());
+            return new ChildResult(child.title(), outcome, Optional.ofNullable(child.reason()), List.of())
+                    .asked(child.question());
         }).toList();
     }
 
@@ -1550,8 +1553,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
 
     // ------------------------------------------------------------------ helpers
 
-    private record Task(UUID id, UUID caseId, UUID graphId, UUID assigneeNode, String question, UUID asker,
-            String routingAction, String routingReason, long slaMillis) {
+    /** @param originalQuestion the question of the case, as the asker wrote it */
+    private record Task(UUID id, UUID caseId, UUID graphId, UUID assigneeNode, String question, String originalQuestion,
+            UUID asker, String routingAction, String routingReason, long slaMillis) {
 
         boolean routed() {
             return routingAction != null;
@@ -1561,7 +1565,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
     private record RoutingInput(Task task, RoutingContext context, Optional<ProviderConfig> routerProvider) {}
 
     private static final String TASK_QUERY = """
-            select t.id, t.case_id, t.graph_id, t.assignee_node_id, t.question, c.asker_user_id,
+            select t.id, t.case_id, t.graph_id, t.assignee_node_id, t.question, c.question as original_question,
+                   c.asker_user_id,
                    t.routing_decision ->> 'action' as action, t.routing_decision ->> 'reason' as reason,
                    coalesce((t.routing_decision ->> 'sla_ms')::bigint, 0) as sla_ms
             from tasks t join cases c on c.id = t.case_id
@@ -1581,8 +1586,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
     private static Task mapTask(ResultSet rs, int row) throws SQLException {
         return new Task(rs.getObject("id", UUID.class), rs.getObject("case_id", UUID.class),
                 rs.getObject("graph_id", UUID.class), rs.getObject("assignee_node_id", UUID.class),
-                rs.getString("question"), rs.getObject("asker_user_id", UUID.class), rs.getString("action"),
-                rs.getString("reason"), rs.getLong("sla_ms"));
+                rs.getString("question"), rs.getString("original_question"), rs.getObject("asker_user_id", UUID.class),
+                rs.getString("action"), rs.getString("reason"), rs.getLong("sla_ms"));
     }
 
     private static Optional<TaskOutcome> submittedOutcome(JdbcClient tx, UUID taskId) {

@@ -38,7 +38,7 @@ public final class Gaps {
                 case FAILED -> gap.node() + ": failed";
                 case WITHHELD -> gap.node() + ": " + gap.text();
                 // Without the node: it passed the rest on, and naming it would read as if it couldn't answer.
-                case NOT_ASKED -> gap.text().isBlank() ? "Nobody was asked about one part of the question"
+                case NOT_ASKED -> gap.text().isBlank() ? "Nobody was asked about part of the question"
                         : "Nobody was asked about: " + gap.text();
             };
             return "- " + line + "\n";

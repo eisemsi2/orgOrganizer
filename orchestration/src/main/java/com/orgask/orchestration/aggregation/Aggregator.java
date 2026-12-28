@@ -2,6 +2,7 @@ package com.orgask.orchestration.aggregation;
 
 import com.orgask.orchestration.ClaimDraft;
 import com.orgask.orchestration.Gap;
+import com.orgask.orchestration.QuestionPart;
 import com.orgask.orchestration.StoredClaim;
 import java.util.ArrayList;
 import java.util.List;
@@ -49,11 +50,16 @@ public final class Aggregator {
      * What is missing below this node (ADR-0024 §3), in order: every child's own gaps, child by child, then one gap
      * for each child that did not answer ({@code declined} with its reason, {@code timed_out}, {@code failed}).
      * A child that only passed the question on adds none: the gaps from below already say who didn't answer (#54).
+     * A part one child asked nobody about is no gap if another child was asked about it.
      */
     public static List<Gap> gapsOf(List<ChildResult> children) {
         List<Gap> gaps = new ArrayList<>();
         for (ChildResult child : children) {
-            gaps.addAll(child.gaps());
+            for (Gap gap : child.gaps()) {
+                if (gap.reason() != Gap.Reason.NOT_ASKED || !covers(gaps, gap.text()) && !askedElsewhere(gap, child, children)) {
+                    gaps.add(gap);
+                }
+            }
         }
         for (ChildResult child : children) {
             // A child that went up as nothing but withheld statements (ADR-0025 §4) already says so in its own gap.
@@ -72,6 +78,24 @@ public final class Aggregator {
             }
         }
         return gaps;
+    }
+
+    /** Another child was asked about this part and didn't leave it out as well (ADR-0024 §3a): then somebody was asked. */
+    private static boolean askedElsewhere(Gap part, ChildResult from, List<ChildResult> children) {
+        return children.stream().filter(child -> child != from).anyMatch(child ->
+                QuestionPart.copiedFrom(child.question(), part.text()).isPresent() && !mayCover(child.gaps(), part.text()));
+    }
+
+    /** Whether a part already listed as not asked contains this one. */
+    private static boolean covers(List<Gap> gaps, String part) {
+        return gaps.stream().anyMatch(gap -> gap.reason() == Gap.Reason.NOT_ASKED
+                && QuestionPart.copiedFrom(gap.text(), part).isPresent());
+    }
+
+    /** The same, but a part listed without its text may be this one. */
+    private static boolean mayCover(List<Gap> gaps, String part) {
+        return covers(gaps, part)
+                || gaps.stream().anyMatch(gap -> gap.reason() == Gap.Reason.NOT_ASKED && gap.text().isBlank());
     }
 
     /** Nobody at this child declined: its answer is the roll-up of reports that all left a gap instead. */

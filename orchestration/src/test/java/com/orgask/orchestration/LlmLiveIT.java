@@ -76,7 +76,8 @@ class LlmLiveIT {
         GraphNode backend = node("Backend lead");
         GraphNode frontend = node("Frontend lead");
         GraphNode recruiting = node("Engineering recruiter");
-        RoutingContext context = new RoutingContext("Are the payment APIs ready for Friday's launch?", vp,
+        RoutingContext context = new RoutingContext("Are the payment APIs ready for Friday's launch?",
+                "Are the payment APIs ready for Friday's launch?", vp,
                 new NodeBinding(BindingKind.HUMAN, 0, Optional.empty(), Optional.empty(), Optional.empty()),
                 Optional.of(UUID.randomUUID()), List.of(backend, frontend, recruiting), 0, 4, 8, UUID.randomUUID(),
                 Map.of(vp.id(), "Runs engineering: delivery, architecture, hiring.",
