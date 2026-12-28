@@ -534,6 +534,16 @@ class LlmAgentAnswererToolsTest {
     }
 
     @Test
+    void anAgentWithToolsIsToldToAnswerOnlyWhatWasAsked() {   // #29
+        FakeLlmClient model = FakeLlmClient.answering(answer(List.of()));
+        model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+        answerer(model).answer(request(List.of(ACCESS)));
+
+        assertThat(model.lastRequest().instructions()).containsIgnoringCase("answer only what the question asks");
+    }
+
+    @Test
     void citingACallThatDoesNotExistOrWasRefusedIsInvalid() {
         FakeLlmClient unknown = FakeLlmClient.answering(answer(List.of(cited("X.", "internal", 7, "Card"))));
         unknown.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));

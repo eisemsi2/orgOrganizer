@@ -90,6 +90,91 @@ class LlmAggregatorTest {
         assertThat(model.lastRequest().output().schema().toString()).contains("confidence");
     }
 
+    // ------------------------------------------------------------------ #29: what answers the question comes first
+
+    @Test
+    void theModelIsToldToMarkTheClaimsThatAnswerTheQuestion() {
+        FakeLlmClient model = FakeLlmClient.answering(coveringAll());
+
+        aggregator(model).aggregate(QUESTION, List.of(frontend, backend));
+
+        assertThat(model.lastRequest().instructions()).contains("answers_question");
+        assertThat(model.lastRequest().output().schema().toString()).contains("answers_question");
+    }
+
+    @Test
+    void claimsThatDontAnswerTheQuestionComeLastUnderAlsoSaidAndAreKept() {
+        FakeLlmClient model = FakeLlmClient.answering(merged(
+                List.of(aside("Alice is primary on-call.", "c3"),
+                        cited("The checkout UI and the payment API are ready.", "c1", "c2")),
+                List.of()));
+
+        AggregatedAnswer answer = aggregator(model).aggregate(QUESTION, List.of(frontend, backend)).answer();
+
+        assertThat(answer.text()).isEqualTo("""
+                - The checkout UI and the payment API are ready. (Frontend lead; Backend on-call bot)
+
+                Also said (1):
+                - Alice is primary on-call. (Backend on-call bot)""");
+        assertThat(answer.claims()).extracting(ClaimDraft::text).as("stored too, in the order shown")
+                .containsExactly("The checkout UI and the payment API are ready.", "Alice is primary on-call.");
+    }
+
+    @Test
+    void whenNoClaimAnswersTheQuestionAllAreListedWithoutAnAlsoSaid() {
+        FakeLlmClient model = FakeLlmClient.answering(merged(
+                List.of(aside("The checkout UI and the payment API are ready.", "c1", "c2"),
+                        aside("Alice is primary on-call.", "c3")),
+                List.of()));
+
+        AggregatedAnswer answer = aggregator(model).aggregate(QUESTION, List.of(frontend, backend)).answer();
+
+        assertThat(answer.text()).doesNotContain("Also said").startsWith("- The checkout UI");
+    }
+
+    @Test
+    void eachMergedClaimRemembersWhetherItAnswersTheQuestion() {   // #29, review finding: the parent needs it
+        FakeLlmClient model = FakeLlmClient.answering(merged(
+                List.of(aside("Alice is primary on-call.", "c3"),
+                        cited("The checkout UI and the payment API are ready.", "c1", "c2")),
+                List.of()));
+
+        AggregatedAnswer answer = aggregator(model).aggregate(QUESTION, List.of(frontend, backend)).answer();
+
+        assertThat(answer.claims()).extracting(ClaimDraft::answersQuestion).containsExactly(true, false);
+    }
+
+    @Test
+    void aChildsAsideClaimIsMarkedForTheModelOneLevelUp() {   // #29, review finding
+        StoredClaim ready = claim("The checkout UI is ready", SensitivityLabel.INTERNAL, List.of());
+        StoredClaim friday = new StoredClaim(UUID.randomUUID(), "QA runs on Fridays", SensitivityLabel.INTERNAL,
+                List.of(), false);
+        FakeLlmClient model = FakeLlmClient.answering(merged(
+                List.of(cited("Ready.", "c1", "c2"), cited("QA runs on Fridays.", "c3")), List.of()));
+
+        aggregator(model).aggregate(QUESTION, List.of(answered("QA lead", "Ready.", ready, friday), backend));
+
+        assertThat(model.lastRequest().input()).contains("<claim id=\"c1\">The checkout UI is ready</claim>")
+                .contains("<claim id=\"c2\" aside=\"true\">QA runs on Fridays</claim>");
+        assertThat(model.lastRequest().instructions()).contains("aside=\"true\"");
+    }
+
+    @Test
+    void conflictsStillPointAtTheirOwnClaimsAfterTheReordering() {
+        StoredClaim blockers = claim("Two launch blockers are open", SensitivityLabel.INTERNAL, List.of());
+        ChildResult qa = answered("QA lead", "Two blockers open.", blockers);
+        FakeLlmClient model = FakeLlmClient.answering(merged(
+                List.of(aside("QA runs on Fridays.", "c2"), cited("The checkout UI is ready.", "c1")),
+                List.of(conflict("Ready versus blockers.", 0.8, "c1", "c2"))));
+
+        AggregatedAnswer answer = aggregator(model).aggregate(QUESTION, List.of(frontend, qa)).answer();
+
+        assertThat(answer.conflicts()).containsExactly(new Conflict(2, 0.8));
+        assertThat(answer.claims().get(2).text()).isEqualTo("Ready versus blockers.");
+        assertThat(answer.text()).containsSubsequence("The checkout UI is ready.", "Also said (1):",
+                "QA runs on Fridays.", "Conflicting answers:");
+    }
+
     // ------------------------------------------------------------------ AC3: labels and categories never weaken
 
     @Test
@@ -404,6 +489,11 @@ class LlmAggregatorTest {
 
     private static Map<String, Object> cited(String text, String... sources) {
         return Map.of("text", text, "sources", List.of(sources));
+    }
+
+    /** A merged claim the model marks as true but not an answer to the question (#29). */
+    private static Map<String, Object> aside(String text, String... sources) {
+        return Map.of("text", text, "sources", List.of(sources), "answers_question", false);
     }
 
     private static Map<String, Object> conflict(String text, double confidence, String... sources) {

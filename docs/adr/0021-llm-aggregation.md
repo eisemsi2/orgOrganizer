@@ -40,6 +40,10 @@ not weaken what the deterministic version guarantees:
   again.
 - **The text is rendered by code** from those claims:
   - One line per claim, ending with the titles of the child nodes it cites.
+    *Amendment 2026-12-28 (#29, Proposed): the model marks each merged claim `answers_question`. Claims that answer
+    the question come first; the rest follow under "Also said (N):", still cited and stored, so nothing is dropped
+    silently. If none is marked, all are listed as they came. Agents are also told to answer only what was asked,
+    because a broad question reached most agents, each answering with most of its charter.*
   - Then a "Conflicting answers" section, if there are conflicts.
   - Then "No answer from: …", built from task data as today, so gaps are never invented and never left out.
     *Update: since [ADR-0024](0024-partial-answers-and-gaps.md) gaps are data (`responses.gaps`), carried up from

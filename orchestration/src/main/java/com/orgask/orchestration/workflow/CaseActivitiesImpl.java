@@ -1345,7 +1345,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 .list();
         List<UUID> ids = new ArrayList<>();
         List<ClaimDraft> claims = tx.sql("""
-                        select id, ordinal, text, label, categories, derived_from_claim_ids from claims
+                        select id, ordinal, text, label, categories, derived_from_claim_ids, answers_question from claims
                         where response_id = ? order by ordinal""")
                 .param(hold.draftId())
                 .query((rs, row) -> {
@@ -1353,7 +1353,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     return new ClaimDraft(rs.getString("text"), SensitivityLabel.fromDbValue(rs.getString("label")),
                             textArray(rs.getArray("categories")),
                             sources.getOrDefault(rs.getInt("ordinal"), List.of()).stream().map(Map::copyOf).toList(),
-                            List.of((UUID[]) rs.getArray("derived_from_claim_ids").getArray()));
+                            List.of((UUID[]) rs.getArray("derived_from_claim_ids").getArray()),
+                            rs.getBoolean("answers_question"));
                 })
                 .list();
         Set<Integer> held = new HashSet<>();
@@ -1429,13 +1430,14 @@ public final class CaseActivitiesImpl implements CaseActivities {
 
         List<UUID> responseIds = children.stream().map(Child::responseId).filter(Objects::nonNull).toList();
         Map<UUID, List<StoredClaim>> claims = responseIds.isEmpty() ? Map.of() : tx.sql("""
-                        select response_id, id, text, label, categories from claims
+                        select response_id, id, text, label, categories, answers_question from claims
                         where response_id = any (?::uuid[]) order by response_id, ordinal
                         """)
                 .param(uuidArray(responseIds))
                 .query((rs, row) -> Map.entry(rs.getObject("response_id", UUID.class), new StoredClaim(
                         rs.getObject("id", UUID.class), rs.getString("text"),
-                        SensitivityLabel.fromDbValue(rs.getString("label")), textArray(rs.getArray("categories")))))
+                        SensitivityLabel.fromDbValue(rs.getString("label")), textArray(rs.getArray("categories")),
+                        rs.getBoolean("answers_question"))))
                 .list().stream()
                 .collect(Collectors.groupingBy(Map.Entry::getKey, LinkedHashMap::new,
                         Collectors.mapping(Map.Entry::getValue, Collectors.toList())));
@@ -1634,12 +1636,12 @@ public final class CaseActivitiesImpl implements CaseActivities {
             ids.add(id);
             tx.sql("""
                             insert into claims (id, tenant_id, graph_id, response_id, ordinal, text, label, categories,
-                                                sources, derived_from_claim_ids)
-                            values (?, ?, ?, ?, ?, ?, ?, ?::text[], ?::jsonb, ?::uuid[])
+                                                sources, derived_from_claim_ids, answers_question)
+                            values (?, ?, ?, ?, ?, ?, ?, ?::text[], ?::jsonb, ?::uuid[], ?)
                             """)
                     .params(id, tenant.value(), graphId, responseId, ordinal, claim.text(),
                             claim.label().dbValue(), "{" + String.join(",", claim.categories()) + "}",
-                            Json.objects(claim.sources()), uuidArray(claim.derivedFrom()))
+                            Json.objects(claim.sources()), uuidArray(claim.derivedFrom()), claim.answersQuestion())
                     .update();
         }
         return ids;

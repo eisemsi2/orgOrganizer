@@ -1846,6 +1846,43 @@ class CaseFlowIT {
                 .contains("Conflicting answers");
     }
 
+    @Test
+    void aClaimAsideIsStoredSoTheLevelAboveKnowsIt() {   // #29, review finding
+        useRouterModel("muse-ember-1.1");
+        routing = request -> offers(request, "vp_eng")
+                ? delegate(Map.of("vp_eng", "Is engineering ready?"), "Engineering.")
+                : delegate(Map.of("frontend_lead", "Is the web app ready?", "backend_bot", "Is the backend ready?"),
+                        "Both teams ship.");
+        agent = request -> Map.of("answered", true, "answer", "QA runs on Fridays.", "confidence", 0.8,
+                "declineReason", "", "claims", List.of(Map.of("text", "QA runs on Fridays.", "label", "internal",
+                        "categories", List.of())));
+        aggregation = request -> {
+            if (request.input().contains("<question>Is engineering ready?</question>")) {
+                return Map.of("claims", List.of(
+                        Map.of("text", "The web app is on track.", "answers_question", true,
+                                "sources", List.of(alias(request, "The web app is on track."))),
+                        Map.of("text", "QA runs on Fridays.", "answers_question", false,
+                                "sources", List.of(alias(request, "QA runs on Fridays.")))),
+                        "conflicts", List.of());
+            }
+            return Map.of("claims", List.of(), "conflicts", List.of());
+        };
+
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?",
+                CaseLimits.defaults());
+        answer("carol", "The web app is on track.");
+        result(caseId);
+
+        assertThat(org.query("""
+                        select c.text, c.answers_question from claims c join responses r on r.id = c.response_id
+                        join tasks t on t.id = r.task_id where t.case_id = ? and t.assignee_node_id = ?
+                        order by c.ordinal""", caseId, org.id("vp_eng")))
+                .extracting(row -> row.get("text"), row -> row.get("answers_question"))
+                .containsExactly(tuple("The web app is on track.", true), tuple("QA runs on Fridays.", false));
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).finalAnswer())
+                .containsSubsequence("The web app is on track.", "Also said (1):", "QA runs on Fridays.");
+    }
+
     private UUID conflictAtVpEng(CaseLimits limits) {
         scriptConflict();
         UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?", limits);

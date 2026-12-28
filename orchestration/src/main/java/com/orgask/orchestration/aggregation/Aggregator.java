@@ -75,7 +75,7 @@ public final class Aggregator {
         List<ClaimDraft> claims = new ArrayList<>();
         for (StoredClaim claim : child.claims()) {
             claims.add(new ClaimDraft(claim.text(), claim.label(), claim.categories(),
-                    List.of(nodeSource(child.nodeTitle())), List.of(claim.id())));
+                    List.of(nodeSource(child.nodeTitle())), List.of(claim.id()), claim.answersQuestion()));
         }
         return claims;
     }

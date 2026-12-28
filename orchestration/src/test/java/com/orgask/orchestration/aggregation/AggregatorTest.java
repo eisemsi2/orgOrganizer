@@ -3,6 +3,7 @@ package com.orgask.orchestration.aggregation;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.orgask.core.SensitivityLabel;
+import com.orgask.orchestration.ClaimDraft;
 import com.orgask.orchestration.Gap;
 import com.orgask.orchestration.Gap.Reason;
 import com.orgask.orchestration.StoredClaim;
@@ -32,6 +33,16 @@ class AggregatorTest {
             assertThat(c.categories()).containsExactly("hr");
             assertThat(c.derivedFrom()).containsExactly(claim.id());
         });
+    }
+
+    @Test
+    void theRulesCarryWhetherAClaimAnswersTheQuestion() {   // #29, review finding
+        StoredClaim aside = new StoredClaim(UUID.randomUUID(), "QA runs on Fridays", SensitivityLabel.INTERNAL,
+                List.of(), false);
+        ChildResult qa = new ChildResult("QA lead", "answer", Optional.of("Fridays."), List.of(aside));
+
+        assertThat(new Aggregator().aggregate(List.of(qa)).claims()).extracting(ClaimDraft::answersQuestion)
+                .containsExactly(false);
     }
 
     // ------------------------------------------------------------------ ADR-0024: gaps are data, carried up
