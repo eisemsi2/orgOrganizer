@@ -17,6 +17,8 @@ import com.orgask.orchestration.agents.ToolCallResult;
 import com.orgask.orchestration.aggregation.Aggregator;
 import com.orgask.orchestration.notify.CaseResultNotice;
 import com.orgask.orchestration.notify.HumanTaskNotice;
+import com.orgask.orchestration.notify.HumanTaskNotifier;
+import com.orgask.orchestration.notify.RequestClosed;
 import com.orgask.llm.EnvSecretResolver;
 import com.orgask.llm.LlmException;
 import com.orgask.llm.LlmRequest;
@@ -93,6 +95,7 @@ class CaseFlowIT {
     private HoldPolicyService policies;
     private TenantSettingsService settings;
     private final Queue<HumanTaskNotice> notices = new ConcurrentLinkedQueue<>();
+    private final Queue<RequestClosed> closedRequests = new ConcurrentLinkedQueue<>();
     /** When set, every notification fails (ADR-0020 AC15). */
     private volatile boolean failNotices;
     /** Results told to askers (FR-B13), and whether telling them fails. */
@@ -158,11 +161,19 @@ class CaseFlowIT {
         OrchestrationWorker.register(temporal.getWorkerFactory(), new CaseActivitiesImpl(transactions, spiceDb,
                 new Routers(modelClients, new RuleBasedRouter()), new Aggregators(modelClients, new Aggregator()),
                 new LlmAgentAnswerer(modelClients::client, tools), resolver,
-                notice -> {
-                    if (failNotices) {
-                        throw new IllegalStateException("chat is down");   // not retried: fails the activity at once
+                new HumanTaskNotifier() {
+                    @Override
+                    public void notify(HumanTaskNotice notice) {
+                        if (failNotices) {
+                            throw new IllegalStateException("chat is down");   // not retried: fails the activity at once
+                        }
+                        notices.add(notice);
                     }
-                    notices.add(notice);
+
+                    @Override
+                    public void closed(RequestClosed request) {
+                        closedRequests.add(request);
+                    }
                 },
                 notice -> {
                     if (failResults) {
@@ -294,9 +305,12 @@ class CaseFlowIT {
         assertThat(escalated.nodeTitle()).isEqualTo("frontend_lead");
         assertThat(humans.inbox(org.tenant(), org.user("carol"))).singleElement()
                 .satisfies(item -> assertThat(item.status()).isEqualTo("escalated"));
+        assertThat(closedRequests).as("escalated isn't closed: carol can still answer (#17)").isEmpty();
 
         humans.answer(org.tenant(), org.user("priya"), escalated.requestId(), "No blockers on frontend.", false);
         TaskOutcome outcome = result(caseId);
+        assertThat(closedRequests).as("priya answered: carol's DM says so (#17)")
+                .containsExactly(new RequestClosed(org.tenant().value(), carolRequest, RequestClosed.Reason.CANCELLED));
 
         assertThat(outcome.kind()).isEqualTo("answer");
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).contains("No blockers on frontend.");
@@ -1449,6 +1463,10 @@ class CaseFlowIT {
         assertThat(vpEng(caseId, "select h.state, h.decision from holds h join tasks t on t.id = h.task_id "
                 + "where t.case_id = ? and t.assignee_node_id = ?"))
                 .containsEntry("state", "released").containsEntry("decision", null);
+
+        assertThat(closedRequests).as("both review DMs lose their buttons at the deadline (#17)").contains(
+                new RequestClosed(org.tenant().value(), review, RequestClosed.Reason.EXPIRED),
+                new RequestClosed(org.tenant().value(), escalated, RequestClosed.Reason.EXPIRED));
 
         // AC9: a decision after the release is refused, and what went up doesn't change.
         assertThatThrownBy(() -> humans.approve(org.tenant(), org.user("maya"), escalated))

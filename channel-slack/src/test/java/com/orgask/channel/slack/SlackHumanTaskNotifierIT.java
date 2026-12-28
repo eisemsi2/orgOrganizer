@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.orgask.orchestration.notify.HumanTaskNotice;
+import com.orgask.orchestration.notify.RequestClosed;
 import com.slack.api.util.json.GsonFactory;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -33,6 +34,57 @@ class SlackHumanTaskNotifierIT {
         assertThat(delivery[0]).isEqualTo("slack");
         assertThat(delivery[1]).contains("\"channel\": \"D-U1\"").contains("\"ts\": \"" + slack.posts.getFirst().ref().ts() + "\"");
         assertThat(fallback).isEmpty();
+    }
+
+    @Test
+    void aDmClosedWithoutTheRecipientLosesItsButtonsAndSaysWhy() {   // #17
+        slack.member(org.member("U1"));
+        notifier.notify(notice(false));
+        MessageRef posted = slack.posts.getFirst().ref();
+
+        notifier.closed(new RequestClosed(org.tenant.value(), org.request, RequestClosed.Reason.CANCELLED));
+
+        SlackMessage replaced = slack.updates.get(posted);
+        assertThat(replaced).isNotNull();
+        String json = GsonFactory.createSnakeCase().toJson(replaced.blocks());
+        assertThat(json).as("no buttons left").doesNotContain("\"type\":\"actions\"")
+                .contains("Is the checkout UI ready?").contains("someone else answered or decided");
+
+        notifier.closed(new RequestClosed(org.tenant.value(), org.request, RequestClosed.Reason.EXPIRED));
+        assertThat(GsonFactory.createSnakeCase().toJson(slack.updates.get(posted).blocks()))
+                .contains("Closed: the deadline passed");
+    }
+
+    @Test
+    void aReminderRetiresTheEarlierDmSoOnlyOneHasButtons() {   // #17, review finding
+        slack.member(org.member("U1"));
+        notifier.notify(notice(false));
+        MessageRef first = slack.posts.getFirst().ref();
+
+        notifier.notify(notice(true));
+
+        String json = GsonFactory.createSnakeCase().toJson(slack.updates.get(first).blocks());
+        assertThat(json).doesNotContain("\"type\":\"actions\"").contains("use the newer message");
+        notifier.closed(new RequestClosed(org.tenant.value(), org.request, RequestClosed.Reason.EXPIRED));
+        assertThat(slack.updates).as("the reminder is the one closed now").containsKey(slack.posts.getLast().ref());
+    }
+
+    @Test
+    void aRequestNeverPostedToSlackIsLeftAloneWhenItCloses() {   // #17
+        notifier.closed(new RequestClosed(org.tenant.value(), org.request, RequestClosed.Reason.EXPIRED));
+
+        assertThat(slack.updates).isEmpty();
+    }
+
+    @Test
+    void anEscalatedRequestSaysWhoHadItAndWhenItLapsed() {   // #17
+        slack.member(org.member("U1"));
+        org.escalatedFrom("priya@acme.test", "Priya");
+
+        notifier.notify(notice(false));
+
+        String json = GsonFactory.createSnakeCase().toJson(slack.posts.getFirst().message().blocks());
+        assertThat(json).contains("Escalated to you").contains("Priya").contains("!date^");
     }
 
     @Test

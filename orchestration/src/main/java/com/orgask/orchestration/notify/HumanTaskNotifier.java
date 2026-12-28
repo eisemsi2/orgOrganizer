@@ -7,4 +7,11 @@ package com.orgask.orchestration.notify;
 public interface HumanTaskNotifier {
 
     void notify(HumanTaskNotice notice);
+
+    /**
+     * A request this notifier may have delivered closed without its recipient (#17). Best effort, after the change is
+     * committed: a channel that can, takes the buttons off the message and says why. Must not throw.
+     */
+    default void closed(RequestClosed closed) {
+    }
 }

@@ -152,6 +152,21 @@ final class SlackFixture {
         return id;
     }
 
+    /** An earlier request on the fixture's task, to another person, escalated after it lapsed an hour ago (#17). */
+    void escalatedFrom(String email, String displayName) {
+        UUID other = Uuid7.generate();
+        TRANSACTIONS.runInTenant(tenant, tx -> {
+            tx.sql("insert into users (id, tenant_id, email, display_name) values (?, ?, ?, ?)")
+                    .params(other, tenant.value(), email, displayName).update();
+            tx.sql("""
+                            insert into hitl_requests (id, tenant_id, task_id, recipient_user_id, kind, channel, status,
+                                                       due_at, created_at)
+                            values (?, ?, ?, ?, 'answer', 'web', 'escalated', now() - interval '1 hour',
+                                    now() - interval '2 hours')""")
+                    .params(Uuid7.generate(), tenant.value(), task, other).update();
+        });
+    }
+
     SlackUser member(String slackId) {
         return new SlackUser(slackId, workspace, java.util.Optional.of("carol@acme.test"), false, false, false);
     }

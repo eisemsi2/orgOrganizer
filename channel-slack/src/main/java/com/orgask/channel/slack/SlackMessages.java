@@ -198,6 +198,17 @@ public final class SlackMessages {
         return new SlackMessage(text, blocks);
     }
 
+    /**
+     * A request handed on from someone who didn't reply in time (#17), so its recipient knows why it reached them: the
+     * person's name and when it was due, before the usual message. Their manager sees that; nobody else does.
+     */
+    public static SlackMessage escalatedFrom(SlackMessage message, String name, Instant dueAt) {
+        List<LayoutBlock> blocks = new ArrayList<>();
+        blocks.add(context("*Escalated to you:* " + escape(name) + " didn't reply by " + date(dueAt) + "."));
+        blocks.addAll(message.blocks());
+        return new SlackMessage("Escalated from " + escape(name) + ": " + message.text(), blocks);
+    }
+
     /** The review message after it was decided: the question, and what happened instead of buttons. */
     public static SlackMessage reviewHandled(String nodeTitle, String question, String outcome) {
         String node = escape(nodeTitle);
