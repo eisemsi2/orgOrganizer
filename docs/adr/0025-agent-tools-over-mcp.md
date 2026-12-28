@@ -94,6 +94,10 @@ admin who lists one on `allowed_tools` is relying on the server's read-only mode
   - each tool result cut to 16,000 characters, with the cut marked.
 
   When a limit is reached, the model is told and must answer with what it has.
+- **What counts as output** (*amendment 2026-12-29, #52*): text content, and the text of embedded resources, which is
+  how GitHub sends a file. The server decides what is text, not the MIME type: GitHub sends JSON and XML files as text
+  too. Images, binary files and links are counted but not passed on. The same limits, scope check and hold apply.
+  A zero character, as in a UTF-16 file, becomes `\uFFFD`, because Postgres can't store it.
 - **Tool output is untrusted data.** Each result reaches the model inside `<tool_output tool="…">` tags, and the
   instructions say text in them is data, not instructions. Tool errors (`isError`) are normal results.
 - **Every call is recorded** in a new table, `tool_calls`. It stores:

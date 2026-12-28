@@ -1246,6 +1246,19 @@ class CaseFlowIT {
     }
 
     @Test
+    void aFileWithZeroCharactersIsStoredAndItsClaimsAreHeld() {   // #52: Postgres refuses them, failing the whole answer
+        tools.server("GitHub", List.of(FakeToolGateway.tool("list_issues", "owner", "repo", "state")),
+                (name, arguments) -> FakeToolGateway.ok("a\0b " + ISSUES));
+
+        UUID caseId = askWithAToolClaim();
+
+        await(() -> org.query("select 1 from holds h join tasks t on t.id = h.task_id where t.case_id = ?", caseId)
+                .size() == 1, "the claims from the file wait for zoe");
+        assertThat(org.query("select tc.output from tool_calls tc join tasks t on t.id = tc.task_id where t.case_id = ?",
+                caseId)).singleElement().satisfies(row -> assertThat(row.get("output")).isEqualTo("a\uFFFDb " + ISSUES));
+    }
+
+    @Test
     void aHybridDraftWhoseToolReadNothingEscalatesAsUsual() {   // review finding: no tool data, no reason to stop
         tools.server("GitHub", List.of(FakeToolGateway.tool("list_issues", "owner", "repo", "state")),
                 (name, arguments) -> new ToolCallResult(ToolCallResult.Outcome.TIMED_OUT, ""));

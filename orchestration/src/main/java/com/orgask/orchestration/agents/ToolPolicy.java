@@ -64,8 +64,12 @@ public final class ToolPolicy {
     /**
      * Cuts tool output to {@link #MAX_OUTPUT_CHARS} characters and remembers the full size. Characters are code points,
      * as Postgres's {@code char_length} counts them (V13's checks), so an emoji is one and is never cut in half.
+     *
+     * <p>A zero character, as in a UTF-16 file sent as text, becomes the replacement character: Postgres can't store
+     * it, and the whole answer would fail after its model calls (#52). The size stays the same.
      */
-    public static Output cap(String text) {
+    public static Output cap(String raw) {
+        String text = raw.replace('\0', '\uFFFD');
         int chars = text.codePointCount(0, text.length());
         if (chars <= MAX_OUTPUT_CHARS) {
             return new Output(text, chars, false);
