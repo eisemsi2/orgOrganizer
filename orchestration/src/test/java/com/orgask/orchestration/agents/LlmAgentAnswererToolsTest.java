@@ -12,6 +12,7 @@ import com.orgask.llm.LlmToolCall;
 import com.orgask.llm.ToolConversation;
 import com.orgask.llm.ToolResult;
 import com.orgask.orchestration.ClaimDraft;
+import com.orgask.orchestration.Gap;
 import com.orgask.orchestration.FakeLlmClient;
 import com.orgask.orchestration.FakeToolGateway;
 import com.orgask.orchestration.models.ProviderConfig;
@@ -374,7 +375,7 @@ class LlmAgentAnswererToolsTest {
     }
 
     @Test
-    void aQuoteThatIsNotInTheCitedOutputMakesTheAnswerInvalid() {
+    void anAnswerWhoseOnlyClaimIsStillBadAfterTheRetryIsDeclinedWithTheReason() {   // #15
         FakeLlmClient model = FakeLlmClient.answering(answer(List.of(
                 cited("The payment API is ready.", "internal", 1, "payment API passed load testing"))));
         model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
@@ -382,8 +383,153 @@ class LlmAgentAnswererToolsTest {
         AgentAnswer answer = answerer(model).answer(request(List.of(ACCESS)));
 
         assertThat(answer.declined()).isTrue();
-        assertThat(answer.text()).contains("invalid_output");
+        assertThat(answer.text()).isEqualTo("agent unavailable (invalid_output: quote_not_found)");
+        assertThat(model.requests()).as("asked once more, then given up").hasSize(2);
         assertThat(answer.toolCalls()).as("the calls are still recorded").hasSize(1);
+    }
+
+    // ------------------------------------------------------------------ #15: retry once, then drop only bad claims
+
+    @Test
+    void aBadQuoteIsRetriedOnceWithTheProblemAndNoNewToolCalls() {
+        Map<String, Object> bad = answer(List.of(claim("Alice is on call.", "internal", List.of()),
+                cited("The payment API is ready.", "internal", 1, "payment API passed load testing")));
+        Map<String, Object> good = answer(List.of(claim("Alice is on call.", "internal", List.of()),
+                cited("Card numbers are logged.", "confidential", 1, "Card numbers logged")));
+        FakeLlmClient model = new FakeLlmClient(request -> request.input().contains("<evidence_problems>") ? good : bad);
+        model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+        AgentAnswer answer = answerer(model).answer(request(List.of(ACCESS)));
+
+        assertThat(answer.declined()).isFalse();
+        assertThat(answer.claims()).extracting(ClaimDraft::text)
+                .containsExactly("Alice is on call.", "Card numbers are logged.");
+        assertThat(answer.evidence()).extracting(AgentAnswer.Evidence::claimIndex).containsExactly(1);
+        assertThat(model.requests()).hasSize(2);
+        String retry = model.lastRequest().input();
+        assertThat(retry).contains("claim 2 (quote_not_found)")
+                .as("the same tool results, nothing new fetched").contains(model.requests().getFirst().input());
+        assertThat(gateway.calls()).hasSize(1);
+        FakeLlmClient once = FakeLlmClient.answering(good);
+        once.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+        assertThat(answer.usage()).as("both answers are paid for")
+                .isEqualTo(answerer(once).answer(request(List.of(ACCESS))).usage().plus(FakeLlmClient.USAGE));
+    }
+
+    @Test
+    void aClaimStillBadAfterTheRetryIsLeftOutAndTheRestGoUpWithAGap() {
+        FakeLlmClient model = FakeLlmClient.answering(answer(List.of(
+                cited("Card numbers are logged.", "confidential", 1, "Card numbers logged"),
+                cited("The payment API is ready.", "internal", 1, "payment API passed load testing"),
+                claim("Alice is on call.", "internal", List.of()))));
+        model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+        AgentAnswer answer = answerer(model).answer(request(List.of(ACCESS)));
+
+        assertThat(answer.declined()).isFalse();
+        assertThat(answer.claims()).extracting(ClaimDraft::text)
+                .containsExactly("Card numbers are logged.", "Alice is on call.");
+        assertThat(answer.text()).as("the model's own text could restate the dropped claim")
+                .isEqualTo("Card numbers are logged. Alice is on call.");
+        assertThat(answer.evidence()).extracting(AgentAnswer.Evidence::claimIndex).containsExactly(0);
+        assertThat(answer.gaps()).containsExactly(Gap.of("Backend on-call bot", Gap.Reason.NOT_COVERED,
+                "1 statement left out: its evidence didn't match the tool's data"));
+    }
+
+    // Review findings: the retry can't make things worse
+
+    private static Map<String, Object> oneGoodOneBad() {
+        return answer(List.of(cited("Card numbers are logged.", "confidential", 1, "Card numbers logged"),
+                cited("The payment API is ready.", "internal", 1, "payment API passed load testing")));
+    }
+
+    private void assertFirstAnswerKeptWithoutItsBadClaim(AgentAnswer answer) {
+        assertThat(answer.declined()).isFalse();
+        assertThat(answer.claims()).extracting(ClaimDraft::text).containsExactly("Card numbers are logged.");
+        assertThat(answer.gaps()).containsExactly(Gap.of("Backend on-call bot", Gap.Reason.NOT_COVERED,
+                "1 statement left out: its evidence didn't match the tool's data"));
+        assertThat(gateway.calls()).as("no tool is called again").hasSize(1);
+    }
+
+    @Test
+    void aRetryThatFailsKeepsTheFirstAnswersGoodClaims() {
+        for (RuntimeException failure : List.of(
+                new LlmException(LlmException.Kind.INVALID_OUTPUT, "not json"),
+                new LlmException(LlmException.Kind.TRANSIENT, "429"))) {   // retryable: still not rethrown
+            gateway.calls().clear();
+            FakeLlmClient model = new FakeLlmClient(request -> {
+                if (request.input().contains("<evidence_problems>")) {
+                    throw failure;
+                }
+                return oneGoodOneBad();
+            });
+            model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+            assertFirstAnswerKeptWithoutItsBadClaim(answerer(model).answer(request(List.of(ACCESS))));
+        }
+    }
+
+    @Test
+    void aRetryWithoutClaimsIsNotTakenItsTextWasNeverChecked() {
+        Map<String, Object> textOnly = answer(List.of());
+        textOnly.put("answer", "The payment API is ready.");
+        FakeLlmClient model = new FakeLlmClient(request ->
+                request.input().contains("<evidence_problems>") ? textOnly : oneGoodOneBad());
+        model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+        AgentAnswer answer = answerer(model).answer(request(List.of(ACCESS)));
+
+        assertFirstAnswerKeptWithoutItsBadClaim(answer);
+        assertThat(answer.text()).doesNotContain("payment API");
+    }
+
+    @Test
+    void theRetryShowsTheModelItsOwnClaimsAndWhichFailed() {
+        FakeLlmClient model = FakeLlmClient.answering(oneGoodOneBad());
+        model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+        answerer(model).answer(request(List.of(ACCESS)));
+
+        assertThat(model.lastRequest().input()).contains("claim 1 (ok): Card numbers are logged.")
+                .contains("claim 2 (quote_not_found): The payment API is ready.");
+    }
+
+    @Test
+    void whatWasSpentIsRecordedEvenWhenNothingIsLeft() {
+        FakeLlmClient model = FakeLlmClient.answering(answer(List.of(
+                cited("The payment API is ready.", "internal", 1, "payment API passed load testing"))));
+        model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+        AgentAnswer answer = answerer(model).answer(request(List.of(ACCESS)));
+
+        assertThat(answer.declined()).isTrue();
+        assertThat(answer.usage().inputTokens()).as("two answers were paid for")
+                .isGreaterThanOrEqualTo(2 * FakeLlmClient.USAGE.inputTokens());
+    }
+
+    @Test
+    void quotesMatchIgnoringCaseWrappingQuotesAndEllipsesAndKeepTheToolsText() {
+        FakeLlmClient model = FakeLlmClient.answering(answer(List.of(
+                cited("Card numbers are logged.", "confidential", 1, "\u201ccard NUMBERS logged in debug\u2026\u201d"))));
+        model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+        AgentAnswer answer = answerer(model).answer(request(List.of(ACCESS)));
+
+        assertThat(answer.declined()).isFalse();
+        assertThat(model.requests()).as("no retry needed").hasSize(1);
+        assertThat(answer.evidence()).extracting(AgentAnswer.Evidence::quote)
+                .containsExactly("Card numbers logged in debug");
+    }
+
+    @Test
+    void theInstructionsAskForAShortExactSnippetFromOneValue() {
+        FakeLlmClient model = FakeLlmClient.answering(answer(List.of()));
+        model.toolTurns(firstRoundCalls(call("c1", "list_issues", Map.of("owner", "acme", "repo", "payments-api"))));
+
+        answerer(model).answer(request(List.of(ACCESS)));
+
+        assertThat(model.lastRequest().instructions()).contains("character for character")
+                .contains("no quotation marks or ellipses");
     }
 
     @Test
