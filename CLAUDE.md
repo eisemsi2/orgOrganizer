@@ -61,6 +61,34 @@ CI (`.github/workflows/`): `java.yml` (gradle build), `db.yml` (Postgres 16 and 
   run a try-it guide live as a critical reviewer (UI, DB, Temporal, logs) when one is added or changed. The user is learning the
   codebase: explain the why, link the ADR or rule, and let them make design calls.
 
+## Working as a team of sessions
+
+Building, testing and reviewing are separate roles. Each one gets a fresh session: one that reviews its own work tends
+to agree with itself.
+
+- **Tester:** runs a try-it guide (`/try-it-review`) after a merge that touches it, and files each finding as an issue.
+  Ask the user before a run: it costs money and uses their tokens.
+- **Builder:** takes the top open issue labelled `now`, then `next`. First say who it's for and what goes wrong for them
+  today. If there's no good answer, recommend `later` instead of building it.
+- **Reviewer:** reviews the pull request. Advice only, at most three points, each with a quoted line and who it hurts.
+  "Nothing to add" is a good result. Tests and `/code-review` stay mandatory.
+- **At most two pull requests wait for the user,** counting every OrgAsk repository. With two open, don't open a third:
+  test, review, or stop and say so.
+
+Labels, highest first: `now` blocks a company trying OrgAsk, breaks the main use case, or says something false; `next`
+has to be done before launch, or makes a trial clearly better; `later` is everything else.
+
+If the folder `../orgask-company` exists (maintainers only), run these from there, with the model key loaded as in its
+README:
+
+```bash
+./orgask ask "a question"    # before building: what is already decided. "Ask the founder" → put it in the PR's questions
+./orgask review <PR number>  # before a merge: advice from each position
+```
+
+Their output can quote private charters. **Never paste it** into an issue, a pull request, a commit or a file here: write
+your own conclusion instead.
+
 # Engineering Principles
 
 ## General
