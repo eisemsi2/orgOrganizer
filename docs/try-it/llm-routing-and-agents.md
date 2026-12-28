@@ -4,8 +4,9 @@ Hands-on check of [ADR-0019](../adr/0019-llm-routing-and-agents.md). By the end,
 node reaches only the teams it concerns, each with its own sub-question. An agent node answers from its charter,
 and you can see why every routing decision was made.
 
-Time: about 20 minutes. Cost: with `muse-ember-1.1` (free on Meta's API until 15 Dec 2026) and one Spark call per
-agent answer, a case costs well under one cent.
+Time: about 20 minutes. Cost: each agent that answers from its charter makes one `muse-spark-1.3` call at low
+effort, measured at 0.3 to 0.6 cents and 5 to 11 seconds (#30); routing and merging with `muse-ember-1.1` add a
+fraction of a cent. A question that reaches several agents costs a few cents.
 
 ## 0. What you need running
 

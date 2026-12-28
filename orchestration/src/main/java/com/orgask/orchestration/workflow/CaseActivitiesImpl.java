@@ -12,6 +12,7 @@ import com.orgask.graph.GraphNode;
 import com.orgask.graph.NodeBinding;
 import com.orgask.graph.OrgGraphQueries;
 import com.orgask.llm.LlmException;
+import com.orgask.llm.ReasoningEffort;
 import com.orgask.llm.SecretResolver;
 import com.orgask.llm.TokenUsage;
 import com.orgask.orchestration.ClaimDraft;
@@ -751,7 +752,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
         NodeBinding binding = graph.binding(tx, node.id());
         Optional<ProviderConfig> provider = binding.llmProviderId().flatMap(id -> providers.provider(tx, id));
         return new AgentRequest(input.tenantId(), task.caseId(), task.id(), node.id(), node.title(),
-                graph.charterSummary(tx, node.id()), binding.model(), provider, task.question(), toolAccess(tx, node.id()));
+                graph.charterSummary(tx, node.id()), binding.model(), provider, task.question(), toolAccess(tx, node.id()),
+                // The column's check allows only ReasoningEffort's wire values (V17).
+                binding.reasoningEffort().map(effort -> ReasoningEffort.valueOf(effort.toUpperCase(Locale.ROOT))));
     }
 
     /**

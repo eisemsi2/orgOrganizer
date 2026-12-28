@@ -5,8 +5,8 @@ backend bot stops at VP Engineering, the node where the two answers meet. Priya 
 gets the answer Priya settled rather than the dispute. You'll also see what happens when nobody decides, who may
 change a node's hold policy, and how holds look in Slack.
 
-Time: about 30 minutes, plus about 8 minutes of waiting in experiment 1. Cost: a few model calls per case, well
-under one cent.
+Time: about 30 minutes, plus about 8 minutes of waiting in experiment 1. Cost: about half a cent for each agent that
+answers, plus a fraction of a cent for routing and merging: a few cents per case.
 
 ## 0. Before you start
 

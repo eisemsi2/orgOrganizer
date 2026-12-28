@@ -36,9 +36,14 @@ settings (`max` on Ember, `high` on Spark). They never send `stop`, `n`, `logpro
 | Use | Default model | Effort | Where it is configured |
 |---|---|---|---|
 | Router | `muse-ember-1.1` | `low` | `llm_providers.router_model` (new, migration V9). At most one provider per tenant has it set. |
-| Agent answers | `muse-spark-1.3` | `medium` | `node_bindings.model`, else `llm_providers.default_model` |
+| Agent answers | `muse-spark-1.3` | `low` from the charter alone, `medium` with tools (#30) | `node_bindings.model`, else `llm_providers.default_model`; effort: `node_bindings.reasoning_effort` (V17), else the default |
 
 A tenant without a router provider keeps the rule-based router.
+
+*Amendment 2026-12-28 (#30, Proposed):* an agent answering from its charter alone used `medium` and spent most of
+its output on reasoning for what is mostly a lookup: over 90% of a question's cost. It now uses `low`; with tools it
+keeps `medium`, because reading tool data and quoting it exactly is harder. A node can set its own effort
+(`node_bindings.reasoning_effort`, one of the values sent on the wire).
 
 **Secrets.** `llm_providers.secret_ref` is resolved at call time. This milestone supports only `env:NAME`; other
 schemes are refused with an error that names the reference, never the value. Keys never appear in logs, exceptions,

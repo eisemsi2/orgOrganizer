@@ -113,13 +113,13 @@ final class ToolLoop implements AutoCloseable {
     }
 
     /** Runs the rounds; returns when the model is done or a limit is reached. */
-    void run(LlmClient client, String model, String input) {
+    void run(LlmClient client, String model, ReasoningEffort effort, String input) {
         List<LlmTool> tools = offered.entrySet().stream()
                 .map(e -> new LlmTool(e.getKey(), e.getValue().tool().description(), e.getValue().tool().inputSchema()))
                 .toList();
         List<ToolExchange> exchanges = new ArrayList<>();
         for (int round = 1; round <= ToolPolicy.MAX_ROUNDS; round++) {
-            ToolTurn turn = client.converse(new ToolConversation(model, ReasoningEffort.MEDIUM, INSTRUCTIONS, input,
+            ToolTurn turn = client.converse(new ToolConversation(model, effort, INSTRUCTIONS, input,
                     tools, exchanges, MAX_OUTPUT_TOKENS));
             usage = usage.plus(turn.usage());
             if (turn.finished()) {

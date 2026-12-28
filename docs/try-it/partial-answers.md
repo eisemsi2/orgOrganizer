@@ -5,7 +5,8 @@ Hands-on check of [ADR-0024](../adr/0024-partial-answers-and-gaps.md). By the en
 - those gaps travel up two levels to the asker;
 - the case come back `partially_answered`, with the gaps next to the answer instead of inside it.
 
-Time: about 15 minutes. Cost: a few model calls, well under one cent.
+Time: about 15 minutes. Cost: a few model calls, about half a cent for each agent
+that answers.
 
 ## 0. Before you start
 

@@ -23,6 +23,7 @@ import com.orgask.llm.EnvSecretResolver;
 import com.orgask.llm.LlmException;
 import com.orgask.llm.LlmRequest;
 import com.orgask.llm.LlmToolCall;
+import com.orgask.llm.ReasoningEffort;
 import com.orgask.orchestration.models.Aggregators;
 import com.orgask.orchestration.models.ModelClients;
 import com.orgask.orchestration.models.Routers;
@@ -51,6 +52,7 @@ import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -591,6 +593,28 @@ class CaseFlowIT {
         assertThat(view.finalAnswer()).contains("None on frontend.");
         assertThat(view.gaps()).containsExactly(
                 new GapView("backend_bot", "declined", "My charter does not cover release blockers."));
+    }
+
+    @Test
+    void anAgentAnswersWithLowEffortFromItsCharterOrWithTheEffortItsBindingSets() {   // #30
+        List<ReasoningEffort> efforts = new CopyOnWriteArrayList<>();
+        agent = request -> {
+            efforts.add(request.effort());
+            return defaultAgentAnswer();
+        };
+        UUID first = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+        result(first);
+
+        org.run(jdbc -> jdbc.sql("update node_bindings set reasoning_effort = 'high' where node_id = ?")
+                .param(org.id("backend_bot")).update());
+        UUID second = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Is checkout ready?",
+                CaseLimits.defaults());
+        answer("carol", "None on frontend.");
+        result(second);
+
+        assertThat(efforts).containsExactly(ReasoningEffort.LOW, ReasoningEffort.HIGH);
     }
 
     @Test
