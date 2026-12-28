@@ -96,6 +96,7 @@ The schema language can't express these, so Postgres (constraints/triggers) and 
 | I4 | Canonical graph never has `owner`/`member` | CHECK constraints + `graph_shares_check` trigger |
 | I5 | `browser`/`structure_admin` only on the canonical graph | Emitted only for canonical graphs by the `authz_relationships` view |
 | I6 | No cross-tenant relationships | Composite FKs `(tenant_id, id)` everywhere + forced row-level security |
+| I7 | An active node's `parent` is active (archiving never cuts off a subtree, #23) | `nodes_parent_active` constraint trigger, deferred to commit, under the same per-graph lock as I2 (V15) |
 
 The table below is implemented by the `authz_relationships` view (`db/migration/V6__authz_relationships_view.sql`). `db/tests/mapping/` proves that the view emits exactly the relationships of scenarios 02 and 06.
 
