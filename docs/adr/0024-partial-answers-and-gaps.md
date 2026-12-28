@@ -62,6 +62,9 @@ A parent's gaps are, in order:
    - `timed_out`;
    - `failed`.
 
+   *(Amended 2026-12-29, #54:)* a child that only passed the question on, and got nothing back, adds no gap of its
+   own. Nobody there declined, and the gaps from below already say who didn't answer.
+
 **The parent's kind:**
 - `declined` when no child answered;
 - otherwise `partial` when there's at least one gap;
@@ -169,7 +172,8 @@ Aggregation:
 5. **Given** a gap two levels down, **then** it appears in the root's gaps and the case is `partially_answered`,
    also when the middle node merged with the LLM aggregator.
 6. **Given** every child answered with no gaps, **then** the parent is `answer` with no gaps. **Given** nobody
-   answered, **then** the parent is `declined`, and its gaps list the children.
+   answered, **then** the parent is `declined`, and its gaps list the children that were asked themselves, not those
+   that only passed the question on (#54).
 7. **Given** 13 gaps, **then** the rendered section lists 10 and ends with "and 3 more". The answer text itself has
    no gaps paragraph.
 

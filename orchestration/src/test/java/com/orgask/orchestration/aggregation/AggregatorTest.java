@@ -120,9 +120,39 @@ class AggregatorTest {
         assertThat(result.kind()).isEqualTo("declined");
         assertThat(result.text()).isEqualTo("No answers.");
         assertThat(result.claims()).isEmpty();
+        assertThat(result.gaps()).as("Platform only passed the question on (#54)").containsExactly(below,
+                new Gap("Sales", Reason.TIMED_OUT, ""));
+    }
+
+    @Test
+    void aNodeThatOnlyPassedTheQuestionOnIsNeverReportedAsDeclining() {   // #54, two levels of passing on
+        Gap withheld = new Gap("Status agent", Reason.WITHHELD, "1 statement withheld by their reviewer");
+        AggregatedAnswer platform = aggregator.aggregate(List.of(new ChildResult("Status agent", "declined",
+                Optional.of("1 statement withheld by their reviewer."), List.of(), List.of(withheld))));
+        AggregatedAnswer engineering = aggregator.aggregate(List.of(passedOn("Platform", platform)));
+
+        AggregatedAnswer top = aggregator.aggregate(List.of(passedOn("Engineering", engineering)));
+
+        assertThat(top.kind()).isEqualTo("declined");
+        assertThat(top.gaps()).containsExactly(withheld);
+    }
+
+    @Test
+    void aReviewersWithholdAllIsStillReportedNextToTheGapsBelow() {   // ADR-0024 AC11: a decision, not a roll-up
+        Gap below = new Gap("Payments bot", Reason.TIMED_OUT, "");
+        AggregatedAnswer result = aggregator.aggregate(List.of(new ChildResult("Platform", "declined",
+                Optional.of("Held for review; not released."), List.of(), List.of(below))));
+
         assertThat(result.gaps()).containsExactly(below,
-                new Gap("Sales", Reason.TIMED_OUT, ""),
-                new Gap("Platform", Reason.DECLINED, "No answers."));
+                new Gap("Platform", Reason.DECLINED, "Held for review; not released."));
+    }
+
+    @Test
+    void aPersonWhoDeclinesWithTheSameWordsIsReported() {   // no gaps from below: the node itself declined
+        AggregatedAnswer result = aggregator.aggregate(List.of(
+                new ChildResult("Legal", "declined", Optional.of("No answers."), List.of())));
+
+        assertThat(result.gaps()).containsExactly(new Gap("Legal", Reason.DECLINED, "No answers."));
     }
 
     @Test
@@ -159,6 +189,11 @@ class AggregatorTest {
     void multiLineAnswersStayInsideTheirBullet() {
         AggregatedAnswer result = aggregator.aggregate(List.of(answered("Backend", "line one\nline two")));
         assertThat(result.text()).contains("- Backend: line one\n  line two");
+    }
+
+    /** A node whose own answer is the roll-up of its reports. */
+    private static ChildResult passedOn(String title, AggregatedAnswer rolledUp) {
+        return new ChildResult(title, rolledUp.kind(), Optional.of(rolledUp.text()), List.of(), rolledUp.gaps());
     }
 
     private static ChildResult partial(String title, String answer, Gap... gaps) {
