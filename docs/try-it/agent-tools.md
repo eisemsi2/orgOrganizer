@@ -8,8 +8,8 @@ holder, approve, rewrite or withhold each statement. You'll also see:
 - what Maya gets when you withhold, or when you don't decide in time;
 - the audit trail.
 
-Time: about 30 minutes, plus 3 minutes of waiting in experiment 3. Cost: a few model calls per question, around one
-cent, and no GitHub cost.
+Time: about 30 minutes, plus 3 minutes of waiting in experiment 3. Cost: around one cent per
+question, or 2 to 3 cents when the agent reads a file (measured 2026-12-29). GitHub costs nothing.
 
 ## 0. Before you start
 

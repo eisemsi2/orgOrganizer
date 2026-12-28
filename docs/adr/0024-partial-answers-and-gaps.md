@@ -1,6 +1,6 @@
 # ADR-0024: Partial answers: agents answer what they can and report gaps
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-29)
 - **Date:** 2026-12-15
 - **Amends:** [ADR-0019](0019-llm-routing-and-agents.md) (agent answers), [ADR-0021](0021-llm-aggregation.md)
   (gaps), [ADR-0022](0022-aggregation-holds.md) (held answers), [ADR-0023](0023-hybrid-nodes-draft-and-approve.md)
