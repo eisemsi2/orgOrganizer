@@ -83,6 +83,8 @@ Record each check as **PASS**, **DEVIATION** (the system did something else; say
 
 - **Access:** could anyone see something they shouldn't? Try the denials the guide names (other users get 404),
   and look for leaks: DM text, modal text, citations, gaps, logs, audit details.
+- **Who is asked:** for every request (answer, review, escalation), check the recipient isn't the asker and is the
+  person the ADR names. A PASS on "the manager got it" is wrong if the manager asked the question (#22).
 - **Trust in the answer:** is what reached the asker exactly what the reviewer decided? Compare the final answer
   with the decisions, claim by claim.
 - **Failure behaviour:** when something fails (invalid model output, refused tool call, timeout), is it visible,

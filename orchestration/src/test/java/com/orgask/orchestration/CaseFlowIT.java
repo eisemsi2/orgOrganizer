@@ -292,7 +292,9 @@ class CaseFlowIT {
 
     @Test
     void missedSlaRemindsThenEscalatesToTheParentHolder() {
-        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Release blockers?",
+        // sam (sales) may consult frontend_lead; priya, the holder above carol, isn't the asker (#22).
+        consultableBySales("frontend_lead");
+        UUID caseId = cases.ask(org.tenant(), org.user("sam"), org.id("frontend_lead"), "Release blockers?",
                 new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
         UUID carolRequest = awaitInbox("carol").requestId();
 
@@ -313,7 +315,7 @@ class CaseFlowIT {
                 .containsExactly(new RequestClosed(org.tenant().value(), carolRequest, RequestClosed.Reason.CANCELLED));
 
         assertThat(outcome.kind()).isEqualTo("answer");
-        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).contains("No blockers on frontend.");
+        assertThat(cases.view(org.tenant(), org.user("sam"), caseId).finalAnswer()).contains("No blockers on frontend.");
         assertThat(org.query("select approved_by_user_id from responses r join tasks t on t.id = r.task_id "
                 + "join nodes n on n.id = t.assignee_node_id where t.case_id = ? and n.title = 'frontend_lead'", caseId))
                 .singleElement().satisfies(row -> assertThat(row.get("approved_by_user_id")).isEqualTo(org.id("priya")));
@@ -331,6 +333,80 @@ class CaseFlowIT {
                 .as("nobody waits on a person who has left").isEmpty();
         assertThat(cases.view(org.tenant(), org.user("priya"), caseId).gaps())
                 .anySatisfy(gap -> assertThat(gap.node()).isEqualTo("frontend_lead"));
+    }
+
+    @Test
+    void escalationSkipsTheAskerAndGoesToTheNextHolderUp() {   // #22
+        // priya asks at her own node; carol is late. The holder above carol is priya, the asker: go on up to maya.
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Release blockers?",
+                new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        awaitInbox("carol");
+
+        temporal.sleep(HOUR.plusMinutes(1));
+        temporal.sleep(HOUR.plusMinutes(1));
+        HumanTaskView escalated = awaitInbox("maya");
+
+        assertThat(escalated.nodeTitle()).isEqualTo("frontend_lead");
+        assertThat(humans.inbox(org.tenant(), org.user("priya"))).as("the asker never answers her own question").isEmpty();
+        humans.answer(org.tenant(), org.user("maya"), escalated.requestId(), "No blockers on frontend.", false);
+        result(caseId);
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).finalAnswer()).contains("No blockers on frontend.");
+    }
+
+    @Test
+    void escalationSkipsANodeNobodyHolds() {   // #22
+        // vp_eng loses its holder; sam asks and carol is late: nobody holds the node above her, so maya (above it) is asked.
+        org.run(jdbc -> jdbc.sql("update node_assignments set ends_at = now() where node_id = ?")
+                .param(org.id("vp_eng")).update());
+        consultableBySales("frontend_lead");
+        cases.ask(org.tenant(), org.user("sam"), org.id("frontend_lead"), "Release blockers?",
+                new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        awaitInbox("carol");
+
+        temporal.sleep(HOUR.plusMinutes(1));
+        temporal.sleep(HOUR.plusMinutes(1));
+
+        assertThat(awaitInbox("maya").nodeTitle()).isEqualTo("frontend_lead");
+    }
+
+    @Test
+    void escalationSkipsTheLatePersonsOwnActingRoleAbove() {   // #22, review finding
+        // carol is also acting vp_eng: escalating to "the holder above" would reach carol again; it goes on to maya.
+        org.run(jdbc -> {
+            jdbc.sql("update node_assignments set ends_at = now() where node_id = ?").param(org.id("vp_eng")).update();
+            jdbc.sql("""
+                            insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at)
+                            values (?, ?, ?, ?, 'holder', now())""")
+                    .params(Uuid7.generate(), org.tenant().value(), org.id("vp_eng"), org.id("carol")).update();
+        });
+        consultableBySales("frontend_lead");
+        cases.ask(org.tenant(), org.user("sam"), org.id("frontend_lead"), "Release blockers?",
+                new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        awaitInbox("carol");
+
+        temporal.sleep(HOUR.plusMinutes(1));
+        temporal.sleep(HOUR.plusMinutes(1));
+
+        assertThat(awaitInbox("maya").nodeTitle()).isEqualTo("frontend_lead");
+    }
+
+    @Test
+    void withNobodyAboveButTheAskerTheQuestionStaysWithTheLatePerson() {   // #22
+        // maya asks at frontend_lead; vp_eng is vacant and maya, above it, is the asker: nobody else to ask.
+        org.run(jdbc -> jdbc.sql("update node_assignments set ends_at = now() where node_id = ?")
+                .param(org.id("vp_eng")).update());
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("frontend_lead"), "Release blockers?",
+                new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        UUID carolRequest = awaitInbox("carol").requestId();
+
+        temporal.sleep(HOUR.plusMinutes(1));
+        temporal.sleep(HOUR.plusMinutes(1));
+
+        assertThat(org.query("select recipient_user_id from hitl_requests h join tasks t on t.id = h.task_id "
+                + "where t.case_id = ?", caseId)).extracting(row -> row.get("recipient_user_id"))
+                .as("no request for the asker").containsExactly(org.id("carol"));
+        humans.answer(org.tenant(), org.user("carol"), carolRequest, "No blockers.", false);
+        assertThat(result(caseId).kind()).isEqualTo("answer");
     }
 
     @Test
@@ -1149,7 +1225,8 @@ class CaseFlowIT {
         await(() -> org.query("""
                 select 1 from hitl_requests h join tasks t on t.id = h.task_id
                 where t.case_id = ? and t.assignee_node_id = ? and h.recipient_user_id = ?""",
-                caseId, org.id("frontend_lead"), org.id("priya")).size() == 1, "escalated to priya");
+                caseId, org.id("frontend_lead"), org.id("maya")).size() == 1,
+                "escalated past priya, who asked (#22), to maya");
     }
 
     /** frontend_lead is hybrid at L2 with GitHub granted by carol; its agent calls a tool and cites nothing. */
@@ -1493,7 +1570,7 @@ class CaseFlowIT {
 
     @Test
     void aHoldNobodyDecidesIsRemindedEscalatedAndReleasedMarkedWhenTheWindowEnds() {
-        UUID caseId = conflictAtVpEng(new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        UUID caseId = conflictAtVpEngAskedBySam(new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
         UUID review = awaitReview(caseId, "priya");
 
         // AC11: the SLA passes: priya is reminded, then the manager above (maya) is asked.
@@ -1529,7 +1606,7 @@ class CaseFlowIT {
 
     @Test
     void theManagerAHoldEscalatedToCanDecide() {
-        UUID caseId = conflictAtVpEng(new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        UUID caseId = conflictAtVpEngAskedBySam(new CaseLimits(4, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
         awaitReview(caseId, "priya");
         temporal.sleep(HOUR.plusMinutes(1));
         temporal.sleep(HOUR.plusMinutes(1));
@@ -1740,6 +1817,24 @@ class CaseFlowIT {
         UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Is the launch on track?", limits);
         answer("carol", "The web app is on track.");
         return caseId;
+    }
+
+    /** As {@link #conflictAtVpEng}, asked by sam (consulting the ceo node), so maya above vp_eng isn't the asker (#22). */
+    private UUID conflictAtVpEngAskedBySam(CaseLimits limits) {
+        consultableBySales("ceo");
+        scriptConflict();
+        UUID caseId = cases.ask(org.tenant(), org.user("sam"), org.id("ceo"), "Is the launch on track?", limits);
+        answer("carol", "The web app is on track.");
+        return caseId;
+    }
+
+    /** Lets sam, who holds vp_sales, ask at {@code node} (a consult link, I3). */
+    private void consultableBySales(String node) {
+        org.run(jdbc -> jdbc.sql("""
+                        insert into consult_links (tenant_id, graph_id, target_node_id, source_node_id)
+                        values (?, ?, ?, ?)""")
+                .params(org.tenant().value(), org.id("acme_org"), org.id(node), org.id("vp_sales")).update());
+        syncAuthz();
     }
 
     private void scriptConflict() {
@@ -2265,16 +2360,17 @@ class CaseFlowIT {
         await(() -> notices.stream().anyMatch(n -> n.requestId().equals(first.requestId()) && n.reminder()),
                 "reminder sent");
         temporal.sleep(HOUR.plusMinutes(1));
-        HumanTaskView escalated = awaitInbox("priya");
+        // priya, above carol, asked the question: it goes on up to maya (#22).
+        HumanTaskView escalated = awaitInbox("maya");
 
         // AC7: the manager gets the same kind of request, with the same draft.
         assertThat(escalated.kind()).isEqualTo("approve_draft");
         assertThat(draftOf(escalated.requestId())).containsEntry("id", draftId);
-        humans.approve(org.tenant(), org.user("priya"), escalated.requestId());
+        humans.approve(org.tenant(), org.user("maya"), escalated.requestId());
 
         assertThat(result(caseId).kind()).isEqualTo("answer");
         assertThat(frontendResponses(caseId)).singleElement()
-                .satisfies(r -> assertThat(r).containsEntry("approved_by_user_id", org.id("priya")));
+                .satisfies(r -> assertThat(r).containsEntry("approved_by_user_id", org.id("maya")));
     }
 
     @Test

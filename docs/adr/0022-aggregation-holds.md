@@ -227,7 +227,7 @@ delegate → aggregate ─ no hold ───────────────
     under "No answer from:" with the reason, as for any child that declined. *(Since ADR-0024: as a `declined`
     gap.)*
 - **Reminders and escalation** reuse the human-task path (FR-C3): `escalate` reminds the reviewer, then asks the
-  holder of the parent node, with a new `review` request. The hold's state becomes `escalated` when that request is created (not at the reminder; a tool-data hold never
+  nearest holder above who isn't the asker (vacant nodes passed over; #22), with a new `review` request. The hold's state becomes `escalated` when that request is created (not at the reminder; a tool-data hold never
   becomes `escalated`, ADR-0025 §4).
 - **Decisions** arrive as the `decide` signal (`ReviewDecision`). `HumanTaskService.approve` / `rewrite` check that
   the caller is the recipient of an open review request. The `decideHold` activity checks again under a lock, so a

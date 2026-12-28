@@ -494,9 +494,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 return Escalation.exhausted();
             }
             if (attempt <= 1) {
-                Optional<UUID> parentHolder = graph.node(tx, task.assigneeNode())
-                        .map(GraphNode::parentId)
-                        .flatMap(parent -> graph.currentHolder(tx, parent));
+                Optional<UUID> parentHolder = holderAbove(tx, task, open.map(Map.Entry::getValue));
                 if (parentHolder.isPresent()
                         && open.map(Map.Entry::getValue).filter(parentHolder.get()::equals).isEmpty()) {
                     Optional<UUID> already = tx.sql("select id from hitl_requests where task_id = ? and recipient_user_id = ?")
@@ -550,6 +548,25 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 log.warn("Could not update the message for request {} ({})", request.requestId(), e.toString());
             }
         }
+    }
+
+    /**
+     * Who a late task escalates to: the nearest holder above its node who isn't the asker and isn't who already has
+     * it (#22). Nodes nobody holds are passed over, and so is someone holding two levels (an acting role); the asker is
+     * never asked their own question, as in routing. The walk never leaves the graph: a private root has no parent.
+     * Empty when nobody qualifies: the task then stays with whoever has it.
+     */
+    private Optional<UUID> holderAbove(JdbcClient tx, Task task, Optional<UUID> lateRecipient) {
+        Optional<UUID> node = graph.node(tx, task.assigneeNode()).map(GraphNode::parentId);
+        // The graph has no cycles (a DB trigger refuses them); the bound only guards against a broken row.
+        for (int hops = 0; node.isPresent() && hops < 64; hops++) {
+            Optional<UUID> holder = graph.currentHolder(tx, node.get());
+            if (holder.isPresent() && !holder.get().equals(task.asker()) && !holder.equals(lateRecipient)) {
+                return holder;
+            }
+            node = graph.node(tx, node.get()).map(GraphNode::parentId);
+        }
+        return Optional.empty();
     }
 
     // ------------------------------------------------------------------ agents

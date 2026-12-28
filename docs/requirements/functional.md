@@ -43,7 +43,7 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 |---|---|---|
 | FR-C1 | Human tasks arrive in Slack/Teams DMs with one-click actions; email and web inbox are fallbacks. | P0 |
 | FR-C2 | **Autonomy ladder** per node: **L0** human only · **L1** agent prepares context, human answers · **L2** agent drafts, human approves/edits · **L3** agent answers above a confidence threshold / for allowed question classes, otherwise asks · **L4** autonomous, human gets a digest and can retract. L1–L2 on hybrid nodes: [ADR-0023](../adr/0023-hybrid-nodes-draft-and-approve.md). | P0 (L0–L2) / P1 (L3–L4) |
-| FR-C3 | SLAs with escalation: reminder → delegate → parent. | P0 |
+| FR-C3 | SLAs with escalation: reminder → delegate → parent. The parent is the nearest holder above who isn't the asker; vacant nodes are passed over, and with nobody left the task stays with its holder until the deadline (#22). | P0 |
 | FR-C4 | Out-of-office delegation to a backup user or to the agent. | P1 |
 | FR-C5 | Human edits to drafts are captured as feedback: the draft is kept next to the submitted answer, and the outcome (approved, edited, declined, released) is audited ([ADR-0023](../adr/0023-hybrid-nodes-draft-and-approve.md)). Metrics come with FR-C6. | P0 |
 | FR-C6 | **Shadow mode:** agent drafts silently; agreement metrics are shown to the owner and used to suggest raising autonomy. | P1 |
