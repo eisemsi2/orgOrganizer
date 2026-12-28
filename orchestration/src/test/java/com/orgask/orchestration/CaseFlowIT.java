@@ -1246,16 +1246,20 @@ class CaseFlowIT {
     }
 
     @Test
-    void aFileWithZeroCharactersIsStoredAndItsClaimsAreHeld() {   // #52: Postgres refuses them, failing the whole answer
+    void aFileInUtf16IsStoredQuotedAndItsClaimsAreHeld() {   // #52: Postgres refuses its zero characters
         tools.server("GitHub", List.of(FakeToolGateway.tool("list_issues", "owner", "repo", "state")),
-                (name, arguments) -> FakeToolGateway.ok("a\0b " + ISSUES));
+                (name, arguments) -> FakeToolGateway.ok(ISSUES.replaceAll("(?s).", "$0\0")));
 
         UUID caseId = askWithAToolClaim();
 
         await(() -> org.query("select 1 from holds h join tasks t on t.id = h.task_id where t.case_id = ?", caseId)
                 .size() == 1, "the claims from the file wait for zoe");
         assertThat(org.query("select tc.output from tool_calls tc join tasks t on t.id = tc.task_id where t.case_id = ?",
-                caseId)).singleElement().satisfies(row -> assertThat(row.get("output")).isEqualTo("a\uFFFDb " + ISSUES));
+                caseId)).singleElement().satisfies(row -> assertThat(row.get("output")).isEqualTo(ISSUES));
+        assertThat(org.query("""
+                select e.quote from claim_evidence e join tool_calls tc on tc.id = e.tool_call_id
+                join tasks t on t.id = tc.task_id where t.case_id = ?""", caseId))
+                .extracting(row -> row.get("quote")).containsExactly("Card numbers logged");
     }
 
     @Test

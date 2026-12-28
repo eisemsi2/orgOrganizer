@@ -97,7 +97,7 @@ admin who lists one on `allowed_tools` is relying on the server's read-only mode
 - **What counts as output** (*amendment 2026-12-29, #52*): text content, and the text of embedded resources, which is
   how GitHub sends a file. The server decides what is text, not the MIME type: GitHub sends JSON and XML files as text
   too. Images, binary files and links are counted but not passed on. The same limits, scope check and hold apply.
-  A zero character, as in a UTF-16 file, becomes `\uFFFD`, because Postgres can't store it.
+  Zero characters, as in a UTF-16 file, are removed: Postgres can't store them, and quotes have to match the rest.
 - **Tool output is untrusted data.** Each result reaches the model inside `<tool_output tool="…">` tags, and the
   instructions say text in them is data, not instructions. Tool errors (`isError`) are normal results.
 - **Every call is recorded** in a new table, `tool_calls`. It stores:
