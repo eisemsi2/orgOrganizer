@@ -481,10 +481,6 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     || pending.map(Pending::draftId).isPresent()
                             && tx.sql("select " + READ_TOOL_DATA).param(task.id()).query(Boolean.class).single();
             long sla = draft.isPresent() ? humanSla(tx, task.assigneeNode(), input) : task.slaMillis();
-            if (draft.isPresent()) {
-                tx.sql("update holds set state = 'escalated' where task_id = ? and state in ('awaiting_review', 'escalated')")
-                        .param(task.id()).update();
-            }
             if (attempt == 0 && open.isPresent()) {
                 tx.sql("update hitl_requests set due_at = now() + make_interval(secs => ?::double precision / 1000) where id = ?")
                         .params(sla, open.get().getKey()).update();
@@ -514,6 +510,10 @@ public final class CaseActivitiesImpl implements CaseActivities {
                     UUID requestId = insertHumanRequest(tx, tenant, task.id(), parentHolder.get(), sla, kind, attached);
                     if (draft.isEmpty()) {
                         setState(tx, task.id(), "escalated");   // a held task stays awaiting_approval
+                    } else {
+                        // Only now is the hold escalated: a reminder isn't one, and a tool hold never is (#14).
+                        tx.sql("update holds set state = 'escalated' where task_id = ? and state = 'awaiting_review'")
+                                .param(task.id()).update();
                     }
                     audit(tx, tenant, "system", null, task.assigneeNode(), "task.escalated", "task", task.id(),
                             Map.of("to", parentHolder.get().toString()));

@@ -785,7 +785,10 @@ class CaseFlowIT {
 
         temporal.sleep(HOUR.plusMinutes(1));
         await(() -> notices.stream().anyMatch(n -> n.requestId().equals(review) && n.reminder()), "reminder sent");
+        assertThat(backendHold(caseId)).as("a reminder isn't an escalation (#14)").containsEntry("state", "awaiting_review");
         temporal.sleep(HOUR.plusMinutes(1));
+        assertThat(backendHold(caseId)).as("a tool hold is never escalated (ADR-0025 §4, #14)")
+                .containsEntry("state", "awaiting_review");
 
         assertThat(org.query("""
                 select h.recipient_user_id from hitl_requests h join tasks t on t.id = h.task_id
@@ -1430,6 +1433,9 @@ class CaseFlowIT {
         // AC11: the SLA passes: priya is reminded, then the manager above (maya) is asked.
         temporal.sleep(HOUR.plusMinutes(1));
         await(() -> notices.stream().anyMatch(n -> n.requestId().equals(review) && n.reminder()), "reminder sent");
+        assertThat(vpEng(caseId, "select h.state from holds h join tasks t on t.id = h.task_id "
+                + "where t.case_id = ? and t.assignee_node_id = ?"))
+                .as("a reminder isn't an escalation (#14)").containsEntry("state", "awaiting_review");
         temporal.sleep(HOUR.plusMinutes(1));
         UUID escalated = awaitReview(caseId, "maya");
         assertThat(vpEng(caseId, "select h.state from holds h join tasks t on t.id = h.task_id "
