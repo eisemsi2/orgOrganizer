@@ -89,16 +89,22 @@ other vanished, and the answer looked complete.
   was asked about: …". It isn't `not_covered`, which would say that this node's holder or agent couldn't answer.
 - **Stored** in `tasks.routing_decision.not_asked`, so a retry of the merge finds it.
 
-**Measured** with the routing model on OrgAsk's own org of 11 nodes, 2 rounds with different questions:
+**Measured** with the routing model on an org of 11 nodes: 33 ordinary questions, and 44 with two parts of which 12
+have a part that belongs to nobody, in two rounds (2 and 3 runs per question). The ordinary questions were the same in
+both.
 
 | | Before | After |
 |---|---|---|
-| Parts that belong to nobody, lost without a note | 30 of 31 | 0 of 30 |
-| Notes on ordinary one-part questions (all would be false) | 0 of 165 | 0 of 165 |
-| Ordinary questions: only the right node asked | 61 to 65% | 78 to 82% |
+| Parts that belong to nobody: lost without a note | 30 of 30 | 0 of 30 |
+| Parts a node covers: that node was asked | 185 of 190 | 184 of 190 |
+| Parts a node covers: not asked there, and no note | 5 of 190 | 3 of 190 |
+| Ordinary questions with a note (all would be false) | 0 of 165 | 0 of 165 |
+| Ordinary questions: the right node was asked | 165 of 165 | 165 of 165 |
+| Ordinary questions: only the right node was asked | 103 of 165 | 131 of 165 |
 
-**Alternative: the router lists every part with the reports it asks.** It noted as many, but was a bit worse on ordinary
-questions (76% and once the wrong node), and its answers are longer.
+**Alternative: the router lists every part with the reports it asks.** Tried in the first round only. It noted as many
+(12 of 12), but on ordinary questions it missed the right node twice in 66 and asked only the right one in 50 of 66
+(54 for the chosen design), and its answers are longer.
 
 **Not covered here:** a report left out because of the fan-out limit (still only in the routing reason), and asking
 another report when the first says a part isn't covered (#48, second step).
