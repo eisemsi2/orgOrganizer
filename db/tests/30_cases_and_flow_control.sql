@@ -140,4 +140,14 @@ select test.assert(not exists (select 1 from authz_relationships where resource_
 select test.assert(exists (select 1 from authz_relationships where resource_type = 'response' and resource_id = test.id('r1a') and relation = 'author'),
                    'submitted responses are exposed to SpiceDB');
 
+-- #16: a case nobody could answer (every node declined, withheld or ran out of time) is 'unanswered', not 'failed'
+insert into cases (id, tenant_id, graph_id, origin_node_id, asker_user_id, question)
+values (test.id('c_unanswered'), test.id('acme'), test.id('acme_org'), test.id('vp_eng'), test.id('priya'), 'Q?');
+update cases set status = 'unanswered', closed_at = now() where id = test.id('c_unanswered');
+select test.assert((select status from cases where id = test.id('c_unanswered')) = 'unanswered',
+                   'a case can end unanswered');
+select test.assert_fails(
+    format($q$update cases set status = 'mystery' where id = %L$q$, test.id('c_unanswered')),
+    '23514', 'an unknown case status is refused');
+
 rollback;

@@ -152,6 +152,30 @@ public record FinalAnswer(String kind, String text, List<ClaimDraft> claims, Lis
      */
     public static FinalAnswer perClaim(HeldDraft draft, List<UUID> claimIds, Map<Integer, ClaimChoice> choices,
             UUID reviewer) {
+        return perClaim(draft, claimIds, choices, reviewer, " withheld by their reviewer");
+    }
+
+    /** Why held claims went up undecided (#16): the gap says so, rather than "withheld by their reviewer". */
+    public enum Unreviewed {
+        /** The review was open and nobody decided before the deadline. */
+        DEADLINE(" not reviewed before the deadline, so withheld"),
+        /** Nobody could review them: no holder, or not the one whose access fetched the data. */
+        NO_REVIEWER(" withheld: nobody could review them");
+
+        private final String text;
+
+        Unreviewed(String text) {
+            this.text = text;
+        }
+    }
+
+    /** Every held claim withheld, nobody having decided; the claims that weren't held go up. */
+    public static FinalAnswer unreviewed(HeldDraft draft, List<UUID> claimIds, Unreviewed why) {
+        return perClaim(draft, claimIds, Map.of(), null, why.text);
+    }
+
+    private static FinalAnswer perClaim(HeldDraft draft, List<UUID> claimIds, Map<Integer, ClaimChoice> choices,
+            UUID reviewer, String withheldSuffix) {
         if (claimIds.size() != draft.claims().size()) {
             throw new IllegalArgumentException("one id per claim");
         }
@@ -180,10 +204,10 @@ public record FinalAnswer(String kind, String text, List<ClaimDraft> claims, Lis
         }
         List<Gap> gaps = new ArrayList<>(draft.gaps());
         if (withheld > 0) {
-            gaps.add(Gap.of(draft.nodeTitle(), Gap.Reason.WITHHELD, withheldText(withheld)));
+            gaps.add(Gap.of(draft.nodeTitle(), Gap.Reason.WITHHELD, withheldText(withheld, withheldSuffix)));
         }
         if (claims.isEmpty()) {
-            return new FinalAnswer("declined", withheldText(withheld) + ".", List.of(), gaps);
+            return new FinalAnswer("declined", withheldText(withheld, withheldSuffix) + ".", List.of(), gaps);
         }
         StringBuilder text = new StringBuilder();
         for (ClaimDraft claim : claims) {
@@ -210,8 +234,8 @@ public record FinalAnswer(String kind, String text, List<ClaimDraft> claims, Lis
                 .toList();
     }
 
-    private static String withheldText(int count) {
-        return (count == 1 ? "1 statement" : count + " statements") + " withheld by their reviewer";
+    private static String withheldText(int count, String suffix) {
+        return (count == 1 ? "1 statement" : count + " statements") + suffix;
     }
 
     private static Set<Integer> notHeld(HeldDraft draft) {

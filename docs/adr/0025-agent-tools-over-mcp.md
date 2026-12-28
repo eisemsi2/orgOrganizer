@@ -155,7 +155,8 @@ admin who lists one on `allowed_tools` is relying on the server's read-only mode
   condition). Nothing tool-based is released unreviewed.
 - **What the asker learns about withheld claims:** a gap with the new reason **`withheld`**, for example
   `- Backend on-call bot: 2 statements withheld by their reviewer`. It's honest that there's more, without saying
-  what. Approved and rewritten claims cite `(Backend on-call bot, via GitHub)`: the server's name, never the
+  what. *(#16: when nobody decided, the gap says so: "… not reviewed before the deadline, so withheld", or
+  "… withheld: nobody could review them" when no one could; and a case left with nothing ends `unanswered`.)* Approved and rewritten claims cite `(Backend on-call bot, via GitHub)`: the server's name, never the
   repository, the issue or a link.
 - **Hybrid L2: one review.** The draft review *is* the tool review:
   - the draft view shows each tool claim's evidence;
