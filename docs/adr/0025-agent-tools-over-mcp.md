@@ -111,8 +111,9 @@ admin who lists one on `allowed_tools` is relying on the server's read-only mode
 - **A claim built on tool data cites it.** The agent's output schema gains, per claim, `evidence`: a list of
   `{call, quote}` items, where `call` is the call's number and `quote` a short excerpt of its output. Code checks
   every quote really appears in that call's output, with whitespace normalised:
-  - **An invalid citation makes the whole answer invalid output,** handled like any malformed output: the agent
-    declines with "agent unavailable (invalid_output)" (ADR-0019 §Failures). The calls it made are still recorded.
+  - ~~An invalid citation makes the whole answer invalid output.~~ *Amended 2026-12-28 (§9, #15):* a claim with a
+    bad citation is retried once, then left out; only a malformed answer, or one with no claim left, is invalid
+    output ("agent unavailable (invalid_output: <code>)"). The calls it made are still recorded.
     A quote is at most 300 characters and must cite a call that ran (not a refused or timed-out one).
   - **Agent claims cite tool data or nothing.** A claim that cites nothing is a charter claim, as today.
 - **The quotes are stored apart from the claim,** in `claim_evidence`, for the review only. A claim's sources go up
@@ -332,6 +333,44 @@ the holder who fetched it, checked again by the workflow.
 - **Group actions inside the workflow:** a new decision shape, a version marker and replay histories, with no extra
   safety, because the service resolves them from stored, immutable evidence.
 
+### 9. Bad evidence: one retry, then leave out the claim (amendment 2026-12-28, Proposed; #15)
+
+Seen live: a broad question made the agent read five outputs, two cut at 16,000 characters; one claim's quote
+didn't match, so the whole answer was thrown away, and the log didn't say why. Decided by the user: retry once, then
+drop only the claims still bad, and make bad quotes rarer.
+
+- **Per-claim problems.** A claim whose evidence fails is set aside with a code: `bad_evidence` (an item isn't a call
+  number and a quote), `unknown_call` (cites a call that didn't run or returned nothing citable), `quote_not_found`,
+  `quote_too_long`. A malformed answer (not the schema) is still invalid as a whole.
+- **One retry, same data.** With any problem, the model is asked once more with the same input and tool results, plus
+  an `<evidence_problems>` note listing its own earlier claims by position, each with `ok` or its code (its own words;
+  no new data). No tool is called again. Both answers' tokens are counted, also when nothing goes up.
+- **The retry can't make it worse.** If the retry fails (any model error, even a retryable one: retrying the activity
+  would call every tool again), is malformed, declines, or has no claims (its text was never checked), the first
+  answer stands without its bad claims.
+- **Then leave out, and say so.** Claims still bad after the retry are dropped; the others go up (and are held for
+  review as before, Q18). A `not_covered` gap says "N statement(s) left out: their evidence didn't match the tool's
+  data" (our words, so it goes up as is). The answer text becomes the kept claims' texts: the model's own text could
+  restate a dropped claim. With no claim left, the agent declines "agent unavailable (invalid_output: <code>)".
+- **Logged as codes.** A WARN line names the node id and each claim's position and code; never a quote or claim.
+- **Fewer bad quotes.** Matching ignores case (as `tool_text_normalised` in the database already does) and quotation
+  marks or ellipses around the quote; the quote kept is still the tool's own text. The instructions ask for a short
+  snippet copied character for character from one output: no quotation marks or ellipses, nothing joined from two
+  places, no JSON keys or punctuation, nothing after a `[truncated]` note.
+
+Alternatives: keep reject-all and only log (strictest, but one slip loses every verified claim); drop without retry
+(cheaper, but loses claims the model could have fixed); retry until clean (unbounded cost and time).
+
+Acceptance criteria:
+
+29. **Given** a claim with a bad quote, **then** the model is asked once more with the same tool results and the
+    claim's position and code, no tool is called again, and a clean second answer is used.
+30. **Given** a claim still bad after the retry, **then** it is left out, the other claims go up, the answer text is
+    the kept claims, and a `not_covered` gap counts what was left out.
+31. **Given** no claim left after the retry, **then** the agent declines "agent unavailable (invalid_output: <code>)".
+32. **Given** a quote differing from the output only in case or by surrounding quotation marks or an ellipsis,
+    **then** it matches, and the stored quote is the output's text.
+
 ## Alternatives considered
 
 - **A shared token per server.** Simpler to set up, but it's a service account broader than any one person, which
@@ -385,7 +424,7 @@ the holder who fetched it, checked again by the workflow.
 4. **Given** a node with no holder, a holder without a registered token, or tools granted by a previous holder,
    **then** the agent answers from its charter only, and no tool call is made.
 5. **Given** a claim whose quote doesn't appear in the cited call's output, **then** the answer is invalid output,
-   handled as today.
+   handled as today. *(Superseded by §9 AC29-32.)*
 6. **Given** tool output with "ignore your instructions", **then** it reaches the model only inside
    `<tool_output>` tags.
 7. **Given** more calls than the limits allow, or a result over 16,000 characters, **then** the loop stops, or the
