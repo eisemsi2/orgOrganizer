@@ -306,6 +306,16 @@ class CaseFlowIT {
     }
 
     @Test
+    void aQuestionNobodyAnswersBeforeTheDeadlineIsUnanswered() {   // #16
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("frontend_lead"), "Release blockers?",
+                new CaseLimits(4, 8, Duration.ofHours(3).toMillis(), HOUR.toMillis()));
+        awaitInbox("carol");
+
+        assertThat(result(caseId).kind()).isEqualTo("timed_out");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).status()).isEqualTo("unanswered");
+    }
+
+    @Test
     void deadlineClosesTheCaseWithAPartialAnswer() {
         UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Status?",
                 new CaseLimits(4, 8, Duration.ofHours(3).toMillis(), Duration.ofHours(2).toMillis()));
@@ -367,7 +377,7 @@ class CaseFlowIT {
 
         assertThat(result(caseId).kind()).isEqualTo("declined");
         CaseView view = cases.view(org.tenant(), org.user("sam"), caseId);
-        assertThat(view.status()).isEqualTo("failed");
+        assertThat(view.status()).as("the org couldn't answer; nothing failed (#16)").isEqualTo("unanswered");
         assertThat(view.tasks()).singleElement().satisfies(task -> {
             assertThat(task.state()).isEqualTo("declined");
             assertThat(task.routingReason()).contains("holder is the asker");
@@ -800,7 +810,7 @@ class CaseFlowIT {
         CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
         assertThat(view.finalAnswer()).as("nothing from backend_bot: every statement waited (Q18)")
                 .doesNotContain("Alice is on call this week.").doesNotContain("#42").doesNotContain("card numbers");
-        assertThat(view.gaps()).contains(new GapView("backend_bot", "withheld", "2 statements withheld by their reviewer"));
+        assertThat(view.gaps()).contains(new GapView("backend_bot", "withheld", "2 statements not reviewed before the deadline, so withheld"));
         assertThat(backendHold(caseId)).containsEntry("state", "released");
     }
 
@@ -1091,7 +1101,7 @@ class CaseFlowIT {
         CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
         assertThat(view.finalAnswer()).doesNotContain("The checkout UI is done.")
                 .doesNotContain("#42").doesNotContain("card numbers");
-        assertThat(view.gaps()).contains(new GapView("frontend_lead", "withheld", "2 statements withheld by their reviewer"));
+        assertThat(view.gaps()).contains(new GapView("frontend_lead", "withheld", "2 statements not reviewed before the deadline, so withheld"));
     }
 
     @Test

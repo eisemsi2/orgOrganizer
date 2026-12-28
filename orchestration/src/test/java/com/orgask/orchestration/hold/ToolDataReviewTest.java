@@ -99,24 +99,24 @@ class ToolDataReviewTest {
         HeldDraft onlyTools = new HeldDraft("answer", "Issue #42 is open.", List.of(draft(List.of()).claims().get(1)),
                 Set.of(0), "Backend bot", List.of());
 
-        FinalAnswer answer = FinalAnswer.perClaim(onlyTools, List.of(ISSUE_CLAIM), Map.of(), null);
+        FinalAnswer answer = FinalAnswer.unreviewed(onlyTools, List.of(ISSUE_CLAIM), FinalAnswer.Unreviewed.NO_REVIEWER);
 
         assertThat(answer.kind()).isEqualTo("declined");
         assertThat(answer.claims()).isEmpty();
-        assertThat(answer.text()).isEqualTo("1 statement withheld by their reviewer.");
+        assertThat(answer.text()).as("nobody could review it (#16)").isEqualTo("1 statement withheld: nobody could review them.");
         assertThat(answer.gaps()).containsExactly(
-                new Gap("Backend bot", Reason.WITHHELD, "1 statement withheld by their reviewer"));
+                new Gap("Backend bot", Reason.WITHHELD, "1 statement withheld: nobody could review them"));
     }
 
     @Test
     void noDecisionAtTheDeadlineWithholdsEveryHeldClaimAndKeepsTheAnswersGaps() {
         Gap notCovered = new Gap("Backend bot", Reason.NOT_COVERED, "the accessibility review");
 
-        FinalAnswer answer = FinalAnswer.perClaim(draft(List.of(notCovered)), IDS, Map.of(), null);
+        FinalAnswer answer = FinalAnswer.unreviewed(draft(List.of(notCovered)), IDS, FinalAnswer.Unreviewed.DEADLINE);
 
         assertThat(answer.claims()).extracting(ClaimDraft::text).containsExactly("Alice is on call this week.");
-        assertThat(answer.gaps()).containsExactly(notCovered,
-                new Gap("Backend bot", Reason.WITHHELD, "2 statements withheld by their reviewer"));
+        assertThat(answer.gaps()).as("nobody decided: not 'by their reviewer' (#16)").containsExactly(notCovered,
+                new Gap("Backend bot", Reason.WITHHELD, "2 statements not reviewed before the deadline, so withheld"));
         assertThat(answer.kind()).isEqualTo("partial");
     }
 

@@ -255,6 +255,7 @@ public final class SlackMessages {
         String heading = switch (caseStatus) {
             case "answered" -> "Here is the answer:";
             case "partially_answered" -> "Partial answer (not every node answered):";
+            case "unanswered" -> "Nobody could answer your question.";
             case "cancelled" -> "Your question was cancelled.";
             case "failed" -> "Your question could not be answered.";
             default -> "Your question ended: " + escape(caseStatus);
