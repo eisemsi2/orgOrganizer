@@ -20,6 +20,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -45,6 +46,7 @@ public final class CharterReview {
     private final String model;
     private final Chart chart;
     private final int maxDepth;
+    private final int maxFanOut;
     private final Duration pause;
     /** Every position that a question from the top can reach. The top itself asks, so it isn't tested. */
     private final List<Position> tested;
@@ -64,6 +66,7 @@ public final class CharterReview {
         this.model = model;
         this.chart = new Chart(top, maxDepth, maxFanOut);
         this.maxDepth = maxDepth;
+        this.maxFanOut = maxFanOut;
         this.pause = pause;
         this.tested = chart.all().stream().filter(position -> position != top && chart.reachable(position.title())).toList();
         if (tested.isEmpty()) {
@@ -89,12 +92,17 @@ public final class CharterReview {
             }
         }
         double others = tested.size() + 1 + RUNS * (UNCLEAR * questions
-                + Reviewer.QUESTIONS * tested.stream().filter(CharterReview::answersFromCharter).count());
+                + Reviewer.QUESTIONS * tested.stream().filter(Position::answersFromCharter).count());
         int charters = chart.all().stream().mapToInt(position -> position.charter().summary().length()).sum() / CHARACTERS_PER_TOKEN;
         tokensIn += others * (300 + 2.0 * charters / chart.all().size()) + charters;
         int calls = (int) Math.round(routed + others);
+        // New questions run twice before and twice after, and about half of the review's twice more. Same calls are free.
+        double decisions = routed / (questions * (RUNS + UNCLEAR * MORE_RUNS));
+        int perSuggestion = (int) Math.round(6 + decisions * RUNS * (2 * 0.8 * (Trials.TOPIC_QUESTIONS + 1.5 * Reviewer.QUESTIONS)
+                + 0.8 * 0.5 * questions));
         return new Estimate(tested.size(), questions, calls, 3 * calls,
-                new TokenUsage(Math.round(tokensIn), (long) calls * TOKENS_OUT, 0));
+                new TokenUsage(Math.round(tokensIn), (long) calls * TOKENS_OUT, 0), perSuggestion,
+                new TokenUsage(Math.round(perSuggestion * tokensIn / calls), (long) perSuggestion * TOKENS_OUT, 0));
     }
 
     /**
@@ -107,19 +115,36 @@ public final class CharterReview {
         return run(progress, estimate().mostCalls());
     }
 
+    /**
+     * Reviews, suggests changes for what other words can fix, and tests each of them.
+     *
+     * @param reviewed gets the review as soon as it's done
+     * @throws ReviewStopped if the provider can't be used
+     */
+    public Suggestions suggest(Consumer<String> progress, Consumer<Review> reviewed) {
+        return suggest(progress, reviewed, estimate().mostCallsWithSuggestions());
+    }
+
+    Suggestions suggest(Consumer<String> progress, Consumer<Review> reviewed, int mostCalls) {
+        return with(progress, mostCalls, work -> {
+            Run run = new Run(work, progress);
+            Review review = run.review();
+            reviewed.accept(review);
+            return new Trials(chart, maxDepth, maxFanOut, work, progress).suggest(review, run.asked);
+        });
+    }
+
     Review run(Consumer<String> progress, int mostCalls) {
-        MeteredClient metered = new MeteredClient(client, mostCalls, AT_ONCE, pause, progress);
+        return with(progress, mostCalls, work -> new Run(work, progress).review());
+    }
+
+    private <T> T with(Consumer<String> progress, int mostCalls, Function<Work, T> job) {
         ExecutorService workers = Executors.newFixedThreadPool(AT_ONCE);
         try {
-            return new Run(new Work(metered, model, workers), progress).review();
+            return job.apply(new Work(new MeteredClient(client, mostCalls, AT_ONCE, pause, progress), model, workers));
         } finally {
             workers.shutdownNow();
         }
-    }
-
-    /** People know more than their charter says. An agent at the bottom knows nothing else. */
-    private static boolean answersFromCharter(Position position) {
-        return position.hasAgent() && position.reports().isEmpty();
     }
 
     /** What a real question gets there is a decline (RuleBasedRouter). Managers can still pass it on. */
@@ -132,6 +157,8 @@ public final class CharterReview {
         private final Work work;
         private final Consumer<String> progress;
         private final List<Finding> findings = new ArrayList<>();
+        /** The test questions behind the numbers. */
+        private final List<Asked> asked = new ArrayList<>();
 
         Run(Work work, Consumer<String> progress) {
             this.work = work;
@@ -144,7 +171,6 @@ public final class CharterReview {
             List<Optional<List<String>>> written = work.all(tested, position -> work.attempt(
                     "What the charter of %s means".formatted(position.title()), () -> work.reviewer.questionsFor(position)));
 
-            List<Asked> asked = new ArrayList<>();
             for (int i = 0; i < tested.size(); i++) {
                 for (String question : written.get(i).orElse(List.of())) {
                     asked.add(new Asked(question, tested.get(i)));
@@ -161,7 +187,7 @@ public final class CharterReview {
             List<Asked> several = needSeveral(unclear);
             asked.removeAll(several);
 
-            List<Position> agents = tested.stream().filter(CharterReview::answersFromCharter).toList();
+            List<Position> agents = tested.stream().filter(Position::answersFromCharter).toList();
             if (!agents.isEmpty()) {
                 progress.accept("Checking whether the agents' charters contain the answers");
             }
@@ -319,7 +345,7 @@ public final class CharterReview {
         }
     }
 
-    private interface Check {
+    interface Check {
         boolean holds(Asked one, Chart chart, Chart.Trip trip);
     }
 }

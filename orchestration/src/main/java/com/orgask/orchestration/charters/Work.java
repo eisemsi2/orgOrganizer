@@ -25,6 +25,7 @@ import java.util.function.Supplier;
 final class Work {
 
     final Reviewer reviewer;
+    final Suggester suggester;
     private final MeteredClient metered;
     private final String model;
     private final ExecutorService workers;
@@ -37,6 +38,7 @@ final class Work {
 
     Work(MeteredClient metered, String model, ExecutorService workers) {
         this.reviewer = new Reviewer(metered, model);
+        this.suggester = new Suggester(metered, model);
         this.metered = metered;
         this.model = model;
         this.workers = workers;

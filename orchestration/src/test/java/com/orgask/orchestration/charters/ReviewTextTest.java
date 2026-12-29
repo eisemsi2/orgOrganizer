@@ -112,7 +112,7 @@ class ReviewTextTest {
 
     @Test
     void theEstimateSaysWhereTheChartersGoAndWhatItCosts() {
-        Estimate estimate = new Estimate(4, 12, 96, 288, new TokenUsage(81_400, 28_800, 0));
+        Estimate estimate = new Estimate(4, 12, 96, 288, new TokenUsage(81_400, 28_800, 0), 90, new TokenUsage(60_000, 40_000, 0));
 
         assertThat(ReviewText.of(estimate, "muse-ember-1.1", "api.meta.ai")).isEqualTo("""
                 4 positions, about 12 test questions. Nobody in your company is asked.
@@ -123,13 +123,13 @@ class ReviewTextTest {
 
     @Test
     void anotherModelsPriceIsNotGuessed() {
-        assertThat(ReviewText.of(new Estimate(4, 12, 96, 288, new TokenUsage(81_400, 28_800, 0)), "my-model", "llm.acme.test"))
+        assertThat(ReviewText.of(new Estimate(4, 12, 96, 288, new TokenUsage(81_400, 28_800, 0), 90, new TokenUsage(60_000, 40_000, 0)), "my-model", "llm.acme.test"))
                 .contains("29,000 out. It stops").doesNotContain("cent");
     }
 
     @Test
     void aBigOrgTakesLonger() {
-        assertThat(ReviewText.of(new Estimate(90, 270, 1800, 5400, TokenUsage.NONE), "my-model", "llm.acme.test"))
+        assertThat(ReviewText.of(new Estimate(90, 270, 1800, 5400, TokenUsage.NONE, 300, TokenUsage.NONE), "my-model", "llm.acme.test"))
                 .contains("About 1,800 calls").contains("It stops at 5,400 calls.").endsWith("Takes about 6 minutes.");
     }
 

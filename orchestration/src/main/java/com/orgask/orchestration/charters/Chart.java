@@ -50,6 +50,10 @@ final class Chart {
         }
     }
 
+    Position top() {
+        return top;
+    }
+
     List<Position> all() {
         return List.copyOf(positions.values());
     }
@@ -80,6 +84,13 @@ final class Chart {
             }
         }
         return false;
+    }
+
+    /** Whether somebody who decided about this question read one of these charters. */
+    boolean read(Trip trip, Set<String> charters) {
+        return trip.seen().stream().map(positions::get).filter(position -> !position.reports().isEmpty())
+                .anyMatch(position -> charters.contains(position.title())
+                        || position.reports().stream().anyMatch(report -> charters.contains(report.title())));
     }
 
     /**
