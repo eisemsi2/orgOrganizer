@@ -1,5 +1,6 @@
 package com.orgask.setup;
 
+import com.orgask.core.Charter;
 import com.orgask.setup.OrgFile.AnsweredBy;
 import com.orgask.setup.OrgFile.Model;
 import com.orgask.setup.OrgFile.Person;
@@ -116,7 +117,7 @@ sealed interface Change {
         }
     }
 
-    record CharterChanged(UUID id, String title, String from, OrgFile.Charter to) implements Change {
+    record CharterChanged(UUID id, String title, String from, Charter to) implements Change {
         @Override
         public String toString() {
             List<String> before = from.lines().toList();

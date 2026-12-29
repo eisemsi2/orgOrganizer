@@ -1,0 +1,73 @@
+package com.orgask.orchestration.charters;
+
+import com.orgask.orchestration.charters.Score.Pair;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+import java.util.Random;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
+
+/**
+ * Better, worse or can't tell (ADR-0029 §5).
+ *
+ * @param lost    questions that don't reach their position any more
+ * @param gone    questions whose answer is no longer in the charter
+ * @param shakier other questions that got worse, which can be chance
+ */
+public record Comparison(Verdict verdict, List<Score> scores, List<String> lost, List<String> gone, List<String> shakier) {
+
+    private static final int DRAWS = 4000;
+    /** Of the draws on each side that are left out: 2.5%. */
+    private static final int OUTSIDE = DRAWS / 40;
+
+    /**
+     * Asks again about what looks lost before it counts: with two runs, chance alone does that often.
+     *
+     * @param reachedLater  whether the question reaches its position when it's asked more often
+     * @param answeredLater whether the charter has the answer when that's asked more often
+     */
+    static Comparison of(List<Score> scores, Predicate<Score> reachedLater, Predicate<Score> answeredLater) {
+        List<Score> lost = scores.stream().filter(score -> looksLost(score.right())).filter(reachedLater.negate()).toList();
+        List<Score> gone = scores.stream().filter(score -> score.answered().filter(Comparison::looksLost).isPresent())
+                .filter(answeredLater.negate()).toList();
+        List<Score> shakier = scores.stream().filter(score -> !lost.contains(score) && !gone.contains(score))
+                .filter(score -> pairs(score).anyMatch(pair -> pair.after() < pair.before())).toList();
+        List<Score> topic = scores.stream().filter(Score::aboutTopic).toList();
+        boolean worse = !lost.isEmpty() || !gone.isEmpty() || changed(scores, Score::right) < 0 || changed(scores, Score::only) < 0
+                || changed(scores.stream().filter(score -> score.answered().isPresent()).toList(), score -> score.answered().orElseThrow()) < 0;
+        boolean better = changed(topic, Score::right) > 0 || changed(topic, Score::only) > 0;
+        return new Comparison(worse ? Verdict.WORSE : better ? Verdict.BETTER : Verdict.CANNOT_TELL, List.copyOf(scores),
+                questions(lost), questions(gone), questions(shakier));
+    }
+
+    static boolean looksLost(Pair pair) {
+        return pair.before() == 1 && pair.after() == 0;
+    }
+
+    private static Stream<Pair> pairs(Score score) {
+        return Stream.of(Optional.of(score.right()), Optional.of(score.only()), score.answered()).flatMap(Optional::stream);
+    }
+
+    /** 1 or -1 if the questions improved or got worse on average, whichever of them you happen to ask; otherwise 0. */
+    private static int changed(List<Score> scores, Function<Score, Pair> measure) {
+        double[] changes = scores.stream().map(measure).mapToDouble(pair -> pair.after() - pair.before()).toArray();
+        if (changes.length == 0) {
+            return 0;
+        }
+        Random pick = new Random(3);   // the same questions always get the same verdict
+        double[] sums = new double[DRAWS];
+        for (int draw = 0; draw < DRAWS; draw++) {
+            for (int i = 0; i < changes.length; i++) {
+                sums[draw] += changes[pick.nextInt(changes.length)];
+            }
+        }
+        Arrays.sort(sums);
+        return sums[OUTSIDE] > 0 ? 1 : sums[DRAWS - 1 - OUTSIDE] < 0 ? -1 : 0;
+    }
+
+    private static List<String> questions(List<Score> scores) {
+        return scores.stream().map(Score::question).toList();
+    }
+}

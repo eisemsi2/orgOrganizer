@@ -119,8 +119,8 @@ final class Chart {
      */
     private RoutingContext context(String original, Position at, String question, int depth) {
         Map<UUID, String> charters = new HashMap<>();
-        charters.put(id(at.title()), at.charter());
-        at.reports().forEach(report -> charters.put(id(report.title()), report.charter()));
+        charters.put(id(at.title()), at.charter().summary());
+        at.reports().forEach(report -> charters.put(id(report.title()), report.charter().summary()));
         return new RoutingContext(question, original, node(at),
                 new NodeBinding(at.answeredBy(), 0, Optional.empty(), Optional.empty(), Optional.empty()),
                 at.held() ? Optional.of(HOLDER) : Optional.empty(), at.reports().stream().map(this::node).toList(), depth,

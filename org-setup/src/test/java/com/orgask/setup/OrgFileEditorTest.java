@@ -1,0 +1,150 @@
+package com.orgask.setup;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.orgask.core.Charter;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+
+class OrgFileEditorTest {
+
+    private static final String FILE = """
+            # Our org. 🙂 Ask Maya before you change it.
+            company: Acme
+            people:
+              maya: { name: Maya, email: maya@acme.test }
+
+            org:
+              title: CEO
+              held by: maya
+              answers: strategy, funding   # not prices
+              reports:
+                # The biggest team
+                - title: Support
+                  held by: maya
+                  answers: returns, refunds, broken machines
+                  knows: |
+                    Returns within 14 days.
+                    "Broken" means: it doesn't start.
+
+                - title: Billing
+                  held by: maya
+                  leaves to others: 'prices (Sales), it''s theirs'
+                  answers: >-
+                    invoices,
+                    refunds
+            """;
+
+    @Test
+    void replacesOneValueAndNothingElse() {
+        assertThat(change(FILE, "Support", charter -> new Charter("returns, broken machines", charter.leavesToOthers(), charter.knows())))
+                .isEqualTo(FILE.replace("answers: returns, refunds, broken machines", "answers: returns, broken machines"));
+    }
+
+    @Test
+    void aCommentBehindTheValueStays() {
+        assertThat(change(FILE, "CEO", charter -> new Charter("strategy, budget", charter.leavesToOthers(), charter.knows())))
+                .isEqualTo(FILE.replace("strategy, funding   # not prices", "strategy, budget   # not prices"));
+    }
+
+    @Test
+    void addsWhatIsLeftToOthersBelowTheAnswers() {
+        assertThat(change(FILE, "Support", charter -> new Charter(charter.answers(), Optional.of("refunds (Billing)"), charter.knows())))
+                .isEqualTo(FILE.replace("broken machines\n", "broken machines\n      leaves to others: refunds (Billing)\n"));
+        assertThat(change(FILE, "CEO", charter -> new Charter(charter.answers(), Optional.of("prices (Sales)"), charter.knows())))
+                .isEqualTo(FILE.replace("# not prices\n", "# not prices\n  leaves to others: prices (Sales)\n"));
+    }
+
+    @Test
+    void replacesTextInQuotesAndOverSeveralLines() {
+        assertThat(change(FILE, "Billing", charter -> new Charter("invoices, all refunds", Optional.of("prices (Sales)"), charter.knows())))
+                .isEqualTo(FILE.replace("'prices (Sales), it''s theirs'", "prices (Sales)")
+                        .replace(">-\n        invoices,\n        refunds\n", "invoices, all refunds\n"));
+    }
+
+    @Test
+    void takesALineOutWhenNothingIsLeft() {
+        assertThat(change(FILE, "Billing", charter -> new Charter(charter.answers(), Optional.empty(), charter.knows())))
+                .isEqualTo(FILE.replace("      leaves to others: 'prices (Sales), it''s theirs'\n", ""));
+    }
+
+    @Test
+    void severalChartersAtOnce() {
+        Charter support = new Charter("returns", Optional.of("refunds (Billing)"), Optional.of("Returns within 14 days.\n\"Broken\" means: it doesn't start."));
+        Charter billing = new Charter("all refunds", Optional.of("prices (Sales), it's theirs"), Optional.empty());
+
+        OrgFile changed = OrgFileReader.read(OrgFileEditor.withCharters(FILE, Map.of("Support", support, "Billing", billing)));
+
+        assertThat(changed.top().reports()).extracting(OrgFile.Position::charter).containsExactly(support, billing);
+    }
+
+    @Test
+    void textThatYamlWouldReadDifferentlyIsQuoted() {
+        for (String text : List.of("refunds: all", "refunds #1", "- refunds", "'quoted'", "yes: \"no\"", "{refunds}", "null", "*all", "back\\slash", "äöü 🙂",
+                "12", "a, b", "@home", "%", "refunds:", "~", "! now")) {
+            String changed = change(FILE, "Support", charter -> new Charter(text, Optional.of(text), charter.knows()));
+
+            assertThat(OrgFileReader.read(changed).top().reports().getFirst().charter())
+                    .as(text).isEqualTo(new Charter(text, Optional.of(text), Optional.of("Returns within 14 days.\n\"Broken\" means: it doesn't start.")));
+        }
+    }
+
+    @Test
+    void severalLinesStayReadable() {
+        assertThat(change(FILE, "Support", charter -> new Charter("returns\nbroken machines", charter.leavesToOthers(), charter.knows())))
+                .isEqualTo(FILE.replace("answers: returns, refunds, broken machines\n",
+                        "answers: |\n        returns\n        broken machines\n"));
+        assertThat(change(FILE, "Support", charter -> new Charter(charter.answers(), charter.leavesToOthers(), Optional.of("One.\nTwo."))))
+                .as("in place of other lines, and the empty line behind them stays")
+                .isEqualTo(FILE.replace("        Returns within 14 days.\n        \"Broken\" means: it doesn't start.\n",
+                        "        One.\n        Two.\n"));
+    }
+
+    @Test
+    void windowsLinesAndAFileWithoutALastLineBreak() {
+        String windows = FILE.replace("\n", "\r\n");
+        String changed = change(windows, "Support", charter -> new Charter("returns", Optional.of("refunds (Billing)"), charter.knows()));
+        assertThat(changed).isEqualTo(FILE.replace("answers: returns, refunds, broken machines\n",
+                "answers: returns\n      leaves to others: refunds (Billing)\n").replace("\n", "\r\n"));
+
+        String last = "company: A\npeople:\n  m: { name: M, email: m@a.test }\norg:\n  title: CEO\n  held by: m\n  answers: all";
+        assertThat(change(last, "CEO", charter -> new Charter("most", Optional.of("prices (Sales)"), Optional.empty())))
+                .isEqualTo(last.replace("answers: all", "answers: most\n  leaves to others: prices (Sales)"));
+    }
+
+    @Test
+    void theOldTextIsReturnedWhenNothingChanges() {
+        assertThat(change(FILE, "Support", charter -> charter)).isEqualTo(FILE);
+    }
+
+    @Test
+    void whatCannotBeChangedSafelyIsRefused() {
+        String oneLine = "company: A\npeople:\n  m: { name: M, email: m@a.test }\norg: { title: CEO, held by: m, answers: all }\n";
+        assertThatThrownBy(() -> change(oneLine, "CEO", charter -> new Charter("all", Optional.of("prices"), Optional.empty())))
+                .isInstanceOf(OrgFileException.class).hasMessageContaining("line 4").hasMessageContaining("CEO");
+
+        String shared = "company: A\npeople:\n  m: { name: M, email: m@a.test }\norg:\n  title: CEO\n  held by: m\n  answers: &all everything\n"
+                + "  reports:\n    - title: Sales\n      held by: m\n      answers: *all\n";
+        assertThatThrownBy(() -> change(shared, "Sales", charter -> new Charter("prices", Optional.empty(), Optional.empty())))
+                .as("the same text belongs to two positions").isInstanceOf(OrgFileException.class).hasMessageContaining("Sales");
+
+        assertThatThrownBy(() -> OrgFileEditor.withCharters(FILE, Map.of("Nobody", new Charter("x", Optional.empty(), Optional.empty()))))
+                .isInstanceOf(OrgFileException.class).hasMessageContaining("Nobody");
+    }
+
+    private interface Edit {
+        Charter of(Charter charter);
+    }
+
+    private static String change(String yaml, String title, Edit edit) {
+        return OrgFileEditor.withCharters(yaml, Map.of(title, edit.of(find(OrgFileReader.read(yaml).top(), title).orElseThrow().charter())));
+    }
+
+    private static Optional<OrgFile.Position> find(OrgFile.Position at, String title) {
+        return at.title().equals(title) ? Optional.of(at)
+                : at.reports().stream().map(report -> find(report, title)).flatMap(Optional::stream).findFirst();
+    }
+}

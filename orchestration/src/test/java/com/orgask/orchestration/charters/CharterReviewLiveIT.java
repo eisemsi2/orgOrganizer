@@ -3,12 +3,14 @@ package com.orgask.orchestration.charters;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.orgask.core.Charter;
 import com.orgask.graph.BindingKind;
 import com.orgask.llm.ApiKey;
 import com.orgask.llm.LlmEndpoint;
 import com.orgask.llm.OpenAiCompatibleLlmClient;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -59,6 +61,10 @@ class CharterReviewLiveIT {
     }
 
     private static Position position(String title, BindingKind answeredBy, String answers, Position... reports) {
-        return new Position(title, answers, answeredBy, true, List.of(reports));
+        return new Position(title, charter(answers), answeredBy, true, List.of(reports));
+    }
+
+    private static Charter charter(String answers) {
+        return new Charter(answers, Optional.empty(), Optional.empty());
     }
 }

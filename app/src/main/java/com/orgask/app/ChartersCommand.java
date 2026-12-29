@@ -82,7 +82,7 @@ final class ChartersCommand {
     }
 
     private static Position position(OrgFile.Position position) {
-        return new Position(position.title(), position.charter().summary(), switch (position.answeredBy()) {
+        return new Position(position.title(), position.charter(), switch (position.answeredBy()) {
             case PERSON -> BindingKind.HUMAN;
             case AGENT -> BindingKind.AGENT;
             case AGENT_AND_PERSON -> BindingKind.HYBRID;

@@ -78,7 +78,7 @@ final class Reviewer {
     }
 
     boolean hasAnswer(String question, Position position) {
-        return yes(ANSWER, "<question>" + escape(question) + "</question>\n<charter>" + escape(position.charter())
+        return yes(ANSWER, "<question>" + escape(question) + "</question>\n<charter>" + escape(position.charter().summary())
                 + "</charter>\n", "has_answer", "hasAnswer");
     }
 
@@ -107,7 +107,7 @@ final class Reviewer {
 
     private static boolean says(List<Position> positions, String title, String quote) {
         return !quote.isEmpty() && positions.stream()
-                .anyMatch(position -> position.title().equals(title) && clean(position.charter()).contains(quote));
+                .anyMatch(position -> position.title().equals(title) && clean(position.charter().summary()).contains(quote));
     }
 
     /** What the model copied from an element: sometimes still escaped. */
@@ -127,7 +127,7 @@ final class Reviewer {
     }
 
     private static String element(Position position) {
-        return "<position title=\"" + escape(position.title()) + "\">" + escape(position.charter()) + "</position>\n";
+        return "<position title=\"" + escape(position.title()) + "\">" + escape(position.charter().summary()) + "</position>\n";
     }
 
     /** One line without control characters: it's printed to a terminal and compared. */
