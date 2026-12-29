@@ -31,7 +31,7 @@ If a run wasn't as it should be, it's routed three more times. Only what happens
 |---|---|
 | Who should answer? | A question goes to somebody else, too or instead. One finding for the same group of positions |
 | Topic not named | A question gets stuck. It names the charter where that happened, often a manager's: whoever routes sees only the next level |
-| Too thin | The charter names nothing to ask about |
+| Too thin | The charter names nothing to ask about. Not for managers: theirs may name only what the reports answer |
 | Different facts | Two charters can't both be true. Both are quoted, and a quote that isn't in the charter is dropped |
 | Agent can't answer | The question reaches an agent whose charter lacks the answer. People aren't checked: they know more than their charter |
 | Kept by a manager | A manager answers what a position below should. "Leaves to others" would be wrong advice here: the question would no longer get that far |
@@ -63,10 +63,13 @@ With Muse Ember 1.1 on 2026-12-29:
 - **The example org:** nothing to look at, in one run.
 - **OrgAsk's own ten positions,** already reworded several times: 100% reached the right one, 83% nobody else. An older suite
   that we use for them measured 97% and 78% on other questions.
+- **The advice for a manager who keeps questions:** in a small org, the accountant's questions reached the accountant in 0% of
+  the runs. With "invoices (Accountant)" in the manager's charter it was 100%. With "leaves to others: invoices" it stayed 0%,
+  and they got stuck one level higher.
 - **The check for questions that need several positions** was right in 36 of 36 tries, on 12 questions.
 - **Cost and time:** 1.3 cents for 4 positions, 2.3 to 2.9 for 7, 6.4 for 10 with long charters. 27 to 50 seconds.
 
-These are three small orgs, so they show that it works, not how often it's wrong.
+These are small orgs, so they show that it works, not how often it's wrong.
 
 ## Consequences
 - Every review writes new questions, so its percentages can't be compared with the last ones. The output says so. Comparing an

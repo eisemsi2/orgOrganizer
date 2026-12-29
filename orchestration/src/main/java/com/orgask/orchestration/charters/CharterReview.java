@@ -186,7 +186,8 @@ public final class CharterReview {
             overlaps(asked);
             unnamed(asked);
             for (int i = 0; i < tested.size(); i++) {
-                if (written.get(i).filter(List::isEmpty).isPresent()) {
+                // A manager's charter may only name what the reports answer. Too vague, and their questions get stuck.
+                if (tested.get(i).reports().isEmpty() && written.get(i).filter(List::isEmpty).isPresent()) {
                     findings.add(new Finding.TooThin(tested.get(i).title()));
                 }
             }

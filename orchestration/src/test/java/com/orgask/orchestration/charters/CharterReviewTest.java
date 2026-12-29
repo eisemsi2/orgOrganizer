@@ -14,6 +14,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -258,6 +260,13 @@ class CharterReviewTest {
     }
 
     @Test
+    void aManagerMayOnlyNameWhatTheReportsAnswer() {
+        write("Engineering");
+
+        assertThat(review().findings()).as("if it's too vague, the reports' questions get stuck").isEmpty();
+    }
+
+    @Test
     void anAgentWhoseCharterLacksTheAnswer() {
         hasAnswer = false;
 
@@ -353,6 +362,7 @@ class CharterReviewTest {
 
     @Test
     void atTheLimitItShowsWhatItHasSoFar() {
+        compareChartersFirst();
         goesTo("What does it cost?", "Sales", "Engineering", "Backend");
         int untilBothRunsAreDone = 1 + 4 + 2 * (2 + 2 + 2 + 2);
 
@@ -368,12 +378,16 @@ class CharterReviewTest {
     }
 
     @Test
-    void aQuestionThatWasNotFollowedTwiceSaysNothing() {
-        Review review = new CharterReview(model, "router", ceo, 4, 8).run(progress -> {}, 1 + 4 + 2);
+    void aQuestionThatWasNotFollowedTwiceIsNotCounted() {
+        compareChartersFirst();
+        int oneCallShort = 1 + 4 + 2 * (1 + 2 + 2 + 2) - 1;
 
-        assertThat(review.questions()).isLessThan(4);
+        Review review = new CharterReview(model, "router", ceo, 4, 8).run(progress -> {}, oneCallShort);
+
+        assertThat(review.questions()).isEqualTo(3);
+        assertThat(review.right()).isEqualTo(1.0);
         assertThat(review.findings()).isEmpty();
-        assertThat(review.notChecked()).isNotEmpty();
+        assertThat(review.notChecked()).hasSize(1);
     }
 
     @Test
@@ -467,6 +481,22 @@ class CharterReviewTest {
 
     private Review review() {
         return new CharterReview(model, "router", ceo, 4, 8, Duration.ZERO).run(progress -> {});
+    }
+
+    /** Its call is always one of the first, so that it never misses out at a limit. */
+    private void compareChartersFirst() {
+        CountDownLatch compared = new CountDownLatch(1);
+        model.answer(request -> {
+            try {
+                if (request.output().name().equals("contradictions")) {
+                    compared.countDown();
+                }
+                assertThat(compared.await(10, TimeUnit.SECONDS)).isTrue();
+                return answer(request);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        });
     }
 
     private static Position leaf(String title, String charter, BindingKind answeredBy) {
