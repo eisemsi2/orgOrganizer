@@ -245,11 +245,9 @@ class ChartersCommandTest {
             return new LlmResult(switch (request.output().name()) {
                 case "test_questions" -> Map.of("questions", List.of(
                         request.input().contains("title=\"Sales\"") ? "What does it cost?" : "How long does a refund take?"));
-                case "routing_decision" -> request.input().contains("<question>What does it cost?")
-                        ? Map.of("action", "decline", "targets", List.of(), "reason", "r", "notAsked", List.of())
-                        : Map.of("action", "delegate", "reason", "r", "notAsked", List.of(), "targets", List.of(Map.of(
-                                "nodeId", request.input().replaceAll("(?s).*<report id=\"([^\"]+)\" title=\"Support\".*", "$1"),
-                                "question", "How long?")));
+                case "routing_decision" -> request.input().contains("<question>Is it expensive?") && request.input().contains("what things cost")
+                        ? to("Sales", request) : request.input().matches("(?s).*<question>(What does it cost|Is it expensive).*") ? Map.of("action", "decline", "targets", List.of(), "reason", "r", "notAsked", List.of())
+                        : to("Support", request);
                 case "has_answer" -> Map.of("hasAnswer", false);
                 case "contradictions" -> Map.of("contradictions", List.of());
                 case "charter_suggestions" -> Map.of("suggestions", suggestions);
@@ -257,5 +255,10 @@ class ChartersCommandTest {
                 default -> throw new AssertionError(request.output().name());
             }, request.model(), new TokenUsage(100, 10, 0));
         };
+    }
+
+    private static Map<String, Object> to(String title, LlmRequest request) {
+        return Map.of("action", "delegate", "reason", "r", "notAsked", List.of(), "targets", List.of(Map.of("nodeId",
+                request.input().replaceAll("(?s).*<report id=\"([^\"]+)\" title=\"" + title + "\".*", "$1"), "question", "How long?")));
     }
 }

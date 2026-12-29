@@ -6,6 +6,7 @@ import com.orgask.orchestration.charters.Suggestions.Tried;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /** Suggested changes and how they did, in words for the person who picks from them. */
@@ -16,17 +17,18 @@ public final class SuggestionText {
 
     private SuggestionText() {}
 
-    /** The suggestions a person can pick, in the order of their numbers: better ones first, worse ones never. */
+    /** The suggestions a person can pick, in the order of their numbers: better ones first. */
     public static List<Suggestion> offered(Suggestions suggestions) {
-        return with(suggestions, false).stream().map(Tried::suggestion).toList();
+        return those(suggestions, Comparison::offered).stream().map(Tried::suggestion).toList();
     }
 
     public static String of(Suggestions suggestions, String model) {
-        List<Tried> offered = with(suggestions, false);
-        List<Tried> worse = with(suggestions, true);
+        List<Tried> offered = those(suggestions, Comparison::offered);
+        List<Tried> worse = those(suggestions, comparison -> comparison.verdict() == Verdict.WORSE);
+        List<Tried> useless = those(suggestions, comparison -> comparison.verdict() != Verdict.WORSE && !comparison.offered());
         StringBuilder text = new StringBuilder();
         if (offered.isEmpty()) {
-            text.append(worse.isEmpty() ? "No change to suggest: what is left to look at needs somebody who knows the company.\n"
+            text.append(suggestions.tried().isEmpty() ? "No change to suggest: what is left to look at needs somebody who knows the company.\n"
                     : "No change to suggest.\n");
         } else {
             text.append(ReviewText.count(offered.size(), "change")).append(" you can make. ")
@@ -36,7 +38,7 @@ public final class SuggestionText {
             Tried tried = offered.get(i);
             boolean alone = suggestions.together().isPresent() && !suggestions.together().get().suggestions().contains(tried.suggestion());
             text.append("\n%d. %s%s".formatted(i + 1, headline(tried), changes(tried)))
-                    .append("   ").append(verdict(tried.comparison().verdict())).append(aboutTheTopic(tried)).append('\n')
+                    .append("   ").append(verdict(tried.comparison().verdict())).append(": ").append(aboutTheTopic(tried)).append('\n')
                     .append(gotWorse(tried.comparison()))
                     .append(alone ? "     Can't be combined with those above: it changes the same words.\n" : "");
             if (!tried.moved().isEmpty()) {
@@ -47,6 +49,11 @@ public final class SuggestionText {
         if (!worse.isEmpty()) {
             text.append("\nTried, but it makes something worse:\n");
             worse.forEach(tried -> text.append("\n   ").append(headline(tried)).append(changes(tried)).append(gotWorse(tried.comparison())));
+        }
+        if (!useless.isEmpty()) {
+            text.append("\nTried, but it improved nothing:\n");
+            useless.forEach(tried -> text.append("\n   ").append(headline(tried)).append(changes(tried))
+                    .append("     ").append(aboutTheTopic(tried)).append('\n'));
         }
         if (!suggestions.without().isEmpty()) {
             text.append("\nFor finding%s %s it has no suggestion.\n".formatted(suggestions.without().size() == 1 ? "" : "s",
@@ -60,8 +67,8 @@ public final class SuggestionText {
                 .append(", with the review.").toString();
     }
 
-    private static List<Tried> with(Suggestions suggestions, boolean worse) {
-        return suggestions.tried().stream().filter(tried -> tried.comparison().verdict() == Verdict.WORSE == worse)
+    private static List<Tried> those(Suggestions suggestions, Predicate<Comparison> which) {
+        return suggestions.tried().stream().filter(tried -> which.test(tried.comparison()))
                 .sorted((one, other) -> one.comparison().verdict().compareTo(other.comparison().verdict())).toList();
     }
 
@@ -81,7 +88,7 @@ public final class SuggestionText {
 
     private static String aboutTheTopic(Tried tried) {
         List<Score> scores = tried.comparison().scores().stream().filter(Score::aboutTopic).toList();
-        return scores.isEmpty() ? ": there were no new questions about it." : ": %s about it went only to %s %s of the time, now %s."
+        return scores.isEmpty() ? "there were no new questions about it." : "%s about it went only to %s %s of the time, now %s."
                 .formatted(ReviewText.count(scores.size(), "new question"), tried.suggestion().owner(),
                         share(scores, score -> score.only().before()), share(scores, score -> score.only().after()));
     }
@@ -106,8 +113,8 @@ public final class SuggestionText {
         Comparison comparison = together.comparison();
         List<Score> scores = comparison.scores();
         int count = together.suggestions().size();
-        return "%s together: %s. %s, before and now:\n".formatted(count < offered ? count + " of them" : count == 2 ? "Both" : "All " + count, verdict(comparison.verdict()),
-                ReviewText.count(scores.size(), "test question"))
+        String which = count < offered ? count + " of them" : count == 2 ? "Both" : "All " + count;
+        return "%s together: %s. %s, before and now:\n".formatted(which, verdict(comparison.verdict()), ReviewText.count(scores.size(), "test question"))
                 + "   %s → %s  reached the right position\n".formatted(share(scores, score -> score.right().before()),
                         share(scores, score -> score.right().after()))
                 + "   %s → %s  reached nobody else\n".formatted(share(scores, score -> score.only().before()),

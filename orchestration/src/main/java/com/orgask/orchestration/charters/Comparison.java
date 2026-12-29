@@ -46,6 +46,14 @@ public record Comparison(Verdict verdict, List<Score> scores, List<String> lost,
                 questions(lost), questions(gone), questions(shakier));
     }
 
+    /** Whether a person should get to pick it. "Can't tell" is no reason to add words that changed nothing. */
+    boolean offered() {
+        List<Score> topic = scores.stream().filter(Score::aboutTopic).toList();
+        double gain = topic.stream().mapToDouble(score -> score.right().after() - score.right().before()
+                + score.only().after() - score.only().before()).sum();
+        return verdict != Verdict.WORSE && (topic.isEmpty() || gain > 0);
+    }
+
     static boolean looksLost(Pair pair) {
         return pair.before() == 1 && pair.after() == 0;
     }

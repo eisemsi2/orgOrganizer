@@ -97,9 +97,9 @@ public final class CharterReview {
         tokensIn += others * (300 + 2.0 * charters / chart.all().size()) + charters;
         int calls = (int) Math.round(routed + others);
         // New questions run twice before and twice after, and about half of the review's twice more. Same calls are free.
-        // Half as much again for asking what looks lost once more, and for testing all changes together (measured).
+        // Times 2.5 for the positions above that change as well, for asking again, and for all changes together (measured).
         double decisions = routed / (questions * (RUNS + UNCLEAR * MORE_RUNS));
-        int perSuggestion = (int) Math.round(6 + 1.5 * decisions * RUNS * (2 * 0.8 * (Trials.TOPIC_QUESTIONS + 1.5 * Reviewer.QUESTIONS)
+        int perSuggestion = (int) Math.round(6 + 2.5 * decisions * RUNS * (2 * 0.8 * (Trials.TOPIC_QUESTIONS + 1.5 * Reviewer.QUESTIONS)
                 + 0.8 * 0.5 * questions));
         return new Estimate(tested.size(), questions, calls, 3 * calls,
                 new TokenUsage(Math.round(tokensIn), (long) calls * TOKENS_OUT, 0), perSuggestion,

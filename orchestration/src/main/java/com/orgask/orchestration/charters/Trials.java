@@ -255,7 +255,7 @@ final class Trials {
 
     private Optional<Suggestions.Together> together(List<Trial> trials, List<Comparison> comparisons) {
         List<Trial> good = IntStream.range(0, trials.size()).boxed()
-                .filter(i -> comparisons.get(i).verdict() != Verdict.WORSE)
+                .filter(i -> comparisons.get(i).offered())
                 .sorted(Comparator.comparing(i -> comparisons.get(i).verdict()))   // as they're offered: the first one wins
                 .map(trials::get).toList();
         List<Suggestion> fitting = Suggestion.fitting(chart.top(), good.stream().map(trial -> trial.suggestions().getFirst()).toList());

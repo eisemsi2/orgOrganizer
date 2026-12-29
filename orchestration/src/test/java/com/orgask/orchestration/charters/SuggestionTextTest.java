@@ -28,7 +28,9 @@ class SuggestionTextTest {
                     List.of(), List.of(), List.of("Q3")), List.of("Can I see all refunds?"));
     private static final Tried UNCLEAR = new Tried(OUTAGES, List.of(new Change("Head", charter("the roadmap", null),
             charter("the roadmap, outages (App)", null))),
-            new Comparison(Verdict.CANNOT_TELL, List.of(score("Q4", true, 1, 1)), List.of(), List.of(), List.of()), List.of());
+            new Comparison(Verdict.CANNOT_TELL, List.of(score("Q4", true, 0.5, 1)), List.of(), List.of(), List.of()), List.of());
+    private static final Tried USELESS = new Tried(OUTAGES, UNCLEAR.changes(),
+            new Comparison(Verdict.CANNOT_TELL, List.of(score("Q4", true, 0, 0)), List.of(), List.of(), List.of()), List.of());
     private static final Tried BAD = new Tried(MACHINES, List.of(new Change("Billing", charter("invoices, payment problems", null),
             charter("invoices", null))), new Comparison(Verdict.WORSE, List.of(score("Q5", true, 0, 1), score("Lost?", false, 1, 0)),
             List.of("Lost?"), List.of("Gone?"), List.of()), List.of());
@@ -58,7 +60,7 @@ class SuggestionTextTest {
                      Head, answers
                        - the roadmap
                        + the roadmap, outages (App)
-                   CAN'T TELL: 1 new question about it went only to App 100% of the time, now 100%.
+                   CAN'T TELL: 1 new question about it went only to App 50% of the time, now 100%.
 
                 Both together: BETTER. 2 test questions, before and now:
                    75% → 75%  reached the right position
@@ -117,6 +119,23 @@ class SuggestionTextTest {
                 .startsWith("No change to suggest: what is left to look at needs somebody who knows the company.\n");
         assertThat(SuggestionText.of(new Suggestions(List.of(BAD), Optional.empty(), List.of(), List.of(), USED), "m"))
                 .startsWith("No change to suggest.\n\nTried, but it makes something worse:\n");
+    }
+
+    @Test
+    void whatImprovedNothingIsNamedButNotOffered() {
+        Suggestions suggestions = new Suggestions(List.of(USELESS, GOOD), Optional.empty(), List.of(), List.of(), USED);
+
+        assertThat(SuggestionText.offered(suggestions)).containsExactly(REFUNDS);
+        assertThat(SuggestionText.of(suggestions, "m")).startsWith("1 change you can make.").contains("""
+
+                Tried, but it improved nothing:
+
+                   Outages: App answers. For finding 4.
+                     Head, answers
+                       - the roadmap
+                       + the roadmap, outages (App)
+                     1 new question about it went only to App 0% of the time, now 0%.
+                """);
     }
 
     @Test
