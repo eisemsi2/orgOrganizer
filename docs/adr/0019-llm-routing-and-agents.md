@@ -45,7 +45,7 @@ its output on reasoning for what is mostly a lookup: over 90% of a question's co
 keeps `medium`, because reading tool data and quoting it exactly is harder. A node can set its own effort
 (`node_bindings.reasoning_effort`, one of the values sent on the wire).
 
-*Amendment 2026-12-29 (#48, Proposed):* the router also lists the parts of the question it asks nobody about
+*Amendment (#48, accepted 2026-12-29):* the router also lists the parts of the question it asks nobody about
 (`notAsked`), and code turns them into gaps ([ADR-0024 §3a](0024-partial-answers-and-gaps.md)).
 
 **Secrets.** `llm_providers.secret_ref` is resolved at call time. This milestone supports only `env:NAME`; other

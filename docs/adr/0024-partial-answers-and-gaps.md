@@ -76,7 +76,7 @@ So a gap anywhere below makes every node above it partial, up to the case. *(Dec
 The model never writes, merges or drops a gap. Both aggregators, rule-based and LLM, use the same code for this.
 (The router names parts nobody was asked about, see 3a, but code accepts only words copied from the question.)
 
-### 3a. A part of the question that nobody was asked about is a gap (*amendment 2026-12-29, #48, Proposed*)
+### 3a. A part of the question that nobody was asked about is a gap (*amendment, #48, accepted 2026-12-29*)
 
 Gaps used to come only from nodes that were asked. When a question had two parts and the router passed on one, the
 other vanished, and the answer looked complete.
@@ -115,8 +115,34 @@ we could show someone today"), all from one question. The case is then partial a
 the prompt against this didn't help: half sentences still came, and ordinary questions got worse (the right node missed in
 3 of 165, one false note). So it isn't used.
 
-**Not covered here:** a report left out because of the fan-out limit (still only in the routing reason), and asking
-another report when the first says a part isn't covered (#48, second step).
+### 3b. Reports left out by the fan-out limit are a gap (*amendment 2026-12-29, #48, Proposed*)
+
+A node asks at most 8 reports by default. "Who is on holiday next week?" at a node with 12 reports got the answers of 8 and
+looked complete.
+
+- **Rule:** when as many reports are chosen as the limit allows and the node has more, its answer gets the gap
+  `{node, not_covered, "asked only 8 of its 12 reports, because one question goes to at most 8"}`. Code writes the text.
+- **Why not only when more were chosen:** the routing model is told the limit and stops there. Asked four
+  broad questions with 12 reports (3 runs each), it passed them on 10 times, always to exactly 8 reports, and mentioned the
+  others only 2 times.
+- **Accepted cost:** if exactly 8 of 12 really were enough, the answer is partial without need.
+- A part without text (3a) is left out when this gap is there: it is usually about the same reports.
+- **Not reported:** a report that authorization refuses. It would tell the asker that the report exists (Q20).
+
+### 3c. Not built: asking further reports when the first ones can't answer (*measured 2026-12-29, #48, Proposed*)
+
+The idea: when no asked report covers a part, ask the node's other reports once. Simulated with the routing model on an org
+of 11 nodes, 65 questions, 2 runs each. The limits were set before measuring: build it if it finds at least 2% of the
+existing answers with today's charters, or 5% with a first version of them, as a new company would have.
+
+| | Today's charters | First version |
+|---|---|---|
+| Existing answers the first try missed | 3 of 162 (1.9%) | 3 of 132 (2.3%) |
+| Found by a second try | 3 (1.9%) | 2 (1.5%) |
+| More people and agents asked | 11 on top of 193 | 27 on top of 238 |
+
+So it would interrupt more people for few answers. In these cases the asker already sees that the asked node couldn't
+answer. To be measured again when real companies use OrgAsk.
 
 **All gaps are stored. Only 10 are shown.** *(Decided 2026-12-15.)* Gaps grow up the tree the way claims do.
 - **Storage:** every gap is kept and passed up, so none is lost.
@@ -255,3 +281,8 @@ Parts nobody was asked about (#48):
 17. **Given** a router that lists nothing, or the rules, **then** nothing changes.
 18. **Given** two children asked the same two-part question that each leave out what the other answers, **then** neither
     part is a gap. **Given** both leave out the same part, **then** it is listed once.
+
+Reports left out by the limit (#48):
+19. **Given** a node with more reports than the fan-out limit, **when** as many are chosen as the limit allows, **then**
+    its answer is `partial` with one `not_covered` gap that says how many were asked. **Given** fewer are chosen, or all
+    are asked, or one was refused by authorization, **then** there is no such gap.

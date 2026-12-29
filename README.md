@@ -114,11 +114,11 @@ counted in `unseenClaims`, not shown. It goes up unreviewed, with a note saying 
 
 **Gaps** ([ADR-0024](docs/adr/0024-partial-answers-and-gaps.md)): a case's `finalAnswer` is the answer body only. What
 it doesn't cover is in `gaps`, next to it: a list of `{"node", "reason", "text"}`, where `reason` is `not_covered` (an
-agent answered only part), `declined`, `timed_out`, `failed`, `withheld` (statements from tool data their holder
-didn't release, or nobody reviewed before the deadline, ADR-0025) or `not_asked` (a part of the question the router
-asked nobody about, copied from the question). Any gap anywhere below makes the case `partially_answered`. A draft
-(below) shows its own `gaps` too. A case with nothing to send (the node declined, every statement was withheld, or
-time ran out) is `unanswered`; `failed` means a system error.
+agent answered only part, or a node has more reports than one question may go to), `declined`, `timed_out`, `failed`,
+`withheld` (statements from tool data their holder didn't release, or nobody reviewed before the deadline, ADR-0025)
+or `not_asked` (a part of the question the router asked nobody about, copied from the question). Any gap anywhere
+below makes the case `partially_answered`. A draft (below) shows its own `gaps` too. A case with nothing to send (the
+node declined, every statement was withheld, or time ran out) is `unanswered`; `failed` means a system error.
 
 **Drafts** ([ADR-0023](docs/adr/0023-hybrid-nodes-draft-and-approve.md)): on a hybrid node at L2, the node's agent
 drafts first and the holder's inbox shows `"kind": "approve_draft"`. At L1 the draft is notes for a question

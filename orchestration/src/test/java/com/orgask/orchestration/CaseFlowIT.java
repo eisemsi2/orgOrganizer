@@ -2600,6 +2600,36 @@ class CaseFlowIT {
     }
 
     @Test
+    void reportsLeftOutBecauseOfTheLimitAreAGap() {   // ADR-0024 AC19, #48: the model chose one and didn't mention the other
+        useRouterModel("muse-ember-1.1");
+        routing = request -> delegate(Map.of("frontend_lead", "Who in frontend is on holiday?"), "Leads know.");
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Who is on holiday next week?",
+                new CaseLimits(4, 1, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        answer("carol", "Nobody on frontend.");
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
+        assertThat(view.status()).isEqualTo("partially_answered");
+        assertThat(view.gaps()).containsExactly(new GapView("vp_eng", "not_covered",
+                "asked only 1 of its 2 reports, because one question goes to at most 1"));
+    }
+
+    @Test
+    void theLimitIsSaidOnceAlsoWhenTheRouterNoticedIt() {   // it then lists parts in its own words, which are never shown
+        useRouterModel("muse-ember-1.1");
+        routing = request -> leavingOut("Who is on holiday in the backend team?");
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Who is on holiday next week?",
+                new CaseLimits(4, 1, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        answer("carol", "Nobody on frontend.");
+        result(caseId);
+
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).gaps()).singleElement()
+                .satisfies(gap -> assertThat(gap.reason()).isEqualTo("not_covered"));
+    }
+
+    @Test
     void whatARouterWroteForALowerNodeNeverReachesTheAskerAsAGap() {   // ADR-0024 AC14, #48
         useRouterModel("muse-ember-1.1");
         String passedOn = "Is the frontend ready? Also, who covers for the CFO who leaves in May?";

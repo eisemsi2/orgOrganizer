@@ -52,6 +52,19 @@ public record RoutingContext(
                 asker, charters);
     }
 
+    /**
+     * What the asker is told when the fan-out limit was reached and the node has more reports (ADR-0024 §3b). Whether
+     * the others mattered isn't known: a model that is told the limit chooses that many and doesn't mention the rest.
+     *
+     * @param chosen how many reports the router chose
+     * @param asked  how many of them are asked, after authorization
+     */
+    public Optional<String> leftOut(int chosen, int asked) {
+        return chosen < maxFanOut || candidates.size() <= maxFanOut ? Optional.empty()
+                : Optional.of("asked only %d of its %d reports, because one question goes to at most %d".formatted(
+                        asked, candidates.size(), maxFanOut));
+    }
+
     public boolean isRoot() {
         return depth == 0;
     }
