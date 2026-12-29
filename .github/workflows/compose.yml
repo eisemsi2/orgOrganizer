@@ -1,0 +1,19 @@
+name: compose
+
+on:
+  push:
+    paths-ignore: ["docs/**", "**/*.md"]
+  pull_request:
+    paths-ignore: ["docs/**", "**/*.md"]
+
+permissions:
+  contents: read
+
+jobs:
+  start-ask-restart-answer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start everything, ask, restart, answer
+        run: ./scripts/test-compose.sh

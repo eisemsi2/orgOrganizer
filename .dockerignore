@@ -1,0 +1,26 @@
+# Only what the build needs. Everything else stays out of the build, .env and other secrets included.
+# A new Gradle module must be added here; the build fails without it.
+*
+!gradle
+!gradlew
+!gradle.properties
+!settings.gradle.kts
+!build-logic
+!platform-core
+!persistence
+!db/migration
+!authz
+!graph
+!llm
+!channel-slack
+!tools-mcp
+!orchestration
+!test-support
+!app
+**/build
+**/.gradle
+**/.kotlin
+**/.env*
+**/*.pem
+**/*.key
+**/application-local.*
