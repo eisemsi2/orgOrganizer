@@ -17,9 +17,10 @@ import java.util.UUID;
  * @param gaps     the gaps its response reported, its own and those carried up from below (ADR-0024)
  * @param origins  per claim id, the nodes whose own answers it comes from, through every merge below (#27); a claim
  *                 missing here is taken to come from this child alone
+ * @param question what this child was asked; blank if not known
  */
 public record ChildResult(String nodeTitle, String outcome, Optional<String> answer, List<StoredClaim> claims,
-        List<Gap> gaps, Map<UUID, Set<UUID>> origins) {
+        List<Gap> gaps, Map<UUID, Set<UUID>> origins, String question) {
 
     public ChildResult {
         Objects.requireNonNull(nodeTitle, "nodeTitle");
@@ -28,6 +29,18 @@ public record ChildResult(String nodeTitle, String outcome, Optional<String> ans
         claims = List.copyOf(claims);
         gaps = List.copyOf(gaps);
         origins = Map.copyOf(origins);
+        Objects.requireNonNull(question, "question");
+    }
+
+    /** The same result of a child that was asked {@code question}. */
+    public ChildResult asked(String question) {
+        return new ChildResult(nodeTitle, outcome, answer, claims, gaps, origins, question);
+    }
+
+    /** A child whose question isn't known. */
+    public ChildResult(String nodeTitle, String outcome, Optional<String> answer, List<StoredClaim> claims,
+            List<Gap> gaps, Map<UUID, Set<UUID>> origins) {
+        this(nodeTitle, outcome, answer, claims, gaps, origins, "");
     }
 
     /** A child whose claims' origins aren't known: each is taken to come from this child alone. */

@@ -13,11 +13,13 @@ import java.util.Objects;
  */
 public record Gap(String node, Reason reason, String text) {
 
-    /** Must match the check on {@code responses.gaps} in migration V12. */
+    /** Must match the check on {@code responses.gaps} (V12, last changed in V19). */
     public static final int MAX_TEXT = 300;
 
     public enum Reason {
         NOT_COVERED, DECLINED, TIMED_OUT, FAILED,
+        /** A part of the question the router asked nobody about (#48), in the words of the question; may be blank. */
+        NOT_ASKED,
         /** Tool-based statements their reviewer withheld, or nobody reviewed in time (ADR-0025 §4). Counted, never quoted. */
         WITHHELD;
 

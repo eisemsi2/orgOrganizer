@@ -2579,6 +2579,67 @@ class CaseFlowIT {
     }
 
     @Test
+    void aPartNobodyWasAskedAboutReachesTheAskerFromBelow() {   // ADR-0024 AC15, #48
+        useRouterModel("muse-ember-1.1");
+        routing = request -> {
+            if (offers(request, "vp_eng")) {
+                return delegate(Map.of("vp_eng", "Is the frontend ready? Also, who orders the laptops?"), "Engineering.");
+            }
+            return leavingOut("who orders the laptops?");
+        };
+
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"),
+                "Is the frontend ready? Also, who orders the laptops?", CaseLimits.defaults());
+        answer("carol", "It is ready.");
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        CaseView view = cases.view(org.tenant(), org.user("maya"), caseId);
+        assertThat(view.status()).isEqualTo("partially_answered");
+        assertThat(view.finalAnswer()).contains("It is ready.");
+        assertThat(view.gaps()).containsExactly(new GapView("vp_eng", "not_asked", "who orders the laptops?"));
+    }
+
+    @Test
+    void whatARouterWroteForALowerNodeNeverReachesTheAskerAsAGap() {   // ADR-0024 AC14, #48
+        useRouterModel("muse-ember-1.1");
+        String passedOn = "Is the frontend ready? Also, who covers for the CFO who leaves in May?";
+        routing = request -> offers(request, "vp_eng") ? delegate(Map.of("vp_eng", passedOn), "Engineering.")
+                : leavingOut("who covers for the CFO who leaves in May?");
+
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"),
+                "Is the frontend ready? Also, who orders the laptops?", CaseLimits.defaults());
+        answer("carol", "It is ready.");
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).gaps())
+                .containsExactly(new GapView("vp_eng", "not_asked", ""));
+    }
+
+    @Test
+    void aPartAnotherBranchWasAskedAboutIsNotAGap() {   // ADR-0024 AC18, #48
+        useRouterModel("muse-ember-1.1");
+        String both = "Is the frontend ready? Also, who orders the laptops?";
+        routing = request -> offers(request, "vp_eng")
+                ? delegate(Map.of("vp_eng", both, "vp_sales", both), "Either may know.")
+                : leavingOut("who orders the laptops?");
+
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), both, CaseLimits.defaults());
+        answer("carol", "It is ready.");
+        answer("sam", "I order the laptops.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).gaps()).isEmpty();
+    }
+
+    /** VP Engineering's router asks the frontend lead only, and says that it left {@code part} out. */
+    private Map<String, Object> leavingOut(String part) {
+        Map<String, Object> choice = new java.util.HashMap<>(
+                delegate(Map.of("frontend_lead", "Is the frontend ready?"), "Frontend only."));
+        choice.put("notAsked", List.of(part));
+        return choice;
+    }
+
+    @Test
     void aGapTwoLevelsDownReachesTheAskerAndMakesTheCasePartial() {   // AC5
         agent = request -> request.input().contains("backend_bot") ? Map.of("answered", true,
                 "answer", "The payment API passed load testing.", "confidence", 0.8, "declineReason", "",

@@ -150,7 +150,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 RoutingDecision fallback = router.route(prepared.context().withoutCandidates()).decision();
                 decision = withReason(fallback, "no chosen report accepts tasks from this node; " + fallback.reason());
             } else if (accepted.size() < delegate.targets().size()) {
-                decision = new RoutingDecision.Delegate(accepted, delegate.reason() + "; %d refused by authorization"
+                decision = new RoutingDecision.Delegate(accepted, delegate.notAsked(), delegate.reason() + "; %d refused by authorization"
                         .formatted(delegate.targets().size() - accepted.size()));
             }
         }
@@ -179,13 +179,14 @@ public final class CaseActivitiesImpl implements CaseActivities {
         for (GraphNode candidate : candidates) {
             graph.charterSummary(tx, candidate.id()).ifPresent(summary -> charters.put(candidate.id(), summary));
         }
-        return new RoutingContext(task.question(), node, graph.binding(tx, node.id()), graph.currentHolder(tx, node.id()),
-                candidates, input.depth(), input.limits().maxDepth(), input.limits().maxFanOut(), task.asker(), charters);
+        return new RoutingContext(task.question(), task.originalQuestion(), node, graph.binding(tx, node.id()),
+                graph.currentHolder(tx, node.id()), candidates, input.depth(), input.limits().maxDepth(),
+                input.limits().maxFanOut(), task.asker(), charters);
     }
 
     private static RoutingDecision withReason(RoutingDecision decision, String reason) {
         return switch (decision) {
-            case RoutingDecision.Delegate d -> new RoutingDecision.Delegate(d.targets(), reason);
+            case RoutingDecision.Delegate d -> new RoutingDecision.Delegate(d.targets(), d.notAsked(), reason);
             case RoutingDecision.AskHuman h -> new RoutingDecision.AskHuman(h.userId(), reason);
             case RoutingDecision.AnswerWithAgent a -> new RoutingDecision.AnswerWithAgent(reason);
             case RoutingDecision.Decline d -> new RoutingDecision.Decline(reason);
@@ -208,6 +209,11 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 children = new ArrayList<>();
                 for (RoutingDecision.Target target : delegate.targets()) {
                     children.add(insertChildTask(tx, tenant, task, target, input.depth() + 1, childDeadline));
+                }
+                if (!delegate.notAsked().isEmpty()) {
+                    // Kept for the merge, which reports each part as a gap of this node (ADR-0024 §3a).
+                    tx.sql("update tasks set routing_decision = jsonb_build_object('not_asked', ?::jsonb) where id = ?")
+                            .params(Json.value(delegate.notAsked()), task.id()).update();
                 }
             }
             case RoutingDecision.AskHuman ask -> {
@@ -1011,15 +1017,15 @@ public final class CaseActivitiesImpl implements CaseActivities {
         TenantId tenant = new TenantId(input.tenantId());
         // 1. Read the children's results, then let go of the transaction: aggregation may call a model.
         record Prepared(Optional<AggregateResult> done, String question, List<ChildResult> children,
-                Optional<ProviderConfig> provider) {}
+                List<Gap> notAsked, Optional<ProviderConfig> provider) {}
         Prepared prepared = transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
             Optional<AggregateResult> existing = aggregated(tx, task, input);
             if (existing.isPresent()) {
-                return new Prepared(existing, null, List.of(), Optional.empty());
+                return new Prepared(existing, null, List.of(), List.of(), Optional.empty());
             }
             setState(tx, task.id(), "aggregating");
-            return new Prepared(Optional.empty(), task.question(), childResults(tx, task.id()),
+            return new Prepared(Optional.empty(), task.question(), childResults(tx, task.id()), notAsked(tx, task.id()),
                     providers.routerProvider(tx));
         });
         if (prepared.done().isPresent()) {
@@ -1027,7 +1033,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
         }
 
         // 2. Aggregate, with no transaction open (ADR-0021).
-        Aggregation aggregation = aggregators.aggregate(prepared.provider(), prepared.question(), prepared.children());
+        Aggregation aggregation = aggregators.aggregate(prepared.provider(), prepared.question(), prepared.children())
+                .withOwnGaps(prepared.notAsked());
         AggregatedAnswer aggregated = aggregation.answer();
 
         // 3. Store, unless a retry of this activity got there first.
@@ -1062,6 +1069,21 @@ public final class CaseActivitiesImpl implements CaseActivities {
             audit(tx, tenant, "system", null, task.assigneeNode(), "response.submitted", "response", responseId, details);
             return AggregateResult.wentUp(new TaskOutcome(task.id(), aggregated.kind(), responseId));
         });
+    }
+
+    /** The parts of the question this node's router asked nobody about, as gaps of this node (ADR-0024 §3a). */
+    private static List<Gap> notAsked(JdbcClient tx, UUID taskId) {
+        return tx.sql("""
+                        select n.title, part.text
+                        from tasks t
+                        join nodes n on n.id = t.assignee_node_id
+                        cross join lateral jsonb_array_elements_text(t.routing_decision -> 'not_asked')
+                                with ordinality as part (text, position)
+                        where t.id = ?
+                        order by part.position""")
+                .param(taskId)
+                .query((rs, row) -> Gap.of(rs.getString("title"), Gap.Reason.NOT_ASKED, rs.getString("text")))
+                .list();
     }
 
     /** What an earlier attempt already stored: the answer that went up, or the hold it is waiting in. */
@@ -1412,9 +1434,10 @@ public final class CaseActivitiesImpl implements CaseActivities {
     }
 
     private List<ChildResult> childResults(JdbcClient tx, UUID taskId) {
-        record Child(UUID taskId, String title, String state, String reason, UUID responseId, String kind, String answer) {}
+        record Child(UUID taskId, String title, String question, String state, String reason, UUID responseId, String kind,
+                String answer) {}
         List<Child> children = tx.sql("""
-                        select t.id, n.title, t.state, t.routing_decision ->> 'reason' as reason,
+                        select t.id, n.title, t.question, t.state, t.routing_decision ->> 'reason' as reason,
                                r.id as response_id, r.kind, r.answer
                         from tasks t
                         join nodes n on n.id = t.assignee_node_id
@@ -1423,9 +1446,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
                         order by t.created_at, t.id
                         """)
                 .param(taskId)
-                .query((rs, row) -> new Child(rs.getObject("id", UUID.class), rs.getString("title"), rs.getString("state"),
-                        rs.getString("reason"), rs.getObject("response_id", UUID.class), rs.getString("kind"),
-                        rs.getString("answer")))
+                .query((rs, row) -> new Child(rs.getObject("id", UUID.class), rs.getString("title"),
+                        rs.getString("question"), rs.getString("state"), rs.getString("reason"),
+                        rs.getObject("response_id", UUID.class), rs.getString("kind"), rs.getString("answer")))
                 .list();
 
         List<UUID> responseIds = children.stream().map(Child::responseId).filter(Objects::nonNull).toList();
@@ -1453,14 +1476,15 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 Map<UUID, Set<UUID>> ownOrigins = new HashMap<>();
                 own.forEach(claim -> ownOrigins.put(claim.id(), origins.getOrDefault(claim.id(), Set.of())));
                 return new ChildResult(child.title(), child.kind(), Optional.of(child.answer()), own,
-                        gaps.getOrDefault(child.responseId(), List.of()), ownOrigins);
+                        gaps.getOrDefault(child.responseId(), List.of()), ownOrigins, child.question());
             }
             String outcome = switch (child.state()) {
                 case "declined" -> "declined";
                 case "cancelled" -> "failed";
                 default -> "timed_out";
             };
-            return new ChildResult(child.title(), outcome, Optional.ofNullable(child.reason()), List.of());
+            return new ChildResult(child.title(), outcome, Optional.ofNullable(child.reason()), List.of())
+                    .asked(child.question());
         }).toList();
     }
 
@@ -1529,8 +1553,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
 
     // ------------------------------------------------------------------ helpers
 
-    private record Task(UUID id, UUID caseId, UUID graphId, UUID assigneeNode, String question, UUID asker,
-            String routingAction, String routingReason, long slaMillis) {
+    /** @param originalQuestion the question of the case, as the asker wrote it */
+    private record Task(UUID id, UUID caseId, UUID graphId, UUID assigneeNode, String question, String originalQuestion,
+            UUID asker, String routingAction, String routingReason, long slaMillis) {
 
         boolean routed() {
             return routingAction != null;
@@ -1540,7 +1565,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
     private record RoutingInput(Task task, RoutingContext context, Optional<ProviderConfig> routerProvider) {}
 
     private static final String TASK_QUERY = """
-            select t.id, t.case_id, t.graph_id, t.assignee_node_id, t.question, c.asker_user_id,
+            select t.id, t.case_id, t.graph_id, t.assignee_node_id, t.question, c.question as original_question,
+                   c.asker_user_id,
                    t.routing_decision ->> 'action' as action, t.routing_decision ->> 'reason' as reason,
                    coalesce((t.routing_decision ->> 'sla_ms')::bigint, 0) as sla_ms
             from tasks t join cases c on c.id = t.case_id
@@ -1560,8 +1586,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
     private static Task mapTask(ResultSet rs, int row) throws SQLException {
         return new Task(rs.getObject("id", UUID.class), rs.getObject("case_id", UUID.class),
                 rs.getObject("graph_id", UUID.class), rs.getObject("assignee_node_id", UUID.class),
-                rs.getString("question"), rs.getObject("asker_user_id", UUID.class), rs.getString("action"),
-                rs.getString("reason"), rs.getLong("sla_ms"));
+                rs.getString("question"), rs.getString("original_question"), rs.getObject("asker_user_id", UUID.class),
+                rs.getString("action"), rs.getString("reason"), rs.getLong("sla_ms"));
     }
 
     private static Optional<TaskOutcome> submittedOutcome(JdbcClient tx, UUID taskId) {

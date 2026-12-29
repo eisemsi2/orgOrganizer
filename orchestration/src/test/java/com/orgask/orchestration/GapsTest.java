@@ -23,14 +23,18 @@ class GapsTest {
                 new Gap("Security", Reason.DECLINED, ""),
                 new Gap("Sales", Reason.TIMED_OUT, ""),
                 new Gap("Billing", Reason.FAILED, ""),
-                new Gap("Backend bot", Reason.WITHHELD, "2 statements withheld by their reviewer")))).contains("""
+                new Gap("Backend bot", Reason.WITHHELD, "2 statements withheld by their reviewer"),
+                new Gap("CEO", Reason.NOT_ASKED, "who orders the laptops?"),
+                new Gap("CEO", Reason.NOT_ASKED, "")))).contains("""
                 Not covered:
                 - Frontend lead: the outcome of the accessibility review
                 - Legal declined: not our area
                 - Security declined
                 - Sales: no answer before the deadline
                 - Billing: failed
-                - Backend bot: 2 statements withheld by their reviewer""");
+                - Backend bot: 2 statements withheld by their reviewer
+                - Nobody was asked about: who orders the laptops?
+                - Nobody was asked about part of the question""");
     }
 
     @Test

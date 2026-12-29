@@ -12,13 +12,24 @@ public sealed interface RoutingDecision {
 
     String reason();
 
-    /** Ask other nodes, then aggregate their answers. */
-    record Delegate(List<Target> targets, String reason) implements RoutingDecision {
+    /**
+     * Ask other nodes, then aggregate their answers.
+     *
+     * @param notAsked parts of the question no target is asked about, copied from the question; blank for a part that
+     *                 couldn't be quoted (ADR-0024 §3a)
+     */
+    record Delegate(List<Target> targets, List<String> notAsked, String reason) implements RoutingDecision {
+        /** Every part of the question goes to some target. */
+        public Delegate(List<Target> targets, String reason) {
+            this(targets, List.of(), reason);
+        }
+
         public Delegate {
             if (targets.isEmpty()) {
                 throw new IllegalArgumentException("a delegation needs at least one target");
             }
             targets = List.copyOf(targets);
+            notAsked = List.copyOf(notAsked);
             Objects.requireNonNull(reason, "reason");
         }
     }

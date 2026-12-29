@@ -42,7 +42,8 @@ the question they restate. *(Decided 2026-12-15.)*
 
 There's a new column, `responses.gaps jsonb` (V12): a list of `{node, reason, text}`, where:
 - `node` is the title of the node the gap is about;
-- `reason` is one of `not_covered`, `declined`, `timed_out` or `failed`;
+- `reason` is one of `not_covered`, `declined`, `timed_out` or `failed` (later also `withheld`, ADR-0025, and
+  `not_asked`, 3a);
 - `text` is what wasn't covered, or why the node didn't answer. It may be empty for `timed_out` and `failed`. At most
   300 characters.
 
@@ -73,6 +74,49 @@ A parent's gaps are, in order:
 So a gap anywhere below makes every node above it partial, up to the case. *(Decided 2026-12-15.)*
 
 The model never writes, merges or drops a gap. Both aggregators, rule-based and LLM, use the same code for this.
+(The router names parts nobody was asked about, see 3a, but code accepts only words copied from the question.)
+
+### 3a. A part of the question that nobody was asked about is a gap (*amendment 2026-12-29, #48, Proposed*)
+
+Gaps used to come only from nodes that were asked. When a question had two parts and the router passed on one, the
+other vanished, and the answer looked complete.
+
+- **The router says what it left out.** Its output gains `notAsked`: the parts of the question it asks no report about.
+- **Only the asker's own words are shown.** Routers read their reports' charters, and a gap reaches the asker. So code
+  finds the part in the question the *asker* wrote (ignoring case, spaces and punctuation) and shows that piece of it,
+  never the model's text. Below the origin, the question a node gets was itself written by a router, so a part that is
+  only in there, or in no question, becomes a gap without text.
+- **"Nobody" must be true.** The whole question is no part, nor is a part that is in a chosen report's sub-question. When
+  answers are merged, a part one child left out is dropped if another child was asked about it and didn't leave it out
+  too. *Limit:* a part without text can't be compared, so it stays, even if another branch did answer it.
+- **It becomes a gap** of the routing node, first in its list, with the new reason `not_asked` (V19), shown as "Nobody
+  was asked about: …". It isn't `not_covered`, which would say that this node's holder or agent couldn't answer.
+- **Stored** in `tasks.routing_decision.not_asked`, so a retry of the merge finds it.
+
+**Measured** with the routing model on an org of 11 nodes: 33 ordinary questions, and 44 with two parts of which 12
+have a part that belongs to nobody, in two rounds (2 and 3 runs per question). The ordinary questions were the same in
+both.
+
+| | Before | After |
+|---|---|---|
+| Parts that belong to nobody: lost without a note | 30 of 30 | 0 of 30 |
+| Parts a node covers: that node was asked | 185 of 190 | 184 of 190 |
+| Parts a node covers: not asked there, and no note | 5 of 190 | 3 of 190 |
+| Ordinary questions with a note (all would be false) | 0 of 165 | 0 of 165 |
+| Ordinary questions: the right node was asked | 165 of 165 | 165 of 165 |
+| Ordinary questions: only the right node was asked | 103 of 165 | 131 of 165 |
+
+**Alternative: the router lists every part with the reports it asks.** Tried in the first round only. It noted as many
+(12 of 12), but on ordinary questions it missed the right node twice in 66 and asked only the right one in 50 of 66
+(54 for the chosen design), and its answers are longer.
+
+**Known limit: half a sentence can be listed.** 3 of the 33 notes were a condition of a question that was passed on ("that
+we could show someone today"), all from one question. The case is then partial although the answer covers it. A sentence in
+the prompt against this didn't help: half sentences still came, and ordinary questions got worse (the right node missed in
+3 of 165, one false note). So it isn't used.
+
+**Not covered here:** a report left out because of the fan-out limit (still only in the routing reason), and asking
+another report when the first says a part isn't covered (#48, second step).
 
 **All gaps are stored. Only 10 are shown.** *(Decided 2026-12-15.)* Gaps grow up the tree the way claims do.
 - **Storage:** every gap is kept and passed up, so none is lost.
@@ -199,3 +243,15 @@ Database:
     - a `partial` row without gaps is rejected;
     - a gap with an unknown reason, a missing field or text over 300 characters is rejected;
     - partial rows from before V12 are backfilled.
+
+Parts nobody was asked about (#48):
+14. **Given** a router that lists a part copied from the question in `notAsked`, **then** the decision keeps it.
+    **Given** a part that isn't in the asker's question, also one copied from a router's sub-question, **then** its text
+    is dropped but the part still counts. **Given** the whole question, a blank or repeated part, or one that a chosen
+    report is asked about, **then** it is ignored.
+15. **Given** such a part and answers to the rest, **then** the node's answer is `partial`, its first gap is
+    `{node, reason: not_asked, text: the part}`, and it reaches the asker from any level.
+16. **Given** nobody answered the rest either, **then** the answer stays `declined` and the gap is still listed.
+17. **Given** a router that lists nothing, or the rules, **then** nothing changes.
+18. **Given** two children asked the same two-part question that each leave out what the other answers, **then** neither
+    part is a gap. **Given** both leave out the same part, **then** it is listed once.

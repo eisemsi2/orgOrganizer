@@ -1,6 +1,8 @@
 package com.orgask.orchestration.aggregation;
 
 import com.orgask.llm.TokenUsage;
+import com.orgask.orchestration.Gap;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -21,6 +23,11 @@ public record Aggregation(AggregatedAnswer answer, String aggregator, Optional<S
         Objects.requireNonNull(fallback, "fallback");
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(usage, "usage");
+    }
+
+    /** The same, with gaps the node itself adds to those of its reports (ADR-0024 §3a). */
+    public Aggregation withOwnGaps(List<Gap> own) {
+        return new Aggregation(answer.withOwnGaps(own), aggregator, fallback, model, usage);
     }
 
     /** Made by rules, without asking a model. */
