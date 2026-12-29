@@ -291,5 +291,9 @@ Parts nobody was asked about (#48):
 Reports left out by the limit (#48):
 19. **Given** a node with more reports than the fan-out limit, **when** as many are chosen as the limit allows, **then**
     its answer is `partial` with one `not_covered` gap that says so. **Given** fewer are chosen, or the only reports left
-    are ones it may not ask, **then** there is no such gap. **Given** a chosen report is refused, **then** the text is the
-    same as without the refusal.
+    are ones it may not ask, **then** there is no such gap.
+
+Reports the node may not ask (Q20):
+20. **Given** a report the node may not ask, **when** the node routes, **then** neither the router nor the asker gets its
+    title, id or charter, the reason doesn't mention it, and the audit log names it. **Given** a report is taken away while
+    a model decides, **then** routing starts over without it.
