@@ -1,7 +1,7 @@
 # ADR-0028: The charter review asks the real router, and nobody else
 
-- **Status:** Proposed. Decided by the user on 2026-12-28: it's a command, our own test suite instead of a product such as
-  Braintrust, and it has to be in before any launch.
+- **Status:** Accepted (2026-12-29). Decided by the user on 2026-12-28: it's a command, our own test suite instead of a product
+  such as Braintrust, and it has to be in before any launch.
 - **Date:** 2026-12-29
 
 ## Context
@@ -60,17 +60,18 @@ With Muse Ember 1.1 on 2026-12-29:
 
 - **A made-up org with five planted problems** (two positions for refunds, a manager who doesn't mention an outage topic, "Owns
   several topics.", 14 against 30 days, an agent without facts): all five found in four of four runs.
-- **The example org:** nothing to look at, in one run.
+- **The example org:** nothing to look at in one run, and one overlap in another: "Can you look over the new version of our
+  online app before it goes live?" also went to Backend on-call. The second run went through `charters.sh` with real Docker.
 - **OrgAsk's own ten positions,** already reworded several times: 100% reached the right one, 83% nobody else. An older suite
   that we use for them measured 97% and 78% on other questions.
 - **The advice for a manager who keeps questions:** in a small org, the accountant's questions reached the accountant in 0% of
   the runs. With "invoices (Accountant)" in the manager's charter it was 100%. With "leaves to others: invoices" it stayed 0%,
   and they got stuck one level higher.
 - **The check for questions that need several positions** was right in 36 of 36 tries, on 12 questions.
-- **After fixing the guide's org,** the first four problems were gone in all seven runs. Three or four other points remained each
+- **After fixing the guide's org,** the first four problems were gone in all eight runs. Two to four other points remained each
   time: a vague topic, a topic nobody has, and agents that know three facts but not every answer. So zero isn't the goal, and
   a person decides what is worth changing.
-- **Cost and time:** 1.3 cents for 4 positions, 2.0 to 2.9 for 5 to 7, 6.4 for 10 with long charters. 27 to 50 seconds.
+- **Cost and time:** 1.2 to 1.3 cents for 4 positions, 1.8 to 2.9 for 5 to 7, 6.4 for 10 with long charters. 23 to 50 seconds.
 
 These are small orgs, so they show that it works, not how often it's wrong.
 
