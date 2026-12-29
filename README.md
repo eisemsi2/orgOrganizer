@@ -70,10 +70,13 @@ For a machine that only has Docker ([ADR-0026](docs/adr/0026-docker-compose-inst
 docker compose up -d --build       # the first build takes a few minutes
 docker compose ps                  # "orgask" is healthy when it's ready
 cp deploy/org.example.yaml org.yaml
+./deploy/charters.sh org.yaml      # optional: finds overlapping and vague charters first, for a few cents
 ./deploy/org.sh org.yaml           # sets up your org: shows what will change, and asks first
 ```
 
 **Your org is one file** ([ADR-0027](docs/adr/0027-org-from-one-file.md)): people, positions, charters and the model. Change it and run `org.sh` again. Whoever is missing from the file is removed, and the preview names them. Try it: [guide](docs/try-it/org-file.md).
+
+**Charters decide who gets a question.** `charters.sh` ([ADR-0028](docs/adr/0028-charter-review.md)) writes test questions from your charters, sends them through the real router, and shows which positions overlap, which topics get stuck, and which facts contradict each other. It asks nobody in your company and changes nothing. It says what it costs first. Try it: [guide](docs/try-it/charter-review.md).
 
 Add your own keys to `.env` under any name, for example `MODEL_API_KEY=…`, and refer to them as `env:MODEL_API_KEY`. For Slack, add the settings [below](#running-the-app). After a change, run `docker compose up -d` again.
 

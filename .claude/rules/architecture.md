@@ -20,7 +20,9 @@ Boundaries:
 - Only `tools-mcp` touches the MCP SDK (`io.modelcontextprotocol`), behind the `ToolGateway` seam in
   `orchestration.agents` (ADR-0025).
 - Only `orchestration` (and wiring in `app`) uses Temporal. `orchestration.routing`, `.aggregation`, `.agents`,
-  `.notify`, `.hold`, `.draft` are plain Java with no Temporal and no `orchestration.workflow` imports (testable without Temporal).
+  `.notify`, `.hold`, `.draft`, `.charters` are plain Java with no Temporal and no `orchestration.workflow` imports (testable
+  without Temporal).
+- `orchestration.charters` reaches a model and nothing else: no persistence, authz, notifiers or agents (ADR-0028).
 - `graph` depends on no other OrgAsk module except `platform-core`.
 - `org-setup` depends only on `persistence` and `platform-core` (ADR-0027).
 - `persistence` does not depend on `authz`.
