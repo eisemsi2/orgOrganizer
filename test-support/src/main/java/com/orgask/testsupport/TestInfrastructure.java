@@ -73,6 +73,11 @@ public final class TestInfrastructure {
         return database;
     }
 
+    /** A migrated database that nothing else uses, for what can only be tried on an empty one. */
+    public static Database newDatabase() {
+        return createDatabase(postgresServer());
+    }
+
     public static synchronized SpiceDb spiceDb() {
         if (spiceDb == null) {
             spiceDb = startSpiceDb();

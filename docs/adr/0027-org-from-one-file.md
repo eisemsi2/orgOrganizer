@@ -51,15 +51,18 @@ If the database or the file changed in between, nothing is applied.
 `answers`?"), so a typo can't silently drop a charter.
 
 **4. Nothing disappears silently.** The file is complete for people and positions: whoever is missing from it goes. The
-preview names each of them. Nothing is deleted: positions are archived, people deactivated, holders' times end, and a changed
-charter is a new version.
+preview names each of them. Nothing that ever applied is deleted: positions are archived, people deactivated, holders' times
+end, and a changed charter is a new version. A removed position's delegates lose their access with it.
 
 **5. Positions are found by title, people by email.** Titles must be unique in the file. `formerly: <old title or email>`
-renames without losing the history. The top position can be renamed, but not replaced: the database allows one top position
-per org, archived ones included.
+renames without losing the history. Where a rename isn't clear, it's a mistake and not a guess: two with the same `formerly`,
+or an old and a new name that both exist. The top position can be renamed, but not replaced: the database allows one top
+position per org, archived ones included.
 
 **6. The file changes only what it can express.** Consult links, delegates, tools, hold policies, deadlines and reasoning
-effort stay as they are. Without a `model` section, the model stays too, and the preview says so.
+effort stay as they are. Without a `model` section, the model stays too, and the preview says so. A hand-over planned for a
+later day also stays, with a note, until the file gives the position to someone else: then the preview says it's cancelled.
+`answered by` sets the autonomy level (`agent` L4, `agent and person` L2), so another level in the database is a change.
 
 **7. No tools in the file.** Only a position's holder switches on tools for its agent, because the agent uses their access
 (ADR-0025). Companies will mostly connect their own agents (#67).
@@ -74,7 +77,8 @@ built from them. So neither changes for now. The charter review (#46) and assist
 line of every value. Spring Boot already ships it. The three charter issues (#46, #47, #51) will build on this module.
 
 **11. One installation holds one company.** If the database has none, the first apply creates it. If it has one, that's the
-one, and another name in the file renames it. If it has several, the name must match one of them.
+one, and another name in the file renames it. If it has several, the name must match exactly one of them. Two first files at
+the same moment can't create two companies: the second is refused.
 
 ## Alternatives
 - **CSV** (FR-A3 until now): charters are paragraphs, and models don't fit into rows. It can come later if a company needs it.
@@ -110,4 +114,8 @@ one, and another name in the file renames it. If it has several, the name must m
     doesn't repeat the value.
 12. **Given** another tenant, a private graph, a delegate, a tool or a consult link, **then** applying a file leaves it alone.
 13. **Given** two positions swap places, or a position moves under its former report, **then** it works in one step.
-14. Every change is in the audit log.
+14. Every change is in the audit log, without people's names or emails.
+15. **Given** a position is removed, **then** its delegates' access ends and planned hand-overs are cancelled, and the preview
+    names them.
+16. **Given** two positions or people with the same `formerly`, or an old and a new name that both exist, **then** that's a
+    mistake.

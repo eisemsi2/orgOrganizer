@@ -65,7 +65,7 @@ record OrgPlan(List<Change> changes, List<String> notes) {
             }
             position(file.top(), Optional.empty(), Optional.empty());
             now.positions().stream().filter(p -> !staying.contains(p.id()))
-                    .map(p -> new Change.PositionRemoved(p.id(), p.title())).forEach(changes::add);
+                    .map(p -> new Change.PositionRemoved(p.id(), p.title(), p.delegates(), p.planned())).forEach(changes::add);
             now.people().stream().filter(p -> p.active() && !staying.contains(p.id()))
                     .map(Change.PersonLeaves::new).forEach(changes::add);
         }
@@ -84,6 +84,16 @@ record OrgPlan(List<Change> changes, List<String> notes) {
                     } else if (current == null) {
                         mistake(person.line(), "there is nobody with the email " + before + ". If " + person.name()
                                 + " is new, leave out 'formerly'");
+                    } else if (staying.contains(current.id())) {
+                        mistake(person.line(), "someone else already says 'formerly: " + before
+                                + "', and only one can have had it");
+                    }
+                } else if (current != null && person.formerly().isPresent()) {
+                    String before = person.formerly().get();
+                    CurrentOrg.Person other = known.get(before);
+                    // Somebody who already left can have had it: then the rename is long done.
+                    if (other != null && other.active() && other != current && !inFile.contains(before)) {
+                        bothThere(person.line(), person.email(), before, "then leaves");
                     }
                 }
                 if (current == null) {
@@ -107,9 +117,11 @@ record OrgPlan(List<Change> changes, List<String> notes) {
                         + " models, and a file describes only one: leave out 'model'");
             } else if (now.models().isEmpty()) {
                 changes.add(new Change.NewModel(file.model().get()));
-            } else if (!now.models().getFirst().model().equals(file.model().get())) {
+            } else {
                 CurrentOrg.Model current = now.models().getFirst();
-                changes.add(new Change.ModelChanged(current.id(), current.model(), file.model().get()));
+                if (!current.model().equals(file.model().get()) || !current.apiStyle().equals(CurrentOrg.Model.API_STYLE)) {
+                    changes.add(new Change.ModelChanged(current, file.model().get()));
+                }
             }
         }
 
@@ -155,19 +167,35 @@ record OrgPlan(List<Change> changes, List<String> notes) {
 
         private Optional<CurrentOrg.Position> find(Position position) {
             Optional<CurrentOrg.Position> current = byTitle(position.title());
-            if (current.isPresent() || position.formerly().isEmpty() || now.company().isEmpty()) {
+            if (position.formerly().isEmpty() || now.company().isEmpty()) {
                 return current;
             }
             String before = position.formerly().get();
+            Optional<CurrentOrg.Position> former = byTitle(before);
+            if (current.isPresent()) {
+                if (former.isPresent() && !former.equals(current) && !titlesInFile.contains(key(before))) {
+                    bothThere(position.line(), position.title(), before, "is then removed");
+                }
+                return current;
+            }
             if (titlesInFile.contains(key(before))) {
                 mistake(position.line(), before + " is still in the file, so " + position.title() + " can't be its new name");
                 return Optional.empty();
             }
-            if (byTitle(before).isEmpty()) {
+            if (former.isEmpty()) {
                 mistake(position.line(), "there is no position called " + before + ". If " + position.title()
                         + " is new, leave out 'formerly'");
+            } else if (staying.contains(former.get().id())) {
+                mistake(position.line(), "another position already says 'formerly: " + before
+                        + "', and only one can be its new name");
+                return Optional.empty();
             }
-            return byTitle(before);
+            return former;
+        }
+
+        private void bothThere(int line, String name, String before, String otherwise) {
+            mistake(line, "the database has both " + name + " and " + before + ", so one can't become the other. "
+                    + "Leave out 'formerly' to go on with " + name + "; " + before + " " + otherwise);
         }
 
         private Optional<CurrentOrg.Position> byTitle(String title) {
@@ -189,7 +217,10 @@ record OrgPlan(List<Change> changes, List<String> notes) {
             }
             Optional<String> holder = current.holder().map(email -> newEmails.getOrDefault(key(email), email));
             if (!holder.equals(position.holder())) {
-                changes.add(new Change.HolderChanged(current.id(), title, current.holder(), position.holder()));
+                changes.add(new Change.HolderChanged(current.id(), title, current.holder(), position.holder(), current.planned()));
+            } else {
+                current.planned().forEach(planned -> notes.add(title + " goes to " + planned
+                        + ", as planned before. A file can't say that, so it stays."));
             }
             if (!current.answeredBy().equals(position.answeredBy().toString())) {
                 changes.add(new Change.AnsweredByChanged(current.id(), title, current.answeredBy(), position.answeredBy()));

@@ -289,17 +289,28 @@ class OrgSetupIT {
     }
 
     @Test
-    void theFirstFileCreatesTheCompany() {
-        company = company + " (new)";
-        OrgFile file = OrgFileReader.read(example.replaceAll("company: .*", "company: " + company));
+    void theFirstFileCreatesTheOnlyCompany() {
+        TenantTransactions empty = new TenantTransactions(TestInfrastructure.newDatabase().dataSource());
+        OrgSetup first = new OrgSetup(empty);
+        String late = example.replaceAll("company: .*", "company: Acme Inc");
+        String lateCode = first.preview(late).code();
 
-        OrgSetup.Preview preview = setup.preview(file, Optional.empty());
-        String result = setup.apply(file, preview.code(), Optional.empty());
+        OrgSetup.Preview preview = first.preview(example);
+        String result = first.apply(example, preview.code());
 
+        String id = empty.inTenant(TenantId.generate(), tx -> tx.sql("select id::text from tenants").query(String.class).single());
         assertThat(preview.text()).contains("+ the company " + company);
-        assertThat(result).contains("ORGASK_SLACK_TENANT_ID=" + tenant());
-        assertThat(rows("select title from nodes")).hasSize(5);
-        assertThat(rows("select action from audit_events where action like 'company.%'")).containsExactly("company.created");
+        assertThat(result).contains("ORGASK_SLACK_TENANT_ID=" + id);
+        List<String> actions = empty.inTenant(TenantId.of(id), tx -> tx.sql(
+                "select action from audit_events where action like 'company.%'").query(String.class).list());
+        assertThat(actions).containsExactly("company.created");
+
+        // Someone else saw the empty database too, and waited for the first one to finish.
+        assertThatThrownBy(() -> first.apply(OrgFileReader.read(late), lateCode, Optional.empty()))
+                .isInstanceOf(OrgFileException.class).hasMessageContaining("look at the preview again");
+        List<String> companies = empty.inTenant(TenantId.generate(), tx -> tx.sql("select name from tenants")
+                .query(String.class).list());
+        assertThat(companies).containsExactly(company);
     }
 
     @Test
@@ -308,6 +319,101 @@ class OrgSetupIT {
 
         assertThat(OrgSetup.companyFor("Acme", List.of())).isEmpty();
         assertThat(OrgSetup.companyFor("Acme Inc", List.of(new OrgSetup.Company(acme, "Acme")))).contains(acme);
+    }
+
+    @Test
+    void twoCompaniesWithTheSameNameAreNotGuessedApart() {
+        List<OrgSetup.Company> twins = List.of(new OrgSetup.Company(TenantId.generate(), "Acme"),
+                new OrgSetup.Company(TenantId.generate(), "Acme"));
+
+        assertThatThrownBy(() -> OrgSetup.companyFor("Acme", twins)).isInstanceOf(OrgFileException.class)
+                .hasMessageContaining("2 companies called Acme");
+    }
+
+    @Test
+    void aPlannedHandOverStaysUntilSomebodyElseTakesOver() {
+        apply(example);
+        planHandOver("Frontend lead", "sam@acme.test");
+
+        assertThat(setup.preview(example).code()).as("a file can't say it, so it stays").isEmpty();
+        assertThat(setup.preview(example).text()).contains("Frontend lead goes to sam@acme.test on ");
+
+        String file = example.replace("held by: carol", "held by: priya");
+        assertThat(setup.preview(file).text()).contains("Frontend lead is now held by priya@acme.test (before: carol@acme.test)")
+                .contains("the hand-over to sam@acme.test on ").contains(" is cancelled");
+        apply(file);
+
+        assertThat(rows("select u.email || ' ' || (a.ends_at is null) from node_assignments a join users u on u.id = a.user_id "
+                + "join nodes n on n.id = a.node_id where n.title = 'Frontend lead' order by a.starts_at"))
+                .containsExactly("carol@acme.test false", "priya@acme.test true");
+    }
+
+    @Test
+    void nobodyKeepsAccessThroughARemovedPosition() {
+        apply(example);
+        planHandOver("Frontend lead", "sam@acme.test");
+        delegate("Frontend lead", "sam@acme.test", "0 days");
+        delegate("Frontend lead", "priya@acme.test", "5 days");
+        String without = example.replace("        - title: Frontend lead\n          held by: carol\n"
+                + "          answers: the web app, accessibility, browser support\n", "")
+                .replaceAll("  carol:.*\n", "");
+
+        String access = "select v.relation from authz_relationships v join nodes n on n.id = v.resource_id "
+                + "where n.title = 'Frontend lead' and v.relation in ('holder', 'delegate')";
+        assertThat(rows(access)).as("what SpiceDB is told").containsExactlyInAnyOrder("holder", "delegate");
+
+        assertThat(setup.preview(without).text()).contains("- Frontend lead is removed; its history stays")
+                .contains("no longer delegates: priya@acme.test, sam@acme.test").contains("the hand-over to sam@acme.test on ");
+        apply(without);
+
+        assertThat(rows("select a.kind || ' ' || (a.ends_at <= now()) from node_assignments a join nodes n on n.id = a.node_id "
+                + "where n.title = 'Frontend lead' order by a.kind")).containsExactly("delegate true", "holder true");
+        assertThat(rows(access)).isEmpty();
+    }
+
+    @Test
+    void anAutonomyLevelThatTheWordsDoNotMeanIsAChange() {
+        String file = example.replace("answered by: agent", "answered by: agent and person\n          held by: carol");
+        apply(file);
+        assertThat(rows("select kind || autonomy_level from node_bindings")).containsExactly("hybrid2");
+        transactions.runInTenant(tenant(), tx -> tx.sql("update node_bindings set autonomy_level = 0").update());
+
+        assertThat(setup.preview(file).text()).contains(
+                "~ Backend on-call is now answered by agent and person (before: agent and person at autonomy level 0)");
+        apply(file);
+
+        assertThat(rows("select kind || autonomy_level from node_bindings")).containsExactly("hybrid2");
+    }
+
+    @Test
+    void aModelWithAnotherApiIsAChange() {
+        apply(example);
+        transactions.runInTenant(tenant(), tx -> tx.sql("update llm_providers set api_style = 'anthropic'").update());
+
+        assertThat(setup.preview(example).text()).contains("~ the model is now at https://api.meta.ai/v1")
+                .contains("with the API style anthropic");
+        apply(example);
+
+        assertThat(rows("select api_style from llm_providers")).containsExactly("openai_compatible");
+    }
+
+    /** The holder stays for two more days, and then it's somebody else's. */
+    private void planHandOver(String title, String email) {
+        UUID node = node(title);
+        transactions.runInTenant(tenant(), tx -> {
+            tx.sql("update node_assignments set ends_at = now() + interval '2 days' where node_id = ? and kind = 'holder'")
+                    .param(node).update();
+            tx.sql("insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at) "
+                    + "select ?, tenant_id, ?, id, 'holder', now() + interval '2 days' from users where email = ?")
+                    .params(Uuid7.generate(), node, email).update();
+        });
+    }
+
+    private void delegate(String title, String email, String in) {
+        UUID node = node(title);
+        transactions.runInTenant(tenant(), tx -> tx.sql("insert into node_assignments (id, tenant_id, node_id, user_id, kind, "
+                + "starts_at, ends_at) select ?, tenant_id, ?, id, 'delegate', now() + ?::interval, now() + interval '30 days' "
+                + "from users where email = ?").params(Uuid7.generate(), node, in, email).update());
     }
 
     private void createCompany() {

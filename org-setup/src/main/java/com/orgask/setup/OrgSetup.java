@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** Shows and applies an org file (ADR-0027). */
 public final class OrgSetup {
@@ -63,14 +64,17 @@ public final class OrgSetup {
         TenantId tenant = company.orElseGet(TenantId::generate);
         return transactions.inTenant(tenant, tx -> {
             tx.sql("select pg_advisory_xact_lock(hashtextextended('org-setup', 0))").query((rs, row) -> row).list();
+            // While this waited for the lock, somebody else may have created the company.
+            if (!companyFor(file.company(), companies(tx)).equals(company)) {
+                throw somethingElse();
+            }
             OrgStore store = new OrgStore(tx, tenant);
             OrgPlan plan = OrgPlan.of(file, company.isEmpty() ? CurrentOrg.NONE : store.read());
             if (plan.changes().isEmpty()) {
                 return "Nothing to change.";
             }
             if (!code(plan).equals(code)) {
-                throw new OrgFileException(List.of(new Mistake(0, "This would now change something else than the preview said. "
-                        + "Nothing was applied: look at the preview again.")));
+                throw somethingElse();
             }
             plan.changes().forEach(store::apply);
             return "Applied %s to %s.".formatted(count(plan), file.company()) + (company.isPresent() ? ""
@@ -78,20 +82,34 @@ public final class OrgSetup {
         });
     }
 
+    private static OrgFileException somethingElse() {
+        return new OrgFileException(List.of(new Mistake(0, "This would now change something else than the preview said. "
+                + "Nothing was applied: look at the preview again.")));
+    }
+
     /** The company a file means (ADR-0027 §11); empty if it's a new one. */
     static Optional<TenantId> companyFor(String name, List<Company> companies) {
         if (companies.size() <= 1) {
             return companies.stream().map(Company::id).findFirst();
         }
-        return Optional.of(companies.stream().filter(company -> company.name().equals(name)).map(Company::id).findFirst()
-                .orElseThrow(() -> new OrgFileException(List.of(new Mistake(0, "there is no company called " + name
-                        + ", and the database has several, so it's unclear which one this file is for")))));
+        List<Company> called = companies.stream().filter(company -> company.name().equals(name)).toList();
+        if (called.size() != 1) {
+            throw new OrgFileException(List.of(new Mistake(0, called.isEmpty()
+                    ? "there is no company called " + name + ", and the database has several, so it's unclear which one this file is for"
+                    : "the database has " + called.size() + " companies called " + name
+                            + ", so it's unclear which one this file is for: rename one of them first")));
+        }
+        return Optional.of(called.getFirst().id());
     }
 
     /** {@code tenants} has no row-level security (V7), so any tenant's transaction can list them. */
     private List<Company> companies() {
-        return transactions.inTenant(TenantId.generate(), tx -> tx.sql("select id, name from tenants order by id")
-                .query((rs, row) -> new Company(new TenantId(rs.getObject("id", UUID.class)), rs.getString("name"))).list());
+        return transactions.inTenant(TenantId.generate(), OrgSetup::companies);
+    }
+
+    private static List<Company> companies(JdbcClient tx) {
+        return tx.sql("select id, name from tenants order by id")
+                .query((rs, row) -> new Company(new TenantId(rs.getObject("id", UUID.class)), rs.getString("name"))).list();
     }
 
     private static String count(OrgPlan plan) {

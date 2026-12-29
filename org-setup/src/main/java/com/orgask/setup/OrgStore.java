@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** Reads the org from the database and applies changes to it, within one tenant's transaction. */
@@ -30,16 +31,22 @@ final class OrgStore {
                 tx.sql("select id, display_name, email, is_admin, status = 'active' as active from users order by created_at, id")
                         .query((rs, row) -> new CurrentOrg.Person(rs.getObject("id", UUID.class), rs.getString("display_name"),
                                 rs.getString("email"), rs.getBoolean("is_admin"), rs.getBoolean("active"))).list(),
-                tx.sql("select id, base_url, secret_ref, default_model, router_model from llm_providers order by created_at, id")
+                tx.sql("select id, base_url, secret_ref, default_model, router_model, api_style from llm_providers order by created_at, id")
                         .query((rs, row) -> new CurrentOrg.Model(rs.getObject("id", UUID.class),
                                 new Model(rs.getString("base_url"), rs.getString("secret_ref"),
                                         Optional.ofNullable(rs.getString("default_model")),
-                                        Optional.ofNullable(rs.getString("router_model"))))).list(),
+                                        Optional.ofNullable(rs.getString("router_model"))), rs.getString("api_style"))).list(),
                 // Never a private graph: nobody but its owner may learn that it exists (ADR-0010).
                 tx.sql("""
                                 select n.id, n.parent_id, n.title, u.email as holder, c.summary,
-                                       case coalesce(b.kind, 'human') when 'human' then 'person'
-                                            when 'hybrid' then 'agent and person' else b.kind end as answered_by
+                                       coalesce(b.kind, 'human') as kind, coalesce(b.autonomy_level, 0) as level,
+                                       array(select p.email || ' on ' || to_char(a.starts_at, 'YYYY-MM-DD')
+                                             from node_assignments a join users p on p.id = a.user_id
+                                             where a.node_id = n.id and a.kind = 'holder' and a.starts_at > now()
+                                             order by a.starts_at) as planned,
+                                       array(select distinct p.email from node_assignments a join users p on p.id = a.user_id
+                                             where a.node_id = n.id and a.kind = 'delegate' and a.ends_at > now()
+                                             order by p.email) as delegates
                                 from nodes n
                                 join graphs g on g.id = n.graph_id and g.kind = 'canonical'
                                 left join node_assignments a on a.node_id = n.id and a.kind = 'holder'
@@ -52,8 +59,10 @@ final class OrgStore {
                                 order by n.created_at, n.id""")
                         .query((rs, row) -> new CurrentOrg.Position(rs.getObject("id", UUID.class),
                                 Optional.ofNullable(rs.getObject("parent_id", UUID.class)), rs.getString("title"),
-                                Optional.ofNullable(rs.getString("holder")), rs.getString("answered_by"),
-                                Optional.ofNullable(rs.getString("summary")))).list());
+                                Optional.ofNullable(rs.getString("holder")), answeredBy(rs.getString("kind"), rs.getInt("level")),
+                                Optional.ofNullable(rs.getString("summary")),
+                                List.of((String[]) rs.getArray("planned").getArray()),
+                                List.of((String[]) rs.getArray("delegates").getArray()))).list());
     }
 
     void apply(Change change) {
@@ -91,16 +100,18 @@ final class OrgStore {
                 tx.sql("""
                                 insert into llm_providers (id, tenant_id, name, api_style, base_url, secret_ref, default_model,
                                                            router_model)
-                                values (?, ?, 'main', 'openai_compatible', ?, ?, ?, ?)""")
-                        .params(id, tenant.value(), c.model().url(), c.model().key(), c.model().agents().orElse(null),
+                                values (?, ?, 'main', ?, ?, ?, ?, ?)""")
+                        .params(id, tenant.value(), CurrentOrg.Model.API_STYLE, c.model().url(), c.model().key(), c.model().agents().orElse(null),
                                 c.model().routing().orElse(null)).update();
                 audit("model.changed", "llm_provider", id, Map.of("url", c.model().url(), "key", c.model().key()));
             }
             case Change.ModelChanged c -> {
-                tx.sql("update llm_providers set base_url = ?, secret_ref = ?, default_model = ?, router_model = ? where id = ?")
-                        .params(c.to().url(), c.to().key(), c.to().agents().orElse(null), c.to().routing().orElse(null), c.id())
-                        .update();
-                audit("model.changed", "llm_provider", c.id(), Map.of("url", c.to().url(), "key", c.to().key()));
+                tx.sql("""
+                                update llm_providers set base_url = ?, secret_ref = ?, default_model = ?, router_model = ?,
+                                       api_style = ? where id = ?""")
+                        .params(c.to().url(), c.to().key(), c.to().agents().orElse(null), c.to().routing().orElse(null),
+                                CurrentOrg.Model.API_STYLE, c.from().id()).update();
+                audit("model.changed", "llm_provider", c.from().id(), Map.of("url", c.to().url(), "key", c.to().key()));
             }
             case Change.NewPosition c -> create(c.position(), c.under());
             case Change.PositionRenamed c -> {
@@ -112,16 +123,19 @@ final class OrgStore {
                 audit("node.moved", "node", c.id(), Map.of("from", c.from(), "to", c.to()));
             }
             case Change.HolderChanged c -> {
-                endHolder(c.id());
+                end(c.id(), "holder");
                 c.to().ifPresent(email -> startHolder(c.id(), email));
-                audit("holder.changed", "node", c.id(), Map.of());
+                audit("holder.changed", "node", c.id(), Map.of("plansCancelled", Integer.toString(c.planned().size())));
             }
             case Change.AnsweredByChanged c -> answeredBy(c.id(), c.from(), c.to());
             case Change.CharterChanged c -> charter(c.id(), c.to());
             case Change.PositionRemoved c -> {
-                endHolder(c.id());
+                end(c.id(), "holder");
+                end(c.id(), "delegate");
                 tx.sql("update nodes set status = 'archived', archived_at = now() where id = ?").param(c.id()).update();
-                audit("node.archived", "node", c.id(), Map.of("title", c.title()));
+                audit("node.archived", "node", c.id(), Map.of("title", c.title(),
+                        "delegatesEnded", Integer.toString(c.delegates().size()),
+                        "plansCancelled", Integer.toString(c.planned().size())));
             }
         }
     }
@@ -157,11 +171,13 @@ final class OrgStore {
                 .params(graph(), title).query(UUID.class).single();
     }
 
-    private void endHolder(UUID node) {
+    /** Ends what is current, and takes back what hasn't begun: nobody ever had that, so there is no history to keep. */
+    private void end(UUID node, String kind) {
+        tx.sql("delete from node_assignments where node_id = ? and kind = ? and starts_at > now()").params(node, kind).update();
         tx.sql("""
                         update node_assignments set ends_at = now()
-                        where node_id = ? and kind = 'holder' and starts_at < now() and (ends_at is null or ends_at > now())""")
-                .param(node).update();
+                        where node_id = ? and kind = ? and starts_at < now() and (ends_at is null or ends_at > now())""")
+                .params(node, kind).update();
     }
 
     private void startHolder(UUID node, String email) {
@@ -171,18 +187,30 @@ final class OrgStore {
                 .params(Uuid7.generate(), node, email).update();
     }
 
-    /** An agent alone answers at once (L4); together with a person it drafts, and the person approves (L2, ADR-0023). */
-    private void answeredBy(UUID node, String from, AnsweredBy to) {
-        String kind = switch (to) {
+    private static String kind(AnsweredBy answeredBy) {
+        return switch (answeredBy) {
             case PERSON -> "human";
             case AGENT -> "agent";
             case AGENT_AND_PERSON -> "hybrid";
         };
-        int level = switch (to) {
+    }
+
+    /** An agent alone answers at once (L4); together with a person it drafts, and the person approves (L2, ADR-0023). */
+    private static int level(AnsweredBy answeredBy) {
+        return switch (answeredBy) {
             case PERSON -> 0;
             case AGENT -> 4;
             case AGENT_AND_PERSON -> 2;
         };
+    }
+
+    /** The file's words, if they say what the database has. */
+    private static String answeredBy(String kind, int level) {
+        return Stream.of(AnsweredBy.values()).filter(words -> kind(words).equals(kind)).findFirst()
+                .map(words -> level(words) == level ? words.toString() : words + " at autonomy level " + level).orElse(kind);
+    }
+
+    private void answeredBy(UUID node, String from, AnsweredBy to) {
         tx.sql("""
                         insert into node_bindings (node_id, tenant_id, kind, autonomy_level, llm_provider_id)
                         values (:node, :tenant, :kind, :level, (select id from llm_providers where default_model is not null
@@ -191,7 +219,7 @@ final class OrgStore {
                             set kind = excluded.kind, autonomy_level = excluded.autonomy_level, external_agent = null,
                                 llm_provider_id = coalesce(node_bindings.llm_provider_id, excluded.llm_provider_id),
                                 updated_at = now()""")
-                .param("node", node).param("tenant", tenant.value()).param("kind", kind).param("level", level).update();
+                .param("node", node).param("tenant", tenant.value()).param("kind", kind(to)).param("level", level(to)).update();
         audit("node.answered_by", "node", node, Map.of("from", from, "to", to.toString()));
     }
 

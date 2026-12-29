@@ -61,11 +61,13 @@ sealed interface Change {
         }
     }
 
-    record ModelChanged(UUID id, Model from, Model to) implements Change {
+    record ModelChanged(CurrentOrg.Model from, Model to) implements Change {
         @Override
         public String toString() {
+            Model before = from.model();
             return "~ the model is now at " + to.url() + ", with the key " + to.key() + models(to)
-                    + "\n    before: " + from.url() + ", with the key " + from.key() + models(from);
+                    + "\n    before: " + before.url() + ", with the key " + before.key() + models(before)
+                    + (from.apiStyle().equals(CurrentOrg.Model.API_STYLE) ? "" : ", with the API style " + from.apiStyle());
         }
     }
 
@@ -98,10 +100,12 @@ sealed interface Change {
         }
     }
 
-    record HolderChanged(UUID id, String title, Optional<String> from, Optional<String> to) implements Change {
+    /** @param planned hand-overs that are cancelled, because the file says something else */
+    record HolderChanged(UUID id, String title, Optional<String> from, Optional<String> to, List<String> planned)
+            implements Change {
         @Override
         public String toString() {
-            return "~ " + title + " is now " + held(to) + " (before: " + from.orElse("nobody") + ")";
+            return "~ " + title + " is now " + held(to) + " (before: " + from.orElse("nobody") + ")" + cancelled(planned);
         }
     }
 
@@ -123,11 +127,18 @@ sealed interface Change {
         }
     }
 
-    record PositionRemoved(UUID id, String title) implements Change {
+    /** @param delegates whose access ends with the position */
+    record PositionRemoved(UUID id, String title, List<String> delegates, List<String> planned) implements Change {
         @Override
         public String toString() {
-            return "- " + title + " is removed; its history stays";
+            return "- " + title + " is removed; its history stays"
+                    + (delegates.isEmpty() ? "" : "\n    no longer delegates: " + String.join(", ", delegates))
+                    + cancelled(planned);
         }
+    }
+
+    private static String cancelled(List<String> planned) {
+        return planned.stream().map(p -> "\n    the hand-over to " + p + " is cancelled").collect(Collectors.joining());
     }
 
     private static String held(Optional<String> holder) {

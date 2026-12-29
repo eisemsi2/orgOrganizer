@@ -25,7 +25,7 @@ class OrgPlanTest {
             position(CEO, null, "CEO", "maya@acme.test", "person", "strategy"),
             position(SALES, CEO, "Sales", "sam@acme.test", "person", "customers"),
             position(BOT, CEO, "Bot", null, "agent", "outages")));
-    private final List<CurrentOrg.Model> models = new ArrayList<>(List.of(new CurrentOrg.Model(UUID.randomUUID(), MODEL)));
+    private final List<CurrentOrg.Model> models = new ArrayList<>(List.of(new CurrentOrg.Model(UUID.randomUUID(), MODEL, "openai_compatible")));
 
     @Test
     void whatIsAlreadyThereChangesNothing() {
@@ -125,6 +125,38 @@ class OrgPlanTest {
     }
 
     @Test
+    void onlyOneCanBeTheNewNameOfSomething() {   // both would be written to the same row, and one of them would be lost
+        assertThat(mistakes(FILE.replace("title: Sales", "title: Sales EU\n      formerly: Sales")
+                .replace("title: Bot", "title: Sales US\n      formerly: Sales")))
+                .containsExactly("line 18: another position already says 'formerly: Sales', and only one can be its new name");
+        assertThat(mistakes(FILE.replace("email: maya@acme.test", "email: m@acme.test, formerly: sam@acme.test")
+                .replace("email: sam@acme.test }", "email: s@acme.test, formerly: sam@acme.test }")))
+                .containsExactly("line 4: someone else already says 'formerly: sam@acme.test', and only one can have had it");
+    }
+
+    @Test
+    void formerlyIsNotIgnoredWhenTheNewNameIsTaken() {   // else the wrong one would go on, and the right one would go
+        people.add(new CurrentOrg.Person(UUID.randomUUID(), "Sam", "sam@acme.example", false, false));
+        positions.add(position(UUID.randomUUID(), CEO, "Revenue", null, "person", "x"));
+
+        assertThat(mistakes(FILE.replace("email: sam@acme.test", "email: sam@acme.example, formerly: sam@acme.test")
+                .replace("title: Sales", "title: Revenue\n      formerly: Sales"))).containsExactly(
+                "line 4: the database has both sam@acme.example and sam@acme.test, so one can't become the other. "
+                        + "Leave out 'formerly' to go on with sam@acme.example; sam@acme.test then leaves",
+                "line 14: the database has both Revenue and Sales, so one can't become the other. "
+                        + "Leave out 'formerly' to go on with Revenue; Sales is then removed");
+    }
+
+    @Test
+    void someoneElseWhoOnceHadTheOldEmailAndLeftDoesNotMatter() {
+        people.set(1, new CurrentOrg.Person(people.get(1).id(), "Sam", "sam@acme.example", false, true));
+        people.add(new CurrentOrg.Person(UUID.randomUUID(), "Samira", "sam@acme.test", false, false));
+        positions.set(1, position(SALES, CEO, "Sales", "sam@acme.example", "person", "customers"));
+
+        assertThat(changes(FILE.replace("email: sam@acme.test", "email: sam@acme.example, formerly: sam@acme.test"))).isEmpty();
+    }
+
+    @Test
     void onAnEmptyServerThereIsNothingToRename() {   // the same file, moved to another machine
         String file = FILE.replace("title: Sales", "title: Sales\n      formerly: Marketing")
                 .replace("email: sam@acme.test", "email: sam@acme.test, formerly: samuel@acme.test");
@@ -209,7 +241,7 @@ class OrgPlanTest {
 
     @Test
     void moreThanOneModelOrTitleInTheDatabaseIsSaid() {
-        models.add(new CurrentOrg.Model(UUID.randomUUID(), MODEL));
+        models.add(new CurrentOrg.Model(UUID.randomUUID(), MODEL, "openai_compatible"));
         positions.add(position(UUID.randomUUID(), CEO, "sales", null, "person", "x"));
 
         assertThat(mistakes(FILE)).containsExactly(
@@ -235,6 +267,6 @@ class OrgPlanTest {
     private static CurrentOrg.Position position(UUID id, UUID parent, String title, String holder, String answeredBy,
             String charter) {
         return new CurrentOrg.Position(id, Optional.ofNullable(parent), title, Optional.ofNullable(holder), answeredBy,
-                Optional.of(charter));
+                Optional.of(charter), List.of(), List.of());
     }
 }
