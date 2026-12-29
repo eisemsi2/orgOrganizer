@@ -120,14 +120,16 @@ the prompt against this didn't help: half sentences still came, and ordinary que
 A node asks at most 8 reports by default. "Who is on holiday next week?" at a node with 12 reports got the answers of 8 and
 looked complete.
 
-- **Rule:** when as many reports are chosen as the limit allows and the node has more, its answer gets the gap
-  `{node, not_covered, "asked only 8 of its 12 reports, because one question goes to at most 8"}`. Code writes the text.
+- **Rule:** when as many reports are chosen as the limit allows and the node may ask yet another one, its answer gets the
+  gap `{node, not_covered, "has more reports than the 8 that one question may go to, so some were not asked"}`. Code
+  writes the text.
+- **No counts, and nothing about refusals.** "Asked 7 of its 12 reports, at most 8" would show that authorization refused
+  one, and so that it exists. A report the node may not ask doesn't count as left out.
 - **Why not only when more were chosen:** the routing model is told the limit and stops there. Asked four
   broad questions with 12 reports (3 runs each), it passed them on 10 times, always to exactly 8 reports, and mentioned the
   others only 2 times.
 - **Accepted cost:** if exactly 8 of 12 really were enough, the answer is partial without need.
-- A part without text (3a) is left out when this gap is there: it is usually about the same reports.
-- **Not reported:** a report that authorization refuses. It would tell the asker that the report exists (Q20).
+- **Not solved:** a chosen report that authorization refuses isn't in the gaps (Q20).
 
 ### 3c. Not built: asking further reports when the first ones can't answer (*measured 2026-12-29, #48, Proposed*)
 
@@ -284,5 +286,6 @@ Parts nobody was asked about (#48):
 
 Reports left out by the limit (#48):
 19. **Given** a node with more reports than the fan-out limit, **when** as many are chosen as the limit allows, **then**
-    its answer is `partial` with one `not_covered` gap that says how many were asked. **Given** fewer are chosen, or all
-    are asked, or one was refused by authorization, **then** there is no such gap.
+    its answer is `partial` with one `not_covered` gap that says so. **Given** fewer are chosen, or the only reports left
+    are ones it may not ask, **then** there is no such gap. **Given** a chosen report is refused, **then** the text is the
+    same as without the refusal.

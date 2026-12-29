@@ -78,6 +78,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.slf4j.Logger;
@@ -143,10 +144,10 @@ public final class CaseActivitiesImpl implements CaseActivities {
         if (decision instanceof RoutingDecision.Delegate delegate) {
             // Hop check (ADR-0008): a node only accepts tasks from nodes allowed to give it work. Whatever chose the
             // targets (rules or a model), every one of them is authorized here.
+            Predicate<UUID> mayAsk = report -> authorizer.check(ObjectRef.of("node", report), "accept_task_from",
+                    SubjectRef.node(prepared.task().assigneeNode()), Consistency.fullyConsistent());
             List<RoutingDecision.Target> accepted = delegate.targets().stream()
-                    .filter(target -> authorizer.check(ObjectRef.of("node", target.nodeId()), "accept_task_from",
-                            SubjectRef.node(prepared.task().assigneeNode()), Consistency.fullyConsistent()))
-                    .toList();
+                    .filter(target -> mayAsk.test(target.nodeId())).toList();
             if (accepted.isEmpty()) {
                 RoutingDecision fallback = router.route(prepared.context().withoutCandidates()).decision();
                 decision = withReason(fallback, "no chosen report accepts tasks from this node; " + fallback.reason());
@@ -155,7 +156,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
                         .formatted(delegate.targets().size() - accepted.size()));
             }
             if (!accepted.isEmpty()) {
-                leftOut = prepared.context().leftOut(delegate.targets().size(), accepted.size());
+                leftOut = prepared.context().leftOut(delegate.targets(), mayAsk);
             }
         }
 
@@ -217,15 +218,13 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 for (RoutingDecision.Target target : delegate.targets()) {
                     children.add(insertChildTask(tx, tenant, task, target, input.depth() + 1, childDeadline));
                 }
-                // Kept for the merge, which reports them as gaps of this node (ADR-0024 §3a, §3b). A part without text adds
-                // nothing to the sentence about the limit, which is usually what it is about.
-                List<String> notAsked = delegate.notAsked().stream().filter(part -> leftOut.isEmpty() || !part.isBlank()).toList();
-                if (!notAsked.isEmpty() || leftOut.isPresent()) {
+                // Kept for the merge, which reports them as gaps of this node (ADR-0024 §3a, §3b).
+                if (!delegate.notAsked().isEmpty() || leftOut.isPresent()) {
                     tx.sql("""
                                     update tasks set routing_decision = jsonb_strip_nulls(
                                         jsonb_build_object('not_asked', ?::jsonb, 'left_out', ?::text)) where id = ?
                                     """)
-                            .params(Json.value(notAsked), leftOut.orElse(null), task.id()).update();
+                            .params(Json.value(delegate.notAsked()), leftOut.orElse(null), task.id()).update();
                 }
             }
             case RoutingDecision.AskHuman ask -> {

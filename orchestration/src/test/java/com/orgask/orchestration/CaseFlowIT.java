@@ -2612,11 +2612,11 @@ class CaseFlowIT {
         CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
         assertThat(view.status()).isEqualTo("partially_answered");
         assertThat(view.gaps()).containsExactly(new GapView("vp_eng", "not_covered",
-                "asked only 1 of its 2 reports, because one question goes to at most 1"));
+                "has more reports than the 1 that one question may go to, so some were not asked"));
     }
 
     @Test
-    void theLimitIsSaidOnceAlsoWhenTheRouterNoticedIt() {   // it then lists parts in its own words, which are never shown
+    void aPartWithoutTextIsKeptNextToTheLimit() {   // a node above needs it to know that this branch left a part out too
         useRouterModel("muse-ember-1.1");
         routing = request -> leavingOut("Who is on holiday in the backend team?");
 
@@ -2625,8 +2625,25 @@ class CaseFlowIT {
         answer("carol", "Nobody on frontend.");
         result(caseId);
 
-        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).gaps()).singleElement()
-                .satisfies(gap -> assertThat(gap.reason()).isEqualTo("not_covered"));
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).gaps()).extracting(GapView::reason)
+                .containsExactly("not_asked", "not_covered");
+    }
+
+    @Test
+    void aReportThatMayNotBeAskedIsNotLeftOutByTheLimit() {   // ADR-0024 AC19: the asker isn't told that it exists
+        org.run(jdbc -> org.node(jdbc, "vp_new", "ceo", "zoe"));   // unknown to SpiceDB: the hop check refuses it
+        useRouterModel("muse-ember-1.1");
+        routing = request -> offers(request, "vp_eng")
+                ? delegate(Map.of("vp_eng", "Engineering headcount?", "vp_sales", "Sales headcount?"), "Both.")
+                : delegate(Map.of("frontend_lead", "Frontend headcount?", "backend_bot", "Backend headcount?"), "Both.");
+
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Headcount?",
+                new CaseLimits(4, 2, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        answer("carol", "Frontend: 6.");
+        answer("sam", "Sales: 6.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).gaps()).isEmpty();
     }
 
     @Test

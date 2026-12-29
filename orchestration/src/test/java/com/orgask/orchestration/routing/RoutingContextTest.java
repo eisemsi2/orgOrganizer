@@ -15,24 +15,41 @@ import org.junit.jupiter.api.Test;
 /** ADR-0024 AC19: what an answer says about reports that weren't asked (#48). */
 class RoutingContextTest {
 
+    private static final String SAID = "has more reports than the 8 that one question may go to, so some were not asked";
+
     @Test
     void reachingTheLimitWithMoreReportsLeftIsSaid() {
-        assertThat(context(12, 8).leftOut(8, 8))
-                .contains("asked only 8 of its 12 reports, because one question goes to at most 8");
-        assertThat(context(12, 8).leftOut(8, 7)).as("one of the eight couldn't be asked")
-                .contains("asked only 7 of its 12 reports, because one question goes to at most 8");
+        RoutingContext context = context(12, 8);
+
+        assertThat(context.leftOut(first(8, context), report -> true)).contains(SAID);
     }
 
     @Test
     void choosingFewerOnPurposeOrAskingEveryoneIsNotAGap() {
-        assertThat(context(12, 8).leftOut(2, 2)).isEmpty();
-        assertThat(context(8, 8).leftOut(8, 8)).isEmpty();
-        assertThat(context(3, 8).leftOut(3, 3)).isEmpty();
+        RoutingContext twelve = context(12, 8);
+        RoutingContext eight = context(8, 8);
+        RoutingContext three = context(3, 8);
+
+        assertThat(twelve.leftOut(first(2, twelve), report -> true)).isEmpty();
+        assertThat(eight.leftOut(first(8, eight), report -> true)).isEmpty();
+        assertThat(three.leftOut(first(3, three), report -> true)).isEmpty();
     }
 
     @Test
-    void aReportRefusedByAuthorizationIsNotReported() {   // it would tell the asker that the report exists
-        assertThat(context(3, 8).leftOut(3, 2)).isEmpty();
+    void nothingShowsThatAuthorizationRefusedAReport() {   // it would tell the asker that the report exists
+        RoutingContext nine = context(9, 8);
+        UUID ninth = nine.candidates().getLast().id();
+        assertThat(nine.leftOut(first(8, nine), report -> !report.equals(ninth))).as("only the ninth is left, and refused")
+                .isEmpty();
+
+        RoutingContext twelve = context(12, 8);
+        UUID chosen = twelve.candidates().getFirst().id();
+        assertThat(twelve.leftOut(first(8, twelve), report -> !report.equals(chosen))).as("the same words as without a refusal")
+                .contains(SAID);
+    }
+
+    private static List<RoutingDecision.Target> first(int count, RoutingContext context) {
+        return context.candidates().stream().limit(count).map(node -> new RoutingDecision.Target(node.id(), "Q?")).toList();
     }
 
     private static RoutingContext context(int reports, int maxFanOut) {
