@@ -78,6 +78,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.slf4j.Logger;
@@ -139,13 +140,14 @@ public final class CaseActivitiesImpl implements CaseActivities {
         Router router = routers.forProvider(prepared.routerProvider());
         Routed routed = router.route(prepared.context());
         RoutingDecision decision = routed.decision();
+        Optional<String> leftOut = Optional.empty();
         if (decision instanceof RoutingDecision.Delegate delegate) {
             // Hop check (ADR-0008): a node only accepts tasks from nodes allowed to give it work. Whatever chose the
             // targets (rules or a model), every one of them is authorized here.
+            Predicate<UUID> mayAsk = report -> authorizer.check(ObjectRef.of("node", report), "accept_task_from",
+                    SubjectRef.node(prepared.task().assigneeNode()), Consistency.fullyConsistent());
             List<RoutingDecision.Target> accepted = delegate.targets().stream()
-                    .filter(target -> authorizer.check(ObjectRef.of("node", target.nodeId()), "accept_task_from",
-                            SubjectRef.node(prepared.task().assigneeNode()), Consistency.fullyConsistent()))
-                    .toList();
+                    .filter(target -> mayAsk.test(target.nodeId())).toList();
             if (accepted.isEmpty()) {
                 RoutingDecision fallback = router.route(prepared.context().withoutCandidates()).decision();
                 decision = withReason(fallback, "no chosen report accepts tasks from this node; " + fallback.reason());
@@ -153,16 +155,20 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 decision = new RoutingDecision.Delegate(accepted, delegate.notAsked(), delegate.reason() + "; %d refused by authorization"
                         .formatted(delegate.targets().size() - accepted.size()));
             }
+            if (!accepted.isEmpty()) {
+                leftOut = prepared.context().leftOut(delegate.targets(), mayAsk);
+            }
         }
 
         // 3. Store, unless a retry of this activity got there first.
+        Optional<String> notReached = leftOut;
         Routed chosen = new Routed(decision, routed.router(), routed.model(), routed.usage());
         return transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
             if (task.routed()) {
                 return storedRoute(tx, task);
             }
-            return storeRoute(tx, tenant, task, input, chosen);
+            return storeRoute(tx, tenant, task, input, chosen, notReached);
         });
     }
 
@@ -193,7 +199,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
         };
     }
 
-    private RouteResult storeRoute(JdbcClient tx, TenantId tenant, Task task, TaskInput input, Routed routed) {
+    /** @param leftOut what the asker is told about reports the fan-out limit left out, if it did */
+    private RouteResult storeRoute(JdbcClient tx, TenantId tenant, Task task, TaskInput input, Routed routed,
+            Optional<String> leftOut) {
         RoutingDecision decision = routed.decision();
         long sla = 0;
         List<UUID> children = List.of();
@@ -210,10 +218,13 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 for (RoutingDecision.Target target : delegate.targets()) {
                     children.add(insertChildTask(tx, tenant, task, target, input.depth() + 1, childDeadline));
                 }
-                if (!delegate.notAsked().isEmpty()) {
-                    // Kept for the merge, which reports each part as a gap of this node (ADR-0024 §3a).
-                    tx.sql("update tasks set routing_decision = jsonb_build_object('not_asked', ?::jsonb) where id = ?")
-                            .params(Json.value(delegate.notAsked()), task.id()).update();
+                // Kept for the merge, which reports them as gaps of this node (ADR-0024 §3a, §3b).
+                if (!delegate.notAsked().isEmpty() || leftOut.isPresent()) {
+                    tx.sql("""
+                                    update tasks set routing_decision = jsonb_strip_nulls(
+                                        jsonb_build_object('not_asked', ?::jsonb, 'left_out', ?::text)) where id = ?
+                                    """)
+                            .params(Json.value(delegate.notAsked()), leftOut.orElse(null), task.id()).update();
                 }
             }
             case RoutingDecision.AskHuman ask -> {
@@ -1017,7 +1028,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
         TenantId tenant = new TenantId(input.tenantId());
         // 1. Read the children's results, then let go of the transaction: aggregation may call a model.
         record Prepared(Optional<AggregateResult> done, String question, List<ChildResult> children,
-                List<Gap> notAsked, Optional<ProviderConfig> provider) {}
+                List<Gap> ownGaps, Optional<ProviderConfig> provider) {}
         Prepared prepared = transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
             Optional<AggregateResult> existing = aggregated(tx, task, input);
@@ -1025,7 +1036,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 return new Prepared(existing, null, List.of(), List.of(), Optional.empty());
             }
             setState(tx, task.id(), "aggregating");
-            return new Prepared(Optional.empty(), task.question(), childResults(tx, task.id()), notAsked(tx, task.id()),
+            return new Prepared(Optional.empty(), task.question(), childResults(tx, task.id()), ownGaps(tx, task.id()),
                     providers.routerProvider(tx));
         });
         if (prepared.done().isPresent()) {
@@ -1034,7 +1045,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
 
         // 2. Aggregate, with no transaction open (ADR-0021).
         Aggregation aggregation = aggregators.aggregate(prepared.provider(), prepared.question(), prepared.children())
-                .withOwnGaps(prepared.notAsked());
+                .withOwnGaps(prepared.ownGaps());
         AggregatedAnswer aggregated = aggregation.answer();
 
         // 3. Store, unless a retry of this activity got there first.
@@ -1071,9 +1082,12 @@ public final class CaseActivitiesImpl implements CaseActivities {
         });
     }
 
-    /** The parts of the question this node's router asked nobody about, as gaps of this node (ADR-0024 §3a). */
-    private static List<Gap> notAsked(JdbcClient tx, UUID taskId) {
-        return tx.sql("""
+    /**
+     * What this node's routing left open, as gaps of this node: parts of the question nobody was asked about, and that
+     * reports were left out because of the fan-out limit (ADR-0024 §3a, §3b).
+     */
+    private static List<Gap> ownGaps(JdbcClient tx, UUID taskId) {
+        List<Gap> gaps = new ArrayList<>(tx.sql("""
                         select n.title, part.text
                         from tasks t
                         join nodes n on n.id = t.assignee_node_id
@@ -1083,7 +1097,16 @@ public final class CaseActivitiesImpl implements CaseActivities {
                         order by part.position""")
                 .param(taskId)
                 .query((rs, row) -> Gap.of(rs.getString("title"), Gap.Reason.NOT_ASKED, rs.getString("text")))
-                .list();
+                .list());
+        tx.sql("""
+                        select n.title, t.routing_decision ->> 'left_out' as text
+                        from tasks t
+                        join nodes n on n.id = t.assignee_node_id
+                        where t.id = ? and t.routing_decision ->> 'left_out' is not null""")
+                .param(taskId)
+                .query((rs, row) -> Gap.of(rs.getString("title"), Gap.Reason.NOT_COVERED, rs.getString("text")))
+                .optional().ifPresent(gaps::add);
+        return gaps;
     }
 
     /** What an earlier attempt already stored: the answer that went up, or the hold it is waiting in. */

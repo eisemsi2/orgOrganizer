@@ -6,7 +6,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 /**
  * Everything the router may look at for one task.
@@ -50,6 +53,26 @@ public record RoutingContext(
     public RoutingContext withoutCandidates() {
         return new RoutingContext(question, originalQuestion, node, binding, holder, List.of(), depth, maxDepth, maxFanOut,
                 asker, charters);
+    }
+
+    /**
+     * What the asker is told when the fan-out limit left reports out (ADR-0024 §3b). Whether those mattered isn't known: a
+     * model that is told the limit chooses that many and doesn't mention the rest. The text has no counts, because they
+     * would show the asker that authorization refused a report.
+     *
+     * @param chosen the router's choice, before authorization
+     * @param mayAsk whether this node may ask a report; one it may not ask wasn't left out because of the limit
+     */
+    public Optional<String> leftOut(List<RoutingDecision.Target> chosen, Predicate<UUID> mayAsk) {
+        if (chosen.size() < maxFanOut) {
+            return Optional.empty();
+        }
+        Set<UUID> chosenIds = chosen.stream().map(RoutingDecision.Target::nodeId).collect(Collectors.toSet());
+        boolean moreToAsk = candidates.stream().map(GraphNode::id).anyMatch(id -> !chosenIds.contains(id) && mayAsk.test(id));
+        return moreToAsk
+                ? Optional.of("has more reports than the %d that one question may go to, so some were not asked"
+                        .formatted(maxFanOut))
+                : Optional.empty();
     }
 
     public boolean isRoot() {

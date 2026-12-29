@@ -2600,6 +2600,53 @@ class CaseFlowIT {
     }
 
     @Test
+    void reportsLeftOutBecauseOfTheLimitAreAGap() {   // ADR-0024 AC19, #48: the model chose one and didn't mention the other
+        useRouterModel("muse-ember-1.1");
+        routing = request -> delegate(Map.of("frontend_lead", "Who in frontend is on holiday?"), "Leads know.");
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Who is on holiday next week?",
+                new CaseLimits(4, 1, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        answer("carol", "Nobody on frontend.");
+
+        assertThat(result(caseId).kind()).isEqualTo("partial");
+        CaseView view = cases.view(org.tenant(), org.user("priya"), caseId);
+        assertThat(view.status()).isEqualTo("partially_answered");
+        assertThat(view.gaps()).containsExactly(new GapView("vp_eng", "not_covered",
+                "has more reports than the 1 that one question may go to, so some were not asked"));
+    }
+
+    @Test
+    void aPartWithoutTextIsKeptNextToTheLimit() {   // a node above needs it to know that this branch left a part out too
+        useRouterModel("muse-ember-1.1");
+        routing = request -> leavingOut("Who is on holiday in the backend team?");
+
+        UUID caseId = cases.ask(org.tenant(), org.user("priya"), org.id("vp_eng"), "Who is on holiday next week?",
+                new CaseLimits(4, 1, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        answer("carol", "Nobody on frontend.");
+        result(caseId);
+
+        assertThat(cases.view(org.tenant(), org.user("priya"), caseId).gaps()).extracting(GapView::reason)
+                .containsExactly("not_asked", "not_covered");
+    }
+
+    @Test
+    void aReportThatMayNotBeAskedIsNotLeftOutByTheLimit() {   // ADR-0024 AC19: the asker isn't told that it exists
+        org.run(jdbc -> org.node(jdbc, "vp_new", "ceo", "zoe"));   // unknown to SpiceDB: the hop check refuses it
+        useRouterModel("muse-ember-1.1");
+        routing = request -> offers(request, "vp_eng")
+                ? delegate(Map.of("vp_eng", "Engineering headcount?", "vp_sales", "Sales headcount?"), "Both.")
+                : delegate(Map.of("frontend_lead", "Frontend headcount?", "backend_bot", "Backend headcount?"), "Both.");
+
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Headcount?",
+                new CaseLimits(4, 2, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        answer("carol", "Frontend: 6.");
+        answer("sam", "Sales: 6.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).gaps()).isEmpty();
+    }
+
+    @Test
     void whatARouterWroteForALowerNodeNeverReachesTheAskerAsAGap() {   // ADR-0024 AC14, #48
         useRouterModel("muse-ember-1.1");
         String passedOn = "Is the frontend ready? Also, who covers for the CFO who leaves in May?";
