@@ -118,6 +118,11 @@ wait_for "Sam's question" "$SAM" inbox 'd[0]["requestId"] if d else None' >/dev/
 pass "the question waits for Sam"
 
 dev down >/dev/null 2>&1
+charters() { COMPOSE_PROJECT_NAME=orgask-selftest COMPOSE_ENV_FILES="$ORGASK_ENV_FILE" COMPOSE_FILE=compose.yaml:compose.dev.yaml \
+              ./deploy/charters.sh deploy/org.example.yaml; }
+case "$(echo n | charters)" in "4 positions"*"Nothing was sent.") pass "charters can be reviewed while nothing is running" ;;
+  *) fail "the charter review doesn't start" ;; esac
+[ -z "$(dev ps -q)" ] || fail "the charter review started or left something behind"
 dev up -d --wait --wait-timeout 300
 REQUEST="$(wait_for "Sam's question after the restart" "$SAM" inbox 'd[0]["requestId"] if d else None')"
 api "$SAM" "inbox/$REQUEST/answer" -d '{"answer": "Yes, Friday."}' >/dev/null

@@ -203,7 +203,7 @@ orgask/
 ├── graph/               # read model of the org graph: nodes, holders, bindings, charters
 ├── org-setup/           # the org from one YAML file: read, compare, apply (ADR-0027)
 ├── llm/                 # LlmClient, OpenAI-compatible Chat Completions client (openai-java), env: secret references
-├── orchestration/       # case + task workflows (Temporal), router, aggregator, human tasks, agent seam
+├── orchestration/       # case + task workflows (Temporal), router, aggregator, human tasks, agent seam, charter review
 ├── channel-slack/       # Slack over Socket Mode (Bolt): /orgask, answer DMs, answers to the asker (ADR-0020)
 ├── tools-mcp/           # ToolGateway over MCP Streamable HTTP (official Java SDK): agents' tools (ADR-0025)
 ├── test-support/        # Postgres/SpiceDB for integration tests (env vars or Testcontainers)
@@ -227,6 +227,7 @@ Boundaries enforced by ArchUnit (`app/src/test/.../ArchitectureTest.java`):
 - only `orchestration` (and the app's wiring) may use Temporal; routing, aggregation, agents and notifiers don't touch Temporal at all
 - `graph` depends on no other OrgAsk module except `platform-core`
 - `org-setup` depends on `persistence` and `platform-core` only
+- `orchestration.charters` (the charter review) can reach a model, but not the database, Temporal, permissions or a chat tool: it can't ask anyone ([ADR-0028](adr/0028-charter-review.md))
 - only `llm` may use the OpenAI SDK (`com.openai`), and `llm` depends on no other OrgAsk module
 - only `channel-slack` may use the Slack SDK (`com.slack.api`), and only `app` depends on channel modules
 - only `tools-mcp` may use the MCP SDK (`io.modelcontextprotocol`); it uses only orchestration's agent seam (no

@@ -38,9 +38,18 @@ class ArchitectureTest {
     static final ArchRule orchestrationApiIsFreeOfTemporalExceptWiring = noClasses()
             .that().resideInAnyPackage("..orchestration.routing..", "..orchestration.aggregation..",
                     "..orchestration.agents..", "..orchestration.notify..", "..orchestration.hold..",
-                    "..orchestration.draft..")
+                    "..orchestration.draft..", "..orchestration.charters..")
             .should().dependOnClassesThat().resideInAnyPackage("io.temporal..", "..orchestration.workflow..")
-            .because("routing, aggregation, agents, notifiers, holds and drafts are plain code, testable without Temporal");
+            .because("routing, aggregation, agents, notifiers, holds, drafts and the charter review are plain code, testable "
+                    + "without Temporal");
+
+    @ArchTest
+    static final ArchRule theCharterReviewCannotAskAnyone = noClasses()
+            .that().resideInAPackage("..orchestration.charters..")
+            .should().dependOnClassesThat().resideInAnyPackage("..orgask.persistence..", "..orgask.authz..", "java.sql..",
+                    "javax.sql..", "org.springframework..", "..orchestration.notify..", "..orchestration.agents..",
+                    "..orchestration.draft..", "..orchestration.hold..")
+            .because("a review creates no case, task or message: it can reach a model and nothing else (ADR-0028)");
 
     @ArchTest
     static final ArchRule graphReadModelDependsOnNoOtherModule = noClasses()

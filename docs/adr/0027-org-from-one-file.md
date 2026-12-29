@@ -74,7 +74,7 @@ later day also stays, with a note, until the file gives the position to someone 
 built from them. So neither changes for now. The charter review (#46) and assistant (#47) will work with the parts.
 
 **10. A new module, `org-setup`,** reads the file, compares and applies. It uses SnakeYAML directly, because that gives the
-line of every value. Spring Boot already ships it. The three charter issues (#46, #47, #51) will build on this module.
+line of every value. Spring Boot already ships it. The charter review reads its files, but lives next to the router ([ADR-0028](0028-charter-review.md)).
 
 **11. One installation holds one company.** If the database has none, the first apply creates it. If it has one, that's the
 one, and another name in the file renames it. If it has several, the name must match exactly one of them. Two first files at

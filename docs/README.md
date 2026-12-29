@@ -46,3 +46,4 @@ Decisions are recorded as ADRs in [adr/](adr/) using [the template](adr/0000-tem
 | [0025](adr/0025-agent-tools-over-mcp.md) | Agents with tools over MCP; tool data held for its holder | Accepted |
 | [0026](adr/0026-docker-compose-installation.md) | Docker Compose for a small installation | Proposed |
 | [0027](adr/0027-org-from-one-file.md) | The org comes from one YAML file | Proposed |
+| [0028](adr/0028-charter-review.md) | The charter review asks the real router, and nobody else | Proposed |

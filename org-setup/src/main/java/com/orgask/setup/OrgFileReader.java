@@ -36,7 +36,7 @@ import org.yaml.snakeyaml.nodes.Tag;
  * Reads an org file and finds everything that is wrong with it (ADR-0027 §3). It walks YAML's own tree instead of
  * mapping it to objects, because only the tree knows the line of every value and the words nobody asked for.
  */
-final class OrgFileReader {
+public final class OrgFileReader {
 
     private static final String NOBODY = "nobody";
     private static final Pattern KEY = Pattern.compile("env:[A-Za-z_][A-Za-z0-9_]*");
@@ -51,7 +51,7 @@ final class OrgFileReader {
     private OrgFileReader() {}
 
     /** @throws OrgFileException with every mistake in it */
-    static OrgFile read(String yaml) {
+    public static OrgFile read(String yaml) {
         OrgFileReader reader = new OrgFileReader();
         OrgFile file = reader.file(yaml);
         if (!reader.mistakes.isEmpty()) {
