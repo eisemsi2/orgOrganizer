@@ -11,7 +11,7 @@ Suggested reading order:
 7. [roadmap.md](roadmap.md)
 8. [open-questions.md](open-questions.md)
 
-Hands-on guides, one per milestone: [LLM routing and agents](try-it/llm-routing-and-agents.md), [OrgAsk in Slack](try-it/slack.md), [Aggregation holds](try-it/aggregation-holds.md), [Hybrid nodes](try-it/hybrid-nodes.md), [Partial answers](try-it/partial-answers.md), [Agents with tools](try-it/agent-tools.md).
+Hands-on guides, one per milestone: [your org in one file](try-it/org-file.md), [LLM routing and agents](try-it/llm-routing-and-agents.md), [OrgAsk in Slack](try-it/slack.md), [Aggregation holds](try-it/aggregation-holds.md), [Hybrid nodes](try-it/hybrid-nodes.md), [Partial answers](try-it/partial-answers.md), [Agents with tools](try-it/agent-tools.md).
 
 ## Architecture Decision Records
 
@@ -45,3 +45,4 @@ Decisions are recorded as ADRs in [adr/](adr/) using [the template](adr/0000-tem
 | [0024](adr/0024-partial-answers-and-gaps.md) | Partial answers: agents answer what they can and report gaps | Accepted |
 | [0025](adr/0025-agent-tools-over-mcp.md) | Agents with tools over MCP; tool data held for its holder | Accepted |
 | [0026](adr/0026-docker-compose-installation.md) | Docker Compose for a small installation | Proposed |
+| [0027](adr/0027-org-from-one-file.md) | The org comes from one YAML file | Proposed |

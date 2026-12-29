@@ -14,6 +14,8 @@
 - [x] Partial answers ([ADR-0024](adr/0024-partial-answers-and-gaps.md)): agents answer what their charter covers and list the rest as gaps; gaps are stored, carried up every level and shown next to the answer; try it: [guide](try-it/partial-answers.md)
 - [x] Agents with tools over MCP, first PR ([ADR-0025](adr/0025-agent-tools-over-mcp.md)): the agent uses its holder's own token (GitHub's MCP server tested), within tool and scope allowlists; every statement based on tool data waits at the agent's node for its holder, who approves, rewrites or withholds it, with the quoted evidence checked by the database; never escalated, withheld at the deadline; setup and per-claim review over REST, Approve all / Withhold all in Slack; try it: [guide](try-it/agent-tools.md)
 - [x] Agent tools, second PR ([ADR-0025 §8](adr/0025-agent-tools-over-mcp.md)): held statements grouped by source with group decisions, suggested safe summaries sent as rewrites, the "goes up to" path, a per-statement review modal in Slack
+- [x] Docker Compose for a small installation ([ADR-0026](adr/0026-docker-compose-installation.md))
+- [x] The org from one YAML file ([ADR-0027](adr/0027-org-from-one-file.md)); try it: [guide](try-it/org-file.md)
 - [ ] Spikes: Slack Bolt interactive approval (L1/L2 draft-and-approve)
 
 ## Phase 1: MVP (P0 requirements)
