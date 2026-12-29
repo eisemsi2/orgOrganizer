@@ -61,6 +61,23 @@ export ORGASK_TEST_PG_HOST=localhost ORGASK_TEST_PG_PORT=5432 \
 # e.g. spicedb serve --grpc-preshared-key <key> --datastore-engine memory --telemetry-endpoint=""
 ```
 
+### Running it with Docker
+
+For a machine that only has Docker ([ADR-0026](docs/adr/0026-docker-compose-installation.md)):
+
+```bash
+./deploy/init-env.sh               # once: writes random passwords into .env
+docker compose up -d --build       # the first build takes a few minutes
+docker compose ps                  # "orgask" is healthy when it's ready
+```
+
+Add your own keys to `.env` under any name, for example `MODEL_API_KEY=…`, and refer to them as `env:MODEL_API_KEY`. For Slack, add the settings [below](#running-the-app). After a change, run `docker compose up -d` again.
+
+- **No port is open**, and nobody can log in yet: people use Slack. To try the REST API on this machine, add `-f compose.yaml -f compose.dev.yaml` after `docker compose`. It trusts identity headers, so never use it for real data.
+- **Load your org** with SQL until there is a file for it (#42): `docker compose exec -T postgres psql -U orgask_app orgask < org.sql`.
+- **Stopping:** `docker compose down` keeps everything, also questions that wait for a person. `docker compose down -v` deletes everything.
+- **`.env` holds the passwords.** Keep a copy with your backups.
+
 ### Running the app
 
 Needs Postgres (≥ 16, with pgvector), SpiceDB and a Temporal server. For Temporal locally, the CLI's dev server is enough: `brew install temporal && temporal server start-dev`.

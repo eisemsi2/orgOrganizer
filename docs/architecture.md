@@ -188,7 +188,7 @@ See [ADR-0011](adr/0011-java-primary-language.md). Library choices are **candida
 | Slack | Slack Bolt for Java 1.59, Socket Mode ([ADR-0020](adr/0020-slack-channel.md)) |
 | Teams | **Risk:** the Bot Framework Java SDK is no longer maintained. Plan to integrate with the Bot Connector / Teams REST APIs directly. Spike in P1. |
 | Testing | JUnit 5, Testcontainers (Postgres, SpiceDB), Temporal testing framework, ArchUnit for module boundaries |
-| Packaging | OCI image (Jib or Buildpacks), Docker Compose, Helm |
+| Packaging | OCI image built by a Dockerfile, Docker Compose ([ADR-0026](adr/0026-docker-compose-installation.md)); Helm later |
 
 ## 8. Module layout
 
