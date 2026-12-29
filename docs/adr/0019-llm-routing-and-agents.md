@@ -66,7 +66,8 @@ schemes are refused with an error that names the reference, never the value. Key
 
    An action outside the allowed set, an empty delegation, invalid JSON or any model error falls back to
    `RuleBasedRouter`, and the stored reason says why. Routing never stalls a case.
-4. Authorization is unchanged: every chosen target still passes the `accept_task_from` hop check.
+4. Authorization is unchanged: every chosen target still passes the `accept_task_from` hop check. *Amendment 2026-12-29
+   (Q20):* the check also runs before routing, so the router never sees a report the node may not ask, nor its charter.
 5. The model is consulted only at nodes that can delegate, because choosing reports and writing their sub-questions
    is where it adds value. Nodes that cannot delegate (no reports, or the depth limit reached) follow the rules
    without a model call. This saves one call per leaf.

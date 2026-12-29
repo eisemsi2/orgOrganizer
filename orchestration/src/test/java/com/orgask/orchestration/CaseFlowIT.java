@@ -472,8 +472,9 @@ class CaseFlowIT {
         CaseView view = cases.view(org.tenant(), org.user("maya"), caseId);
         assertThat(view.tasks()).extracting(CaseView.TaskView::nodeTitle).doesNotContain("vp_new");
         assertThat(view.tasks()).filteredOn(t -> t.nodeTitle().equals("ceo")).singleElement()
-                .satisfies(t -> assertThat(t.routingReason()).contains("asks all 3 direct reports")
-                        .contains("1 refused by authorization"));
+                .satisfies(t -> assertThat(t.routingReason()).as("the asker can't tell that there is a third")
+                        .isEqualTo("rule-based routing: asks all 2 direct reports"));
+        assertThat(refusals(caseId)).as("whoever runs OrgAsk can").containsExactly(org.id("vp_new").toString());
         assertThat(humans.inbox(org.tenant(), org.user("zoe"))).isEmpty();
     }
 
@@ -564,6 +565,9 @@ class CaseFlowIT {
     void aRouterModelCannotBypassTheHopCheck() {
         useRouterModel("muse-ember-1.1");
         org.run(jdbc -> org.node(jdbc, "vp_new", "ceo", "zoe"));   // unknown to SpiceDB: the hop check refuses it
+        org.run(jdbc -> jdbc.sql("insert into charter_versions (id, tenant_id, node_id, version, spec, summary) "
+                + "select gen_random_uuid(), tenant_id, id, 1, '{}', 'Plans the reorganisation.' from nodes where id = ?")
+                .param(org.id("vp_new")).update());
         routing = request -> delegate(Map.of("vp_new", "Headcount?", "vp_sales", "Sales headcount?"), "Both.");
 
         UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Headcount?",
@@ -574,7 +578,10 @@ class CaseFlowIT {
         CaseView view = cases.view(org.tenant(), org.user("maya"), caseId);
         assertThat(view.tasks()).extracting(CaseView.TaskView::nodeTitle).containsExactlyInAnyOrder("ceo", "vp_sales");
         assertThat(view.tasks()).filteredOn(t -> t.nodeTitle().equals("ceo")).singleElement()
-                .satisfies(t -> assertThat(t.routingReason()).contains("1 refused by authorization"));
+                .satisfies(t -> assertThat(t.routingReason()).doesNotContain("refused", "authorization"));
+        assertThat(routingRequests()).as("the router never sees it, so its reason can't mention it").allSatisfy(request ->
+                assertThat(request.input()).doesNotContain("vp_new", org.id("vp_new").toString(), "reorganisation"));
+        assertThat(refusals(caseId)).containsExactly(org.id("vp_new").toString());
         assertThat(humans.inbox(org.tenant(), org.user("zoe"))).isEmpty();
     }
 
@@ -2676,6 +2683,28 @@ class CaseFlowIT {
 
         assertThat(result(caseId).kind()).isEqualTo("answer");
         assertThat(cases.view(org.tenant(), org.user("maya"), caseId).gaps()).isEmpty();
+    }
+
+    @Test
+    void whenNoReportMayBeAskedTheReasonDoesNotSaySo() {
+        org.run(jdbc -> org.node(jdbc, "sales_ops", "vp_sales", "zoe"));   // unknown to SpiceDB, and the only report there
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Headcount?", CaseLimits.defaults());
+        answer("carol", "Frontend: 6.");
+        answer("sam", "Sales: 6.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).tasks())
+                .filteredOn(t -> t.nodeTitle().equals("vp_sales")).singleElement().satisfies(t ->
+                        assertThat(t.routingReason()).isEqualTo("the node has no reports to ask; asks the node's holder"));
+        assertThat(refusals(caseId)).containsExactly(org.id("sales_ops").toString());
+    }
+
+    /** The reports that authorization refused in this case, from the audit log. */
+    private List<String> refusals(UUID caseId) {
+        return org.query("""
+                select a.details ->> 'refused' as refused from audit_events a join tasks t on t.id = a.object_id
+                where t.case_id = ? and a.action = 'task.routed' and a.details ->> 'refused' is not null""", caseId)
+                .stream().map(row -> (String) row.get("refused")).toList();
     }
 
     /** VP Engineering's router asks the frontend lead only, and says that it left {@code part} out. */

@@ -129,7 +129,10 @@ looked complete.
   broad questions with 12 reports (3 runs each), it passed them on 10 times, always to exactly 8 reports, and mentioned the
   others only 2 times.
 - **Accepted cost:** if exactly 8 of 12 really were enough, the answer is partial without need.
-- **Not solved:** a chosen report that authorization refuses isn't in the gaps (Q20).
+- **A report that authorization refuses is hidden from the asker** *(decided by the user 2026-12-29, Q20)*. Routers see only
+  the reports a node may ask, so neither the routing reason, nor a model's wording, nor a gap can mention another one. The
+  audit log lists the refused ones (`task.routed`, `refused`). Until then the reason ended with "1 refused by
+  authorization", which the asker could read over REST.
 
 ### 3c. Not built: asking further reports when the first ones can't answer (*measured 2026-12-29, #48, Proposed*)
 
