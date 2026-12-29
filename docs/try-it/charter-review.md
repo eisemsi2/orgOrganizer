@@ -91,11 +91,17 @@ In `coffee.yaml`:
 - **App:** add `knows: Version 4.2 comes out on 12 January. The cloud service is up. The last outage was on 3 December.`
 - **Special projects:** delete the position
 
-Run `charters` again. *Prediction:* the first four are gone. Two kinds of points can remain:
+Run `charters` again. *Prediction:* the first four are gone. Three or four other points remain, and they differ from run to
+run:
 
-- An agent still lacks an answer: three facts don't cover every question about an app.
-- "A customer's machine stopped working" also goes to App. Nobody under Head of Product answers for the machines themselves, so
-  the router tries App. That's a real gap, and only a person can decide who fills it.
+- **"A customer's machine is broken"** also goes to Billing, App or Head of Product. Nobody under Head of Product answers for the
+  machines themselves. That's a real gap, and only a person can decide who fills it.
+- **"Can you help a customer with a question?"** goes to several, because "customer questions" is a vague topic.
+- **An agent still lacks an answer:** Billing doesn't know how a refund works, and three facts don't cover every question about an
+  app.
+
+You don't have to get to zero. If two positions get a question, the asker still gets an answer. Fix what would go wrong often, or
+where the wrong position would answer.
 
 ## 3. What it refuses
 
