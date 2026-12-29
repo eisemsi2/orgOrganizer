@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.IntPredicate;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -45,7 +46,9 @@ class CharterSuggestionsTest {
     private final List<Map<String, Object>> suggested = new ArrayList<>();
     private final Map<String, Integer> writes = new ConcurrentHashMap<>();
     private final List<Review> reviews = new ArrayList<>();
-    private boolean aboutTheTopic = true;
+    /** What the model says when it is asked the first, second, … time whether a question is about the topic. */
+    private IntPredicate aboutTheTopic = time -> true;
+    private final Map<String, Integer> askedAboutTopic = new ConcurrentHashMap<>();
     private String withoutAnswer = "nothing";
     private final FakeLlmClient model = new FakeLlmClient(this::answer);
 
@@ -137,8 +140,12 @@ class CharterSuggestionsTest {
         assertThat(tried.comparison().lost()).isEmpty();
         assertThat(tried.comparison().verdict()).isEqualTo(Verdict.BETTER);
 
-        aboutTheTopic = false;
+        aboutTheTopic = time -> false;
         assertThat(suggest().tried().getFirst().comparison().lost()).as("unless it isn't about the topic").contains("Can I see all refunds?");
+
+        askedAboutTopic.clear();
+        aboutTheTopic = time -> time == 1;
+        assertThat(suggest().tried().getFirst().comparison().lost()).as("one yes isn't enough to hide a loss").contains("Can I see all refunds?");
     }
 
     @Test
@@ -385,7 +392,7 @@ class CharterSuggestionsTest {
             case "topic_questions" -> Map.of("questions", IntStream.range(0, 6).mapToObj(i -> "Topic %s %d?".formatted(first(TOPIC, input), i)).toList());
             case "charter_suggestions" -> Map.of("suggestions", suggested);
             case "routing_decision" -> route(input);
-            case "about_topic" -> Map.of("isAboutTopic", aboutTheTopic);
+            case "about_topic" -> Map.of("isAboutTopic", aboutTheTopic.test(askedAboutTopic.merge(input, 1, Integer::sum)));
             case "needs_several" -> Map.of("needsSeveral", false);
             case "has_answer" -> Map.of("hasAnswer", !input.contains(withoutAnswer));
             case "contradictions" -> Map.of("contradictions", List.of());
