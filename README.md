@@ -82,7 +82,7 @@ Add your own keys to `.env` under any name, for example `MODEL_API_KEY=…`, and
 
 - **No port is open**, and nobody can log in yet: people use Slack. To try the REST API on this machine, add `-f compose.yaml -f compose.dev.yaml` after `docker compose`. It trusts identity headers, so never use it for real data.
 - **Stopping:** `docker compose down` keeps everything, also questions that wait for a person. `docker compose down -v` deletes everything.
-- **If Postgres stays unhealthy on the very first start**, that start was interrupted. Run `docker compose down -v` and start again.
+- **If Postgres stays unhealthy on the very first start**, it couldn't run its setup. Either that start was interrupted, or Docker can't read this folder: Colima on a Mac, for example, shares only your home folder. In that case, move OrgAsk there. Then run `docker compose down -v`, which deletes the database, and start again.
 - **`.env` holds the passwords.** Keep a copy with your backups.
 
 ### Running the app

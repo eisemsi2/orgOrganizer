@@ -79,7 +79,7 @@ charters
 4. **Different facts:** 14 against 30 days.
 5. **The agent of App** has no facts, so it can't answer even what reaches it.
 
-The questions are new every time, so yours differ, and there can be one or two more findings.
+The questions are new every time, so yours differ, and there can be up to three more findings.
 
 ## 2. Fix them
 
