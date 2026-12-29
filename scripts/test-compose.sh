@@ -123,6 +123,11 @@ charters() { COMPOSE_PROJECT_NAME=orgask-selftest COMPOSE_ENV_FILES="$ORGASK_ENV
               ./deploy/charters.sh deploy/org.example.yaml; }
 case "$(echo n | charters)" in "4 positions"*"Nothing was sent.") pass "charters can be reviewed while nothing is running" ;;
   *) fail "the charter review doesn't start" ;; esac
+# Applying a change needs no model. Its output is the file, so not one line of a log may end up in it.
+CODE="$(printf 'VP Sales\037ANSWERS\037\037discounts' | base64 | tr -d '=\n' | tr '+/' '-_')"
+CHANGED="$(dev run --rm --no-deps -T orgask charters apply "$CODE" all < deploy/org.example.yaml 2>/dev/null | diff deploy/org.example.yaml - || true)"
+[ "$(printf '%s\n' "$CHANGED" | grep -c '^[<>]')" = 2 ] && case "$CHANGED" in *"sales forecasts, discounts"*) true ;; *) false ;; esac \
+  && pass "a charter change goes into the file, and nothing else does" || fail "applying a charter change printed: $CHANGED"
 [ -z "$(dev ps -q)" ] || fail "the charter review started or left something behind"
 dev up -d --wait --wait-timeout 300
 REQUEST="$(wait_for "Sam's question after the restart" "$SAM" inbox 'd[0]["requestId"] if d else None')"

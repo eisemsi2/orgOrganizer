@@ -77,7 +77,8 @@ These are small orgs, so they show that it works, not how often it's wrong.
 
 ## Consequences
 - Every review writes new questions, so its percentages can't be compared with the last ones. The output says so. Comparing an
-  edit with what was there before needs the same questions; that's the next part of #46.
+  edit with what was there before needs the same questions, which is how suggested edits are tested
+  ([ADR-0029](0029-charter-suggestions.md)).
 - The review reads the org file only. An org that was changed in the database, or set up without a file, isn't covered yet.
 - Private graphs aren't in the org file, so they are never sent.
 - Charters go to the company's model provider, as they do with every real question.

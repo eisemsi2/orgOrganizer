@@ -3,11 +3,15 @@
 # changes and tests each of them, and you pick which ones go into the file (ADR-0029). It asks nobody else.
 # It needs Docker and the model's key in .env; OrgAsk doesn't have to run.
 #   ./deploy/charters.sh org.yaml
+# Without Docker: ORGASK_JAR=app/build/libs/app.jar and the key in the environment.
 set -eu
 file="${1:?which file? For example: ./deploy/charters.sh org.yaml}"
 [ -r "$file" ] || { echo "Can't read $file" >&2; exit 1; }
 export COMPOSE_PROGRESS=quiet   # no lines about containers between the results
-charters() { docker compose run --rm --no-deps -T orgask charters "$@" < "$file"; }
+charters() {
+  if [ -n "${ORGASK_JAR:-}" ]; then java -jar "$ORGASK_JAR" charters "$@" < "$file"
+  else docker compose run --rm --no-deps -T orgask charters "$@" < "$file"; fi
+}
 
 shown="$(charters estimate)" || { echo "$shown"; exit 1; }
 printf '%s\n\nGo on? [y/N] ' "$shown"

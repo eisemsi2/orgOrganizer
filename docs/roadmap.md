@@ -16,7 +16,8 @@
 - [x] Agent tools, second PR ([ADR-0025 §8](adr/0025-agent-tools-over-mcp.md)): held statements grouped by source with group decisions, suggested safe summaries sent as rewrites, the "goes up to" path, a per-statement review modal in Slack
 - [x] Docker Compose for a small installation ([ADR-0026](adr/0026-docker-compose-installation.md))
 - [x] The org from one YAML file ([ADR-0027](adr/0027-org-from-one-file.md)); try it: [guide](try-it/org-file.md)
-- [x] Charter review: finds overlapping, vague and contradicting charters before anyone asks ([ADR-0028](adr/0028-charter-review.md)); try it: [guide](try-it/charter-review.md). Proposing and testing edits comes next (#46)
+- [x] Charter review: finds overlapping, vague and contradicting charters before anyone asks ([ADR-0028](adr/0028-charter-review.md)); try it: [guide](try-it/charter-review.md)
+- [x] Charter changes: suggests small edits, tests each one, and writes what you pick into the org file ([ADR-0029](adr/0029-charter-suggestions.md))
 - [ ] Spikes: Slack Bolt interactive approval (L1/L2 draft-and-approve)
 
 ## Phase 1: MVP (P0 requirements)
