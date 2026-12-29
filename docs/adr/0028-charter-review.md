@@ -67,7 +67,7 @@ With Muse Ember 1.1 on 2026-12-29:
   the runs. With "invoices (Accountant)" in the manager's charter it was 100%. With "leaves to others: invoices" it stayed 0%,
   and they got stuck one level higher.
 - **The check for questions that need several positions** was right in 36 of 36 tries, on 12 questions.
-- **After fixing the guide's org,** the first four problems were gone in all seven runs. Three or four other points remained each
+- **After fixing the guide's org,** the first four problems were gone in all eight runs. Two to four other points remained each
   time: a vague topic, a topic nobody has, and agents that know three facts but not every answer. So zero isn't the goal, and
   a person decides what is worth changing.
 - **Cost and time:** 1.3 cents for 4 positions, 2.0 to 2.9 for 5 to 7, 6.4 for 10 with long charters. 27 to 50 seconds.

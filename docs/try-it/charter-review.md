@@ -91,7 +91,7 @@ In `coffee.yaml`:
 - **App:** add `knows: Version 4.2 comes out on 12 January. The cloud service is up. The last outage was on 3 December.`
 - **Special projects:** delete the position
 
-Run `charters` again. *Prediction:* the first four are gone. Three or four other points remain, and they differ from run to
+Run `charters` again. *Prediction:* the first four are gone. Two to four other points remain, and they differ from run to
 run:
 
 - **"A customer's machine is broken"** also goes to Billing, App or Head of Product. Nobody under Head of Product answers for the
