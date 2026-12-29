@@ -3,6 +3,7 @@ package com.orgask.orchestration.charters;
 import com.orgask.core.Charter;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -63,14 +64,14 @@ final class Trials {
     Suggestions suggest(Review review, Collection<Asked> asked) {
         List<Suggester.Problem> problems = Suggester.problems(review, chart);
         if (problems.isEmpty()) {
-            return new Suggestions(List.of(), Optional.empty(), List.of(), work.used());
+            return new Suggestions(List.of(), Optional.empty(), List.of(), List.of(), work.used());
         }
         progress.accept("Looking for changes that would fix %d of the findings".formatted(
                 problems.stream().map(Suggester.Problem::number).distinct().count()));
         List<Suggestion> suggestions = work.attempt("What to change",
                 () -> work.suggester.suggestionsFor(problems, chart)).orElse(List.of());
         if (suggestions.isEmpty()) {
-            return new Suggestions(List.of(), Optional.empty(), work.notChecked(), work.used());
+            return new Suggestions(List.of(), Optional.empty(), without(problems, suggestions), work.notChecked(), work.used());
         }
         progress.accept("Testing %d change%s on new questions".formatted(suggestions.size(), suggestions.size() == 1 ? "" : "s"));
         Set<String> seen = new HashSet<>();
@@ -81,14 +82,20 @@ final class Trials {
 
         List<Suggestions.Tried> tried = IntStream.range(0, trials.size()).mapToObj(i -> new Suggestions.Tried(suggestions.get(i),
                 changes(trials.get(i)), comparisons.get(i), List.copyOf(trials.get(i).moved()))).toList();
-        return new Suggestions(tried, together(trials, comparisons), work.notChecked(), work.used());
+        Optional<Suggestions.Together> together = together(trials, comparisons);
+        return new Suggestions(tried, together, without(problems, suggestions), work.notChecked(), work.used());
+    }
+
+    private static List<Integer> without(List<Suggester.Problem> problems, List<Suggestion> suggestions) {
+        return problems.stream().map(Suggester.Problem::number).distinct()
+                .filter(number -> suggestions.stream().noneMatch(suggestion -> suggestion.finding() == number)).toList();
     }
 
     // ------------------------------------------------------------------ the questions
 
     private List<Trial> trials(List<Suggestion> suggestions, Set<String> seen, List<Asked> others) {
         // What one change takes away on purpose is no accident in the test of another.
-        Chart all = after(fitting(suggestions));
+        Chart all = after(Suggestion.fitting(chart.top(), suggestions));
         record Wanted(int trial, boolean topic, Position owner) {}
         List<Wanted> wanted = new ArrayList<>();
         List<Chart> afters = suggestions.stream().map(suggestion -> after(List.of(suggestion))).toList();
@@ -247,9 +254,11 @@ final class Trials {
     // ------------------------------------------------------------------ all of them together
 
     private Optional<Suggestions.Together> together(List<Trial> trials, List<Comparison> comparisons) {
-        List<Trial> good = IntStream.range(0, trials.size()).filter(i -> comparisons.get(i).verdict() != Verdict.WORSE)
-                .mapToObj(trials::get).toList();
-        List<Suggestion> fitting = fitting(good.stream().map(trial -> trial.suggestions().getFirst()).toList());
+        List<Trial> good = IntStream.range(0, trials.size()).boxed()
+                .filter(i -> comparisons.get(i).verdict() != Verdict.WORSE)
+                .sorted(Comparator.comparing(i -> comparisons.get(i).verdict()))   // as they're offered: the first one wins
+                .map(trials::get).toList();
+        List<Suggestion> fitting = Suggestion.fitting(chart.top(), good.stream().map(trial -> trial.suggestions().getFirst()).toList());
         if (fitting.size() < 2) {
             return Optional.empty();
         }
@@ -265,26 +274,8 @@ final class Trials {
         return Optional.of(new Suggestions.Together(fitting, run(List.of(all)).getFirst()));
     }
 
-    /** Without those that no longer fit once the ones before them are in. */
-    private List<Suggestion> fitting(List<Suggestion> suggestions) {
-        List<Suggestion> fitting = new ArrayList<>();
-        Position top = chart.top();
-        for (Suggestion suggestion : suggestions) {
-            Optional<Position> next = suggestion.applyTo(top);
-            if (next.isPresent()) {
-                top = next.get();
-                fitting.add(suggestion);
-            }
-        }
-        return fitting;
-    }
-
     private Chart after(List<Suggestion> suggestions) {
-        Position top = chart.top();
-        for (Suggestion suggestion : suggestions) {
-            top = suggestion.applyTo(top).orElseThrow();
-        }
-        return new Chart(top, maxDepth, maxFanOut);
+        return new Chart(Suggestion.apply(chart.top(), suggestions).orElseThrow(), maxDepth, maxFanOut);
     }
 
     private List<Suggestions.Change> changes(Trial trial) {

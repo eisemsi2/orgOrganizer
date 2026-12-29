@@ -117,20 +117,21 @@ class ReviewTextTest {
         assertThat(ReviewText.of(estimate, "muse-ember-1.1", "api.meta.ai")).isEqualTo("""
                 4 positions, about 12 test questions. Nobody in your company is asked.
                 Your charters go to your model provider, api.meta.ai.
-                About 100 calls to muse-ember-1.1: 81,000 tokens in and 29,000 out, about 1.6 cents. It stops at 288 calls.
-                Takes about a minute.""");
+                About 100 calls to muse-ember-1.1: 81,000 tokens in and 29,000 out, about 1.6 cents.
+                If other words can fix something, it suggests at most 5 changes and tests them. Each adds about 90 calls to muse-ember-1.1: 60,000 tokens in and 40,000 out, about 1.8 cents.
+                It stops at 1,638 calls. Takes about a minute, and a minute more with changes.""");
     }
 
     @Test
     void anotherModelsPriceIsNotGuessed() {
         assertThat(ReviewText.of(new Estimate(4, 12, 96, 288, new TokenUsage(81_400, 28_800, 0), 90, new TokenUsage(60_000, 40_000, 0)), "my-model", "llm.acme.test"))
-                .contains("29,000 out. It stops").doesNotContain("cent");
+                .contains("29,000 out.\n").contains("40,000 out.\n").doesNotContain("cent");
     }
 
     @Test
     void aBigOrgTakesLonger() {
         assertThat(ReviewText.of(new Estimate(90, 270, 1800, 5400, TokenUsage.NONE, 300, TokenUsage.NONE), "my-model", "llm.acme.test"))
-                .contains("About 1,800 calls").contains("It stops at 5,400 calls.").endsWith("Takes about 6 minutes.");
+                .contains("About 1,800 calls").contains("It stops at 9,900 calls. Takes about 6 minutes, and 3 minutes more");
     }
 
     private static Map<String, Integer> ordered(String one, int times, String other, int otherTimes) {

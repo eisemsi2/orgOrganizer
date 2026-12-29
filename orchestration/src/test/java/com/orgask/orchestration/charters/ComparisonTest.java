@@ -30,6 +30,18 @@ class ComparisonTest {
     }
 
     @Test
+    void halfOfThemIsNotEnoughBecauseQuestionsGoBackAndForthByThemselves() {
+        assertThat(compare(together(topic(3, new Pair(0, 1)), topic(3, ALWAYS))).verdict()).isEqualTo(Verdict.CANNOT_TELL);
+        assertThat(compare(together(topic(4, new Pair(0, 1)), topic(2, ALWAYS))).verdict()).isEqualTo(Verdict.BETTER);
+    }
+
+    @Test
+    void threeQuestionsAreTooFewToSayBetter() {
+        assertThat(compare(topic(3, new Pair(0, 1))).verdict()).isEqualTo(Verdict.CANNOT_TELL);
+        assertThat(compare(topic(4, new Pair(0, 1))).verdict()).isEqualTo(Verdict.BETTER);
+    }
+
+    @Test
     void whatImprovedElsewhereIsNotWhatTheChangeIsFor() {
         assertThat(compare(together(topic(6, ALWAYS), others(6, new Pair(0, 1)))).verdict()).isEqualTo(Verdict.CANNOT_TELL);
     }

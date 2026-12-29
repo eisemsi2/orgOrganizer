@@ -19,8 +19,12 @@ import java.util.stream.Stream;
 public record Comparison(Verdict verdict, List<Score> scores, List<String> lost, List<String> gone, List<String> shakier) {
 
     private static final int DRAWS = 4000;
-    /** Of the draws on each side that are left out: 2.5%. */
-    private static final int OUTSIDE = DRAWS / 40;
+    /** Worse if at most 2.5% of the draws say otherwise. */
+    private static final int DOUBTS_ABOUT_WORSE = DRAWS / 40;
+    /** Better if at most 0.5% do. Questions go back and forth by themselves, and with 2.5% that too often looked better. */
+    private static final int DOUBTS_ABOUT_BETTER = DRAWS / 200;
+    /** Of the topic. With fewer, one lucky question decides. */
+    private static final int FEWEST = 4;
 
     /**
      * Asks again about what looks lost before it counts: with two runs, chance alone does that often.
@@ -37,7 +41,7 @@ public record Comparison(Verdict verdict, List<Score> scores, List<String> lost,
         List<Score> topic = scores.stream().filter(Score::aboutTopic).toList();
         boolean worse = !lost.isEmpty() || !gone.isEmpty() || changed(scores, Score::right) < 0 || changed(scores, Score::only) < 0
                 || changed(scores.stream().filter(score -> score.answered().isPresent()).toList(), score -> score.answered().orElseThrow()) < 0;
-        boolean better = changed(topic, Score::right) > 0 || changed(topic, Score::only) > 0;
+        boolean better = topic.size() >= FEWEST && (changed(topic, Score::right) > 0 || changed(topic, Score::only) > 0);
         return new Comparison(worse ? Verdict.WORSE : better ? Verdict.BETTER : Verdict.CANNOT_TELL, List.copyOf(scores),
                 questions(lost), questions(gone), questions(shakier));
     }
@@ -64,7 +68,7 @@ public record Comparison(Verdict verdict, List<Score> scores, List<String> lost,
             }
         }
         Arrays.sort(sums);
-        return sums[OUTSIDE] > 0 ? 1 : sums[DRAWS - 1 - OUTSIDE] < 0 ? -1 : 0;
+        return sums[DOUBTS_ABOUT_BETTER] > 0 ? 1 : sums[DRAWS - 1 - DOUBTS_ABOUT_WORSE] < 0 ? -1 : 0;
     }
 
     private static List<String> questions(List<Score> scores) {

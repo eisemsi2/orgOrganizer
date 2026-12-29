@@ -1,6 +1,9 @@
 package com.orgask.orchestration.charters;
 
 import com.orgask.core.Charter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -14,31 +17,67 @@ public record Edit(String title, Part part, String remove, String add) {
     /** The parts that decide where questions go. What a position knows is never changed (ADR-0029). */
     public enum Part { ANSWERS, LEAVES_TO_OTHERS }
 
-    /** @return empty if it doesn't fit: the words aren't there exactly once, or nothing would change or be left */
-    Optional<Charter> applyTo(Charter charter) {
-        String before = part == Part.ANSWERS ? charter.answers() : charter.leavesToOthers().orElse("");
-        String after = remove.isEmpty() ? added(before) : replaced(before);
-        if (after == null || after.equals(before) || part == Part.ANSWERS && after.isEmpty()) {
+    /** Where in the original text an edit takes something out. */
+    private record Cut(int from, int to, String add) {}
+
+    /**
+     * All edits of one charter at once. Each refers to the text as it was, not to what another one made of it.
+     *
+     * @return empty if they don't fit: words aren't there exactly once, two edits change the same words, or nothing would
+     *         change or be left
+     */
+    static Optional<Charter> apply(Charter charter, List<Edit> edits) {
+        String leaves = charter.leavesToOthers().orElse("");
+        String answersAfter = change(charter.answers(), of(edits, Part.ANSWERS));
+        String leavesAfter = change(leaves, of(edits, Part.LEAVES_TO_OTHERS));
+        if (answersAfter == null || leavesAfter == null || answersAfter.isEmpty()
+                || answersAfter.equals(charter.answers()) && leavesAfter.equals(leaves)) {
             return Optional.empty();
         }
-        return Optional.of(part == Part.ANSWERS ? new Charter(after, charter.leavesToOthers(), charter.knows())
-                : new Charter(charter.answers(), Optional.of(after).filter(text -> !text.isEmpty()), charter.knows()));
+        return Optional.of(new Charter(answersAfter, Optional.of(leavesAfter).filter(text -> !text.isEmpty()), charter.knows()));
+    }
+
+    private static List<Edit> of(List<Edit> edits, Part part) {
+        return edits.stream().filter(edit -> edit.part() == part).distinct().toList();
+    }
+
+    /** @return null if they don't fit */
+    private static String change(String before, List<Edit> edits) {
+        List<Cut> cuts = new ArrayList<>();
+        for (Edit edit : edits) {
+            if (!edit.remove().isEmpty()) {
+                int from = before.indexOf(edit.remove());
+                int to = from + edit.remove().length();
+                if (from < 0 || before.indexOf(edit.remove(), from + 1) >= 0 || insideAWord(before, from) || insideAWord(before, to)) {
+                    return null;
+                }
+                cuts.add(new Cut(from, to, edit.add()));
+            }
+        }
+        cuts.sort(Comparator.comparingInt(Cut::from).reversed());   // from the end, so that the places before stay right
+        String text = before;
+        int next = before.length();
+        for (Cut cut : cuts) {
+            if (cut.to() > next) {
+                return null;
+            }
+            next = cut.from();
+            String left = text.substring(0, cut.from());
+            String right = text.substring(Math.min(cut.to(), text.length()));   // a comma behind it may be gone already
+            text = cut.add().isEmpty() ? joined(left, right) : left + cut.add() + right;
+        }
+        text = text.strip();
+        for (Edit edit : edits) {
+            if (edit.remove().isEmpty()) {
+                text = added(text, edit.add());
+            }
+        }
+        return text;
     }
 
     /** A list goes on with a comma, a text with a new sentence. */
-    private String added(String before) {
+    private static String added(String before, String add) {
         return add.isEmpty() || before.isEmpty() ? before + add : before + (before.matches("(?s).*[.!?:;,]") ? " " : ", ") + add;
-    }
-
-    private String replaced(String before) {
-        int at = before.indexOf(remove);
-        int end = at + remove.length();
-        if (at < 0 || before.indexOf(remove, at + 1) >= 0 || insideAWord(before, at) || insideAWord(before, end)) {
-            return null;
-        }
-        String left = before.substring(0, at);
-        String right = before.substring(end);
-        return add.isEmpty() ? joined(left, right) : (left + add + right).strip();
     }
 
     private static boolean insideAWord(String text, int at) {
@@ -57,6 +96,6 @@ public record Edit(String title, Part part, String remove, String add) {
             before = before.substring(0, before.length() - 1);
         }
         boolean space = !before.isEmpty() && !before.endsWith("\n") && !after.isEmpty() && !after.matches("(?s)[,.;:!?\n].*");
-        return (before + (space ? " " : "") + after).strip();
+        return before + (space ? " " : "") + after;
     }
 }

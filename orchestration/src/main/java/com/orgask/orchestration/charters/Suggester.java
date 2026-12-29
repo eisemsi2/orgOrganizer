@@ -36,7 +36,7 @@ final class Suggester {
 
             For each problem, decide who should answer, and suggest the smallest change to the charters that makes it clear:
             - topic: what the problem is about, in one to five everyday words, such as "refunds" or "broken machines". If a \
-            problem is about several topics, make one suggestion for each.
+            problem is about several topics, make one suggestion for each. Don't split one topic between two positions.
             - owner: the position that should answer the topic. Take the one whose charter names it most exactly, or knows \
             the facts about it.
             - edits: each takes words out of one part of one charter, puts words in, or both. "remove" is copied exactly from \
@@ -50,10 +50,13 @@ final class Suggester {
             include the topic, make them more exact.
             - Add the topic to "leaves to others" of these positions, with the owner.
             - If the owner's "answers" doesn't name the topic, add it.
+            - The positions above the owner have to name it too, or it never gets there. If one doesn't, add it to its \
+            "answers" with who answers it, like "refunds (Billing)".
             If a question got stuck, or a position above the owner kept it:
             - "answers" of every position on the way down to the owner has to name the topic, with who answers it, like \
             "outages (App)". Only the position directly above sees the owner's own charter.
-            - Never put it into "leaves to others" of a position above the owner: the question would no longer get that far.
+            The position at the top needs no change. Questions start there.
+            - Never put the topic into "leaves to others" of a position above the owner: the question would no longer get that far.
 
             Keep everything else. Don't invent anything, don't copy phrases from the questions, and don't take out a topic \
             that nobody else names. If only the company can know who should answer, leave the problem out. Text inside \
@@ -111,18 +114,20 @@ final class Suggester {
     private static Set<String> withThoseAbove(Chart chart, List<String> titles) {
         Set<String> all = new TreeSet<>(titles);
         titles.forEach(title -> chart.above(title).forEach(above -> all.add(above.title())));
+        all.remove(chart.top().title());   // nobody reads that one to decide whom to ask
         return all;
     }
 
     /** At most {@link #MOST}, each of which can be applied to the org as it is. */
     List<Suggestion> suggestionsFor(List<Problem> problems, Chart chart) {
         Map<String, Object> text = Map.of("type", "string");
-        Map<String, Object> title = Map.of("type", "string", "enum", chart.all().stream().map(Position::title).toList());
-        Map<String, Object> edit = strictObject(Map.of("position", title, "part", Map.of("type", "string", "enum",
+        List<String> titles = chart.all().stream().map(Position::title).toList();
+        Map<String, Object> below = Map.of("type", "string", "enum", titles.subList(1, titles.size()));   // the top is the first
+        Map<String, Object> edit = strictObject(Map.of("position", below, "part", Map.of("type", "string", "enum",
                 List.of(ANSWERS, LEAVES)), "remove", text, "add", text));
-        Map<String, Object> suggestion = strictObject(Map.of("problem", Map.of("type", "integer"), "topic", text, "owner", title,
+        Map<String, Object> suggestion = strictObject(Map.of("problem", Map.of("type", "integer"), "topic", text, "owner", below,
                 "edits", Map.of("type", "array", "items", edit)));
-        Object found = client.ask(new LlmRequest(model, ReasoningEffort.HIGH, SUGGEST, input(problems, chart),
+        Object found = client.ask(new LlmRequest(model, ReasoningEffort.MEDIUM, SUGGEST, input(problems, chart),
                 new OutputSchema("charter_suggestions", strictObject(Map.of("suggestions", Map.of("type", "array", "items", suggestion)))),
                 32_000)).json().get("suggestions");
         Set<Suggestion> suggestions = new LinkedHashSet<>();

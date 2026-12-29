@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.orgask.core.Charter;
 import com.orgask.orchestration.charters.Edit.Part;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
@@ -74,11 +75,38 @@ class EditTest {
         assertThat(apply(new Charter("refunds", Optional.empty(), Optional.empty()), Part.ANSWERS, "refunds", "")).isEmpty();
     }
 
+    @Test
+    void severalEditsAllReferToTheOriginalText() {
+        assertThat(all(edit("refunds", ""), edit("returns", ""), edit("", "outages"), edit("", "backups")))
+                .hasValue("customer questions, broken machines, outages, backups");
+        assertThat(all(edit("broken machines", ""), edit("refunds", ""))).hasValue("customer questions, returns");
+        assertThat(all(edit("refunds,", ""), edit("broken machines", ""))).as("the comma between them goes once")
+                .hasValue("customer questions, returns");
+        assertThat(all(edit("returns", "refunds after returns"), edit("refunds", "money back")))
+                .as("the second means the word that was there").hasValue("customer questions, refunds after returns, money back, broken machines");
+    }
+
+    @Test
+    void editsOfTheSameWordsDoNotFitTogether() {
+        assertThat(all(edit("refunds", "paid refunds"), edit("refunds", ""))).as("it would leave 'paid'").isEmpty();
+        assertThat(all(edit("returns, refunds", "returns"), edit("refunds, broken machines", "machines"))).isEmpty();
+        assertThat(all(edit("refunds", "paid refunds"), edit("refunds", "paid refunds"))).as("the same edit counts once")
+                .hasValue("customer questions, returns, paid refunds, broken machines");
+    }
+
+    private static Edit edit(String remove, String add) {
+        return new Edit("Support", Part.ANSWERS, remove, add);
+    }
+
+    private static Optional<String> all(Edit... edits) {
+        return Edit.apply(SUPPORT, List.of(edits)).map(Charter::answers);
+    }
+
     private static String answers(String remove, String add) {
         return apply(SUPPORT, Part.ANSWERS, remove, add).map(Charter::answers).orElse("refused");
     }
 
     private static Optional<Charter> apply(Charter charter, Part part, String remove, String add) {
-        return new Edit("Support", part, remove, add).applyTo(charter);
+        return Edit.apply(charter, List.of(new Edit("Support", part, remove, add)));
     }
 }

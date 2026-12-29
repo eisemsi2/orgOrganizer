@@ -185,6 +185,40 @@ class CharterSuggestionsTest {
     }
 
     @Test
+    void theTopIsNeverChangedBecauseNobodyRoutesByItsCharter() {
+        suggested.add(suggestion(1, "refunds", "Billing", edit("Support", "answers", "refunds", ""), edit("CEO", "answers", "", "refunds (Billing)")));
+
+        assertThat(suggest().tried()).isEmpty();
+        assertThat(requests("charter_suggestions").getFirst().output().schema().toString()).as("whom it may change")
+                .contains("enum=[Head, Support, Billing, Tech, Cloud]");
+    }
+
+    @Test
+    void findingsWithoutASuggestionAreNamed() {
+        tech = person("Tech", "roadmap, backups, invoices");
+        written.put("Cloud", List.of());
+        suggested.add(refunds());
+
+        Suggestions suggestions = suggest();
+
+        assertThat(reviews.getFirst().findings()).hasSize(3);
+        assertThat(suggestions.without()).as("the third is too thin, and no words can fix that").containsExactly(2);
+    }
+
+    @Test
+    void theSameEditInTwoSuggestionsCountsOnce() {
+        suggested.add(suggestion(1, "refunds", "Billing", edit("Support", "answers", "refunds", "paid refunds"), edit("Head", "answers", "", "a")));
+        suggested.add(suggestion(1, "paid", "Billing", edit("Support", "answers", "refunds", "paid refunds"), edit("Head", "answers", "", "b")));
+        suggested.add(suggestion(1, "other", "Billing", edit("Support", "answers", "refunds", "")));
+
+        Suggestions suggestions = suggest();
+
+        assertThat(suggestions.tried()).hasSize(3);
+        assertThat(suggestions.together().orElseThrow().suggestions()).as("the last needs words that are gone by then")
+                .extracting(Suggestion::topic).containsExactlyInAnyOrder("refunds", "paid");
+    }
+
+    @Test
     void atMostFiveAndEachOnlyOnce() {
         for (int i = 0; i < 8; i++) {
             suggested.add(suggestion(1, "refunds " + i, "Billing", edit("Support", "answers", "refunds", "refunds" + i)));

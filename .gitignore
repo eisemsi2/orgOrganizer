@@ -16,6 +16,10 @@ out/
 # OS
 .DS_Store
 
+# Your own org: names, emails, and what the company does
+/org.yaml
+/org.yaml.*
+
 # Secrets & local config
 .env
 .env.*
