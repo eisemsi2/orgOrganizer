@@ -47,12 +47,24 @@ public final class OrgFileReader {
     private final Map<String, Person> people = new LinkedHashMap<>();
     private final Map<String, Integer> titles = new HashMap<>();
     private final Set<Node> positions = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final boolean unfinished;
 
-    private OrgFileReader() {}
+    private OrgFileReader(boolean unfinished) {
+        this.unfinished = unfinished;
+    }
 
     /** @throws OrgFileException with every mistake in it */
     public static OrgFile read(String yaml) {
-        OrgFileReader reader = new OrgFileReader();
+        return read(yaml, false);
+    }
+
+    /** The same for a file that isn't finished: positions may still lack a charter, and then their {@code answers} are empty. */
+    public static OrgFile readUnfinished(String yaml) {
+        return read(yaml, true);
+    }
+
+    private static OrgFile read(String yaml, boolean unfinished) {
+        OrgFileReader reader = new OrgFileReader(unfinished);
         OrgFile file = reader.file(yaml);
         if (!reader.mistakes.isEmpty()) {
             throw new OrgFileException(reader.mistakes);
@@ -168,10 +180,10 @@ public final class OrgFileReader {
         if (!fields.has("held by") && answeredBy != null && answeredBy != AnsweredBy.AGENT) {
             mistake(line, "nobody answers for " + name + ": add 'held by', or 'answered by: agent'");
         }
-        if (!fields.has("answers")) {
+        if (!fields.has("answers") && !unfinished) {
             mistake(line, name + " has no charter: say what it answers");
         }
-        Charter charter = new Charter(fields.optional("answers"), Optional.ofNullable(fields.optional("leaves to others")),
+        Charter charter = new Charter(Optional.ofNullable(fields.optional("answers")).orElse(""), Optional.ofNullable(fields.optional("leaves to others")),
                 Optional.ofNullable(fields.optional("knows")));
         List<Position> reports = new ArrayList<>();
         if (fields.get("reports") instanceof SequenceNode list) {

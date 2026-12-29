@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.yaml.snakeyaml.DumperOptions.FlowStyle;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
@@ -49,7 +50,7 @@ public final class OrgFileEditor {
      * @throws OrgFileException if the file has mistakes, or a charter can't be changed without touching something else
      */
     public static String withCharters(String yaml, Map<String, Charter> charters) {
-        OrgFile before = OrgFileReader.read(yaml);
+        OrgFile before = OrgFileReader.readUnfinished(yaml);
         OrgFileEditor editor = new OrgFileEditor(yaml);
         editor.position(value(compose(yaml), "org"), before.top(), charters);
         charters.keySet().stream().filter(title -> !editor.found.contains(title)).findFirst().ifPresent(title -> {
@@ -77,12 +78,11 @@ public final class OrgFileEditor {
 
     private void charter(MappingNode node, Position position, Charter to) {
         Charter from = position.charter();
-        NodeTuple answers = field(node, "answers").orElseThrow();
-        if (!from.answers().equals(to.answers())) {
-            replace(node, answers, to.answers());
-        }
-        // A new part goes below the one before it.
-        NodeTuple above = answers;
+        // A new part goes below the one before it, and the first one below the title and who answers.
+        NodeTuple above = Stream.of("title", "formerly", "held by", "answered by").flatMap(word -> field(node, word).stream())
+                .max(Comparator.comparingInt(this::end)).orElseThrow();
+        above = part(node, position, "answers", Optional.of(from.answers()).filter(text -> !text.isEmpty()),
+                Optional.of(to.answers()).filter(text -> !text.isEmpty()), above);
         above = part(node, position, "leaves to others", from.leavesToOthers(), to.leavesToOthers(), above);
         part(node, position, "knows", from.knows(), to.knows(), above);
     }
@@ -96,7 +96,7 @@ public final class OrgFileEditor {
             } else if (field.isPresent()) {
                 replace(node, field.get(), to.get());
             } else {
-                add(node, position, word, to.get(), above);
+                add(node, word, to.get(), above);
             }
         }
         return field.orElse(above);
@@ -109,9 +109,10 @@ public final class OrgFileEditor {
         replacements.add(new Replacement(from, to, space + written(text, field.getKeyNode().getStartMark().getColumn(), isOneLine(node))));
     }
 
-    private void add(MappingNode node, Position position, String word, String text, NodeTuple above) {
+    private void add(MappingNode node, String word, String text, NodeTuple above) {
         if (isOneLine(node)) {
-            throw refused(position.line(), position.title(), "the position is written in { }. Write it over several lines first");
+            replacements.add(new Replacement(end(above), end(above), ", " + word + ": " + quoted(text)));
+            return;
         }
         int at = endOfLine(end(above));
         int indent = above.getKeyNode().getStartMark().getColumn();
@@ -206,7 +207,7 @@ public final class OrgFileEditor {
     /** The last word on every change: whatever went wrong above, a file that says anything else isn't returned. */
     private static boolean saysTheSame(String changed, OrgFile before, Map<String, Charter> charters) {
         try {
-            OrgFile after = OrgFileReader.read(changed);
+            OrgFile after = OrgFileReader.readUnfinished(changed);
             return new OrgFile(after.company(), people(after), after.model(), withoutLines(after.top(), Map.of()))
                     .equals(new OrgFile(before.company(), people(before), before.model(), withoutLines(before.top(), charters)));
         } catch (OrgFileException e) {

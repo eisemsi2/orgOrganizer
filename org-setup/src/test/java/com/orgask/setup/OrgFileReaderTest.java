@@ -1,12 +1,15 @@
 package com.orgask.setup;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
+import com.orgask.core.Charter;
 import com.orgask.setup.OrgFile.AnsweredBy;
 import com.orgask.setup.OrgFile.Position;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -115,6 +118,20 @@ class OrgFileReaderTest {
                 "the file has no 'company'", "the file has no 'org'", "line 2: maya has no 'email'");
         assertThat(mistakes("")).containsExactly("the file is empty");
         assertThat(mistakes(SMALL.replace("title: Sales", "title:"))).containsExactly("line 14: a position has no 'title'");
+    }
+
+    @Test
+    void anUnfinishedFileMayLackChartersAndNothingElse() {
+        String unfinished = SMALL.replace("      answers: customers\n", "      answers:\n      knows: The shop opens at 9.\n");
+
+        assertThat(mistakes(unfinished)).containsExactly("line 14: Sales has no charter: say what it answers");
+        OrgFile file = OrgFileReader.readUnfinished(unfinished);
+        assertThat(file.top().hasCharter()).isTrue();
+        assertThat(file.top().reports().getFirst().hasCharter()).isFalse();
+        assertThat(file.top().reports().getFirst().charter())
+                .isEqualTo(new Charter("", Optional.empty(), Optional.of("The shop opens at 9.")));
+        assertThatThrownBy(() -> OrgFileReader.readUnfinished(unfinished.replace("title: Sales", "titel: Sales")))
+                .isInstanceOf(OrgFileException.class).hasMessageContaining("Did you mean 'title'?").hasMessageNotContaining("charter");
     }
 
     @Test
