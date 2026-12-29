@@ -40,6 +40,7 @@ orgask:
   slack:
     # Slack over Socket Mode (ADR-0020). Tokens are env: references, never the tokens themselves.
     enabled: ${ORGASK_SLACK_ENABLED:false}
+    # Both are found without you: the workspace from the bot token, the company if it's the only one in the database.
     workspace-id: ${ORGASK_SLACK_WORKSPACE_ID:}
     tenant-id: ${ORGASK_SLACK_TENANT_ID:}
     bot-token-ref: env:SLACK_BOT_TOKEN

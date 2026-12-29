@@ -42,6 +42,7 @@ public final class SlackInteractions {
     static final String HELP = "Ask a question at your node: `/orgask <your question>`";
     static final String NOT_SET_UP =
             "You are not set up in OrgAsk. Ask your admin to add you with the email you use in Slack.";
+    static final String NO_COMPANY = "OrgAsk doesn't know your company yet. Whoever runs it has to load your org first.";
     static final String NO_NODE = "You don't hold a node in OrgAsk, so there's nowhere to ask from yet.";
     static final String TOO_LONG = "Slack questions and answers are limited to " + MAX_SECTION + " characters.";
     static final String SLACK_TROUBLE = "OrgAsk couldn't reach Slack just now. Please try again.";
@@ -110,7 +111,7 @@ public final class SlackInteractions {
     public Optional<String> onAsk(AskCommand command) {
         Optional<TenantId> tenant = tenants.tenantFor(command.teamId());
         if (tenant.isEmpty()) {
-            return Optional.empty();
+            return tenants.serves(command.teamId()) ? Optional.of(NO_COMPANY) : Optional.empty();
         }
         String question = command.text().strip();
         if (question.isEmpty()) {

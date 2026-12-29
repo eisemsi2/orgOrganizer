@@ -54,8 +54,11 @@ class SlackInteractionsIT {
 
     private record Answered(UserId user, UUID request, String text, boolean declined) {}
 
+    /** The company, as {@link ServedCompany} finds it; empty until its org is loaded. */
+    private Optional<TenantId> company = Optional.of(org.tenant);
+
     private final SlackInteractions slackUi = new SlackInteractions(
-            WorkspaceTenants.single(org.workspace, org.tenant),
+            WorkspaceTenants.single(org.workspace, () -> company),
             new SlackIdentities(SlackFixture.TRANSACTIONS, slack, org.workspace), slack, SlackFixture.TRANSACTIONS,
             new OrgGraphQueries(),
             new SlackInteractions.Asking() {
@@ -152,6 +155,23 @@ class SlackInteractionsIT {
             });
 
     // ------------------------------------------------------------------ AC3: other workspaces
+
+    @Test
+    void beforeTheOrgIsLoadedSlackSaysSoAndAfterwardsItWorks() {
+        org.holdNode();
+        slack.member(org.member("U1"));
+        AskCommand ask = new AskCommand(org.workspace, "U1", COMMAND_CHANNEL, "Ready?", "trigger");
+        company = Optional.empty();
+
+        assertThat(slackUi.onAsk(ask)).contains(SlackInteractions.NO_COMPANY);
+        assertThat(slackUi.onAsk(new AskCommand("T0OTHER", "U1", COMMAND_CHANNEL, "Ready?", "trigger")))
+                .as("another workspace learns nothing").isEmpty();
+        assertThat(slack.calls).isEmpty();
+
+        company = Optional.of(org.tenant);
+        assertThat(slackUi.onAsk(ask)).as("a modal opens instead").isEmpty();
+        assertThat(slack.modals).hasSize(1);
+    }
 
     @Test
     void anythingFromAnotherWorkspaceIsIgnored() {

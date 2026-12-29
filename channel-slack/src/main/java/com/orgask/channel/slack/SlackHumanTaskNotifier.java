@@ -13,6 +13,7 @@ import java.time.OffsetDateTime;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -33,9 +34,12 @@ public final class SlackHumanTaskNotifier implements HumanTaskNotifier {
     private final SlackIdentities identities;
     private final SlackApi slack;
     private final HumanTaskNotifier fallback;
+    private final Supplier<Optional<TenantId>> company;
 
+    /** @param company whose questions may be sent to this workspace (see {@link ServedCompany}) */
     public SlackHumanTaskNotifier(TenantTransactions transactions, SlackIdentities identities, SlackApi slack,
-            HumanTaskNotifier fallback) {
+            Supplier<Optional<TenantId>> company, HumanTaskNotifier fallback) {
+        this.company = Objects.requireNonNull(company, "company");
         this.transactions = Objects.requireNonNull(transactions, "transactions");
         this.identities = Objects.requireNonNull(identities, "identities");
         this.slack = Objects.requireNonNull(slack, "slack");
@@ -45,6 +49,10 @@ public final class SlackHumanTaskNotifier implements HumanTaskNotifier {
     @Override
     public void notify(HumanTaskNotice notice) {
         TenantId tenant = new TenantId(notice.tenantId());
+        if (!isServed(tenant)) {
+            fallback.notify(notice);
+            return;
+        }
         if (!notice.reminder() && alreadyPosted(tenant, notice.requestId())) {
             return;
         }
@@ -82,6 +90,16 @@ public final class SlackHumanTaskNotifier implements HumanTaskNotifier {
             }
             log.warn("Slack could not deliver request {} ({}); falling back", notice.requestId(), e.getMessage());
             fallback.notify(notice);
+        }
+    }
+
+    /** Another company's questions must not be read in this workspace, even by someone who works for both. */
+    private boolean isServed(TenantId tenant) {
+        try {
+            return company.get().filter(tenant::equals).isPresent();
+        } catch (IllegalStateException e) {
+            log.error("Not sent to Slack: {}", e.getMessage());
+            return false;
         }
     }
 

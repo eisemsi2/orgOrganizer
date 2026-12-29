@@ -78,7 +78,7 @@ public final class OrgSetup {
             }
             plan.changes().forEach(store::apply);
             return "Applied %s to %s.".formatted(count(plan), file.company()) + (company.isPresent() ? ""
-                    : "%nFor Slack, add this to .env: ORGASK_SLACK_TENANT_ID=%s".formatted(tenant));
+                    : "%nIf Slack is on, /orgask works now, without a restart.".formatted());
         });
     }
 

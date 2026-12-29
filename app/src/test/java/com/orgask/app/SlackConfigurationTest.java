@@ -3,9 +3,15 @@ package com.orgask.app;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.orgask.channel.slack.SlackException;
+import com.orgask.channel.slack.SlackWorkspace;
 import com.orgask.llm.EnvSecretResolver;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 /** ADR-0020 AC2: Slack settings fail fast and say which setting is wrong, never a token. */
@@ -36,12 +42,47 @@ class SlackConfigurationTest {
     }
 
     @Test
-    void theWorkspaceAndTenantAreRequired() {
-        EnvSecretResolver env = new EnvSecretResolver(Map.of("BOT", "b", "APP", "a")::get);
+    void theWorkspaceComesFromTheTokenUnlessItIsSet() {   // #43
+        Supplier<SlackWorkspace> token = () -> new SlackWorkspace("T0ACME", "Acme");
 
-        assertThatThrownBy(() -> SlackConfiguration.tokens(new SlackProperties(true, " ", TENANT, "env:BOT", "env:APP"), env))
-                .hasMessageContaining("orgask.slack.workspace-id");
-        assertThatThrownBy(() -> SlackConfiguration.tokens(new SlackProperties(true, "T0ACME", null, "env:BOT", "env:APP"), env))
-                .hasMessageContaining("orgask.slack.tenant-id");
+        assertThat(SlackConfiguration.workspaceId(settings("", null), token)).isEqualTo("T0ACME");
+        assertThat(SlackConfiguration.workspaceId(settings(null, null), token)).isEqualTo("T0ACME");
+        assertThat(SlackConfiguration.workspaceId(settings("T0ACME", null), token)).isEqualTo("T0ACME");
+        assertThatThrownBy(() -> SlackConfiguration.workspaceId(settings("T0OTHER", null), token))
+                .hasMessage("orgask.slack.workspace-id is T0OTHER, but the bot token belongs to the workspace Acme (T0ACME). "
+                        + "Leave ORGASK_SLACK_WORKSPACE_ID out, or use that workspace's own token");
+    }
+
+    @Test
+    void aTokenThatSlackRefusesNamesTheSetting() {
+        assertThatThrownBy(() -> SlackConfiguration.workspaceId(settings("", null), () -> {
+            throw new SlackException(SlackException.Kind.PERMANENT, "slack auth.test: invalid_auth");
+        })).hasMessage("orgask.slack.bot-token-ref: slack auth.test: invalid_auth");
+    }
+
+    @Test
+    void withSeveralCompaniesItDoesNotStart() {
+        List<String> connected = new ArrayList<>();
+        SlackConfiguration.SlackLifecycle slack = new SlackConfiguration.SlackLifecycle(() -> connected.add("start"),
+                () -> connected.add("stop"), () -> {
+                    throw new IllegalStateException("more than one company");
+                });
+
+        assertThatThrownBy(slack::start).hasMessage("more than one company");
+        assertThat(connected).isEmpty();
+        assertThat(slack.isRunning()).isFalse();
+    }
+
+    @Test
+    void withoutACompanyItStartsAnyway() {
+        List<String> connected = new ArrayList<>();
+
+        new SlackConfiguration.SlackLifecycle(() -> connected.add("start"), () -> connected.add("stop"), Optional::empty).start();
+
+        assertThat(connected).containsExactly("start");
+    }
+
+    private static SlackProperties settings(String workspace, UUID tenant) {
+        return new SlackProperties(true, workspace, tenant, "env:BOT", "env:APP");
     }
 }

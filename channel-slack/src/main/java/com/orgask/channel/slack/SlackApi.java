@@ -9,6 +9,9 @@ import java.util.Optional;
  */
 public interface SlackApi {
 
+    /** {@code auth.test}: the workspace the bot token belongs to. */
+    SlackWorkspace workspace();
+
     /** {@code users.info}; empty if Slack doesn't know the user. */
     Optional<SlackUser> user(String userId);
 

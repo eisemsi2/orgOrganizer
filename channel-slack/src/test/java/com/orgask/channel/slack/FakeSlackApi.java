@@ -27,6 +27,11 @@ final class FakeSlackApi implements SlackApi {
     }
 
     @Override
+    public SlackWorkspace workspace() {
+        return new SlackWorkspace("T0ACME", "Acme");
+    }
+
+    @Override
     public Optional<SlackUser> user(String userId) {
         calls.add("users.info " + userId);
         return Optional.ofNullable(members.get(userId));

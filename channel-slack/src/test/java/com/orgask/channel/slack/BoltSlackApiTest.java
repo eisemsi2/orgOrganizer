@@ -58,6 +58,18 @@ class BoltSlackApiTest {
     }
 
     @Test
+    void saysWhichWorkspaceTheTokenBelongsTo() {
+        replies.put("auth.test", new Reply(200, """
+                {"ok": true, "url": "https://acme.slack.com/", "team": "Acme", "user": "orgask", "team_id": "T0ACME",
+                 "user_id": "U0BOT", "bot_id": "B0BOT"}"""));
+        assertThat(api.workspace()).isEqualTo(new SlackWorkspace("T0ACME", "Acme"));
+
+        replies.put("auth.test", new Reply(200, "{\"ok\": false, \"error\": \"invalid_auth\"}"));
+        assertThatThrownBy(() -> api.workspace()).isInstanceOf(SlackException.class)
+                .hasMessage("slack auth.test: invalid_auth").hasMessageNotContaining("xoxb");
+    }
+
+    @Test
     void readsAMemberAndTreatsAnUnknownOneAsAbsent() {
         replies.put("users.info", new Reply(200, """
                 {"ok": true, "user": {"id": "U1", "team_id": "T0ACME", "is_bot": false, "deleted": false,
