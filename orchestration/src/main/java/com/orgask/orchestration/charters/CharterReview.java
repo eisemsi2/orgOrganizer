@@ -1,17 +1,21 @@
 package com.orgask.orchestration.charters;
 
+import com.orgask.graph.BindingKind;
 import com.orgask.llm.LlmClient;
 import com.orgask.llm.TokenUsage;
 import com.orgask.orchestration.routing.LlmRouter;
 import com.orgask.orchestration.routing.Router;
 import com.orgask.orchestration.routing.RuleBasedRouter;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.TreeMap;
@@ -21,6 +25,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -46,6 +51,7 @@ public final class CharterReview {
     private final String model;
     private final Chart chart;
     private final int maxDepth;
+    private final Duration pause;
     /** Every position that a question from the top can reach. The top itself asks, so it isn't tested. */
     private final List<Position> tested;
 
@@ -55,10 +61,16 @@ public final class CharterReview {
      * @param maxFanOut how many reports one position may ask, as for real questions
      */
     public CharterReview(LlmClient client, String model, Position top, int maxDepth, int maxFanOut) {
+        this(client, model, top, maxDepth, maxFanOut, Duration.ofSeconds(5));
+    }
+
+    /** @param pause before a call that failed is tried again; twice as long each time */
+    CharterReview(LlmClient client, String model, Position top, int maxDepth, int maxFanOut, Duration pause) {
         this.client = client;
         this.model = model;
         this.chart = new Chart(top, maxDepth, maxFanOut);
         this.maxDepth = maxDepth;
+        this.pause = pause;
         this.tested = chart.all().stream().filter(position -> position != top && chart.reachable(position.title())).toList();
         if (tested.isEmpty()) {
             throw new ReviewStopped("There is only one position, so every question goes to it. Nothing to review.");
@@ -91,13 +103,18 @@ public final class CharterReview {
                 new TokenUsage(Math.round(tokensIn), (long) calls * TOKENS_OUT, 0));
     }
 
-    /** @throws ReviewStopped if the provider can't be used, or at three times the estimated calls */
+    /**
+     * Goes on until it's done or has used three times the estimated calls. Then it reports what it knows so far.
+     *
+     * @param progress what it's doing, for the person who waits; may be called from several threads
+     * @throws ReviewStopped if the provider can't be used
+     */
     public Review run(Consumer<String> progress) {
         return run(progress, estimate().mostCalls());
     }
 
     Review run(Consumer<String> progress, int mostCalls) {
-        MeteredClient metered = new MeteredClient(client, mostCalls);
+        MeteredClient metered = new MeteredClient(client, mostCalls, AT_ONCE, pause, progress);
         ExecutorService workers = Executors.newFixedThreadPool(AT_ONCE);
         try {
             return new Run(metered, workers, progress).review();
@@ -111,6 +128,11 @@ public final class CharterReview {
         return position.hasAgent() && position.reports().isEmpty();
     }
 
+    /** What a real question gets there is a decline (RuleBasedRouter). Managers can still pass it on. */
+    private static boolean nobodyAnswers(Position position) {
+        return position.reports().isEmpty() && !position.held() && position.answeredBy() != BindingKind.AGENT;
+    }
+
     /** A test question, whom it was written for, and where it went in each run. */
     private record Asked(String question, Position owner, List<Chart.Trip> runs) {}
 
@@ -122,6 +144,7 @@ public final class CharterReview {
         private final ExecutorService workers;
         private final Consumer<String> progress;
         private final List<Finding> findings = new ArrayList<>();
+        private final Set<String> notChecked = Collections.synchronizedSet(new LinkedHashSet<>());
 
         Run(MeteredClient metered, ExecutorService workers, Consumer<String> progress) {
             this.metered = metered;
@@ -134,16 +157,18 @@ public final class CharterReview {
         Review review() {
             progress.accept("Writing questions from %d charters".formatted(tested.size()));
             Future<List<Finding.DifferentFacts>> facts = workers.submit(() -> reviewer.contradictions(chart.all()));
-            List<List<String>> written = all(tested, reviewer::questionsFor);
+            List<Optional<List<String>>> written = all(tested, position -> attempt(
+                    "What the charter of %s means".formatted(position.title()), () -> reviewer.questionsFor(position)));
 
             List<Asked> asked = new ArrayList<>();
             for (int i = 0; i < tested.size(); i++) {
-                for (String question : written.get(i)) {
+                for (String question : written.get(i).orElse(List.of())) {
                     asked.add(new Asked(question, tested.get(i), new ArrayList<>()));
                 }
             }
             progress.accept("Following %d questions through the org, %d times each".formatted(asked.size(), RUNS));
             route(asked, RUNS);
+            asked.removeIf(one -> one.runs().size() < RUNS);   // at the limit: one run says nothing
             List<Asked> unclear = asked.stream().filter(one -> share(one, this::onlyIt) < 1).toList();
             if (!unclear.isEmpty()) {
                 progress.accept("%d of them went somewhere else at least once: %d more times".formatted(unclear.size(), MORE_RUNS));
@@ -161,18 +186,22 @@ public final class CharterReview {
             overlaps(asked);
             unnamed(asked);
             for (int i = 0; i < tested.size(); i++) {
-                if (written.get(i).isEmpty()) {
+                if (written.get(i).filter(List::isEmpty).isPresent()) {
                     findings.add(new Finding.TooThin(tested.get(i).title()));
                 }
             }
-            findings.addAll(get(facts));
+            findings.addAll(contradictions(facts));
             findings.addAll(cannotAnswer);
+            List<String> vacant = tested.stream().filter(CharterReview::nobodyAnswers).map(Position::title).toList();
+            if (!vacant.isEmpty()) {
+                findings.add(new Finding.Vacant(vacant));
+            }
             List<String> tooDeep = chart.all().stream().map(Position::title).filter(title -> !chart.reachable(title)).toList();
             if (!tooDeep.isEmpty()) {
                 findings.add(new Finding.TooDeep(tooDeep, maxDepth));
             }
             return new Review(asked.size(), several.stream().map(Asked::question).toList(), average(asked, this::reached),
-                    average(asked, this::onlyIt), hasAnswer, results(asked), List.copyOf(findings), metered.used());
+                    average(asked, this::onlyIt), hasAnswer, results(asked), List.copyOf(findings), List.copyOf(notChecked), metered.used());
         }
 
         private void route(List<Asked> questions, int times) {
@@ -180,9 +209,10 @@ public final class CharterReview {
             for (int i = 0; i < times; i++) {
                 jobs.addAll(questions);
             }
-            List<Chart.Trip> trips = all(jobs, one -> chart.follow(router, one.question()));
+            List<Optional<Chart.Trip>> trips = all(jobs, one ->
+                    attempt("Where some questions go", () -> chart.follow(router, one.question())));
             for (int i = 0; i < jobs.size(); i++) {
-                jobs.get(i).runs().add(trips.get(i));
+                trips.get(i).ifPresent(jobs.get(i).runs()::add);
             }
         }
 
@@ -230,12 +260,14 @@ public final class CharterReview {
             List<Boolean> several = all(shared, one -> {
                 List<Position> asked = new ArrayList<>(List.of(one.owner()));
                 others(one).keySet().forEach(title -> asked.add(chart.position(title)));
-                for (int i = 0; i < RUNS; i++) {
-                    if (!reviewer.needsSeveral(one.question(), asked)) {
-                        return false;
+                return attempt("Whether some questions need several positions", () -> {
+                    for (int i = 0; i < RUNS; i++) {
+                        if (!reviewer.needsSeveral(one.question(), asked)) {
+                            return false;
+                        }
                     }
-                }
-                return true;
+                    return true;
+                }).orElse(false);
             });
             List<Asked> found = new ArrayList<>();
             for (int i = 0; i < shared.size(); i++) {
@@ -248,29 +280,40 @@ public final class CharterReview {
 
         private OptionalDouble checkAnswers(List<Asked> asked, List<Position> agents, List<Finding> cannotAnswer) {
             List<Asked> forAgents = asked.stream().filter(one -> agents.contains(one.owner())).toList();
-            List<Integer> times = all(forAgents, one -> {
+            List<Optional<Integer>> times = all(forAgents, one -> attempt("Whether some agents' charters contain the answer", () -> {
                 int yes = 0;
                 for (int i = 0; i < RUNS; i++) {
                     yes += reviewer.hasAnswer(one.question(), one.owner()) ? 1 : 0;
                 }
                 return yes;
-            });
+            }));
             Map<String, List<String>> without = new LinkedHashMap<>();
             for (int i = 0; i < forAgents.size(); i++) {
-                if (times.get(i) == 0) {
+                if (times.get(i).equals(Optional.of(0))) {
                     without.computeIfAbsent(forAgents.get(i).owner().title(), title -> new ArrayList<>())
                             .add(forAgents.get(i).question());
                 }
             }
             without.forEach((title, questions) -> cannotAnswer.add(new Finding.AgentCannotAnswer(title, List.copyOf(questions))));
-            return times.stream().mapToDouble(yes -> yes / (double) RUNS).average();
+            return times.stream().flatMap(Optional::stream).mapToDouble(yes -> yes / (double) RUNS).average();
         }
 
-        /** One finding for the same positions, the one with the most questions first. */
+        /**
+         * One finding for the same positions, the one with the most questions first. A manager who keeps the question is
+         * another matter: leaving the topic to others would cut off the position below.
+         */
         private void overlaps(List<Asked> asked) {
             Map<Set<String>, List<Finding.Shared>> groups = new LinkedHashMap<>();
+            Map<String, List<Finding.Missed>> kept = new LinkedHashMap<>();
             for (Asked one : asked) {
                 Map<String, Integer> others = others(one);
+                for (Position manager : chart.above(one.owner().title())) {
+                    Integer times = others.remove(manager.title());
+                    if (times != null) {
+                        kept.computeIfAbsent(manager.title(), title -> new ArrayList<>())
+                                .add(new Finding.Missed(one.question(), one.owner().title(), times, one.runs().size()));
+                    }
+                }
                 if (!others.isEmpty()) {
                     Set<String> titles = new TreeSet<>(others.keySet());
                     titles.add(one.owner().title());
@@ -280,6 +323,7 @@ public final class CharterReview {
             }
             groups.entrySet().stream().sorted(Comparator.comparingInt(group -> -group.getValue().size())).forEach(group ->
                     findings.add(new Finding.Overlap(List.copyOf(group.getKey()), List.copyOf(group.getValue()))));
+            kept.forEach((manager, questions) -> findings.add(new Finding.KeptByManager(manager, List.copyOf(questions))));
         }
 
         /** Questions that mostly got stuck, by the charter that has to change. */
@@ -318,7 +362,28 @@ public final class CharterReview {
             }).toList();
         }
 
-        // -------------------------------------------------------------- at the same time
+        // -------------------------------------------------------------- without an answer, and at the same time
+
+        /** @return empty if the model gave nothing usable; the review then says what wasn't checked */
+        private <T> Optional<T> attempt(String what, Supplier<T> work) {
+            try {
+                return Optional.of(work.get());
+            } catch (NoAnswer e) {
+                notChecked.add(e.atLimit() ? "Stopped at the limit of %d calls, so some questions were followed less often or not at all."
+                        .formatted(metered.used().calls()) : what + ": " + e.getMessage());
+                return Optional.empty();
+            }
+        }
+
+        /** Everything else worked by now. So whatever is wrong, it's this one long request. */
+        private List<Finding.DifferentFacts> contradictions(Future<List<Finding.DifferentFacts>> facts) {
+            try {
+                return get(facts);
+            } catch (NoAnswer | ReviewStopped e) {
+                notChecked.add("Whether charters contradict each other: " + e.getMessage());
+                return List.of();
+            }
+        }
 
         private <A, B> List<B> all(List<A> inputs, Job<A, B> job) {
             List<Future<B>> futures = inputs.stream().map(input -> workers.submit(() -> job.run(input))).toList();

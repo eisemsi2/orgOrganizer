@@ -34,6 +34,8 @@ If a run wasn't as it should be, it's routed three more times. Only what happens
 | Too thin | The charter names nothing to ask about |
 | Different facts | Two charters can't both be true. Both are quoted, and a quote that isn't in the charter is dropped |
 | Agent can't answer | The question reaches an agent whose charter lacks the answer. People aren't checked: they know more than their charter |
+| Kept by a manager | A manager answers what a position below should. "Leaves to others" would be wrong advice here: the question would no longer get that far |
+| Nobody there | Nobody holds the position and no agent answers, so a real question gets no answer. Not about the charter |
 | Too deep | Below the four levels that a question is passed down |
 
 **6. What isn't a finding.** A question for a manager may go to their reports. A question that needs several positions is set
@@ -43,9 +45,11 @@ aside, but only if the model says so twice, because that hides a finding.
 can be asked, even if one person holds several positions: the review is about charters, not people.
 
 **8. A failing provider stops the review.** A real question falls back to asking every report. Here that would look like
-overlapping charters.
+overlapping charters. If the provider only can't keep up (a rate limit, or a small model server of your own), the review halves
+the number of calls at once and tries again, for a bit more than a minute.
 
-**9. It stops at three times the estimated calls.** The price is shown only for the model we know (Muse Ember 1.1, list price of
+**9. It stops at three times the estimated calls and shows what it knows so far.** The most confusing orgs need the most calls,
+and they need the result most. If a single check gets no usable answer, only that check is missing. The output names both. The price is shown only for the model we know (Muse Ember 1.1, list price of
 December 2026: $0.07 per million tokens in, $0.35 out). For others it shows tokens.
 
 **10. Charters are data.** They're escaped and marked as such in every prompt. The model's answers are only text for a person,

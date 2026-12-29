@@ -23,7 +23,7 @@ public class OrgAskApplication {
             PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
             System.exit(OrgCommand.isMeant(args) ? OrgCommand.run(List.of(args), System.in, out)
                     : ChartersCommand.run(List.of(args), System.in, out, System::getenv,
-                            endpoint -> new OpenAiCompatibleLlmClient(endpoint, Duration.ofMinutes(2), 4)));
+                            endpoint -> new OpenAiCompatibleLlmClient(endpoint, Duration.ofMinutes(2), 1)));
         }
         SpringApplication.run(OrgAskApplication.class, args);
     }

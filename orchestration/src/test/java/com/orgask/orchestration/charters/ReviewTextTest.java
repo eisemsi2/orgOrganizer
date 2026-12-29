@@ -26,8 +26,10 @@ class ReviewTextTest {
                         new Finding.AgentCannotAnswer("Backend on-call", List.of("Who is on call?")),
                         new Finding.TooThin("Support"),
                         new Finding.DifferentFacts("Sales", "within 14 days", "Support", "within 30 days"),
-                        new Finding.TooDeep(List.of("Intern"), 4)),
-                USED);
+                        new Finding.TooDeep(List.of("Intern"), 4),
+                        new Finding.KeptByManager("Engineering", List.of(new Finding.Missed("Is it up?", "Backend on-call", 4, 5))),
+                        new Finding.Vacant(List.of("Legal", "Press"))),
+                List.of("Stopped at the limit of 143 calls, so some questions were followed less often or not at all."), USED);
 
         assertThat(ReviewText.of(review, "muse-ember-1.1")).isEqualTo("""
                 5 test questions. Nobody was asked.
@@ -42,7 +44,7 @@ class ReviewTextTest {
                   Sales                    3        100%          50%  Billing, Support
                   Backend on-call          2         50%          50%
 
-                6 things to look at
+                8 things to look at
 
                 1. Billing, Sales or Support: who should answer?
                      "Who approves a refund?"
@@ -73,8 +75,19 @@ class ReviewTextTest {
                 6. Questions asked at the top don't get as far as Intern.
                    They are passed on at most 4 levels down.
 
+                7. Engineering keeps questions that a position below should answer.
+                     "Is it up?"
+                        meant for Backend on-call, kept 4 of 5 times
+                   Keep these topics in its "answers", each with who answers it, like "refunds (Billing)".
+
+                8. Nobody holds Legal or Press.
+                   Questions that go there get no answer.
+
                 Not counted, because they need several positions:
                      "Can we launch, and what does it cost?"
+
+                Not checked:
+                     Stopped at the limit of 143 calls, so some questions were followed less often or not at all.
 
                 Used 143 calls to muse-ember-1.1: 91,000 tokens in and 22,000 out, about 1.4 cents.""");
     }
@@ -82,7 +95,7 @@ class ReviewTextTest {
     @Test
     void nothingToLookAt() {
         Review review = new Review(1, List.of(), 1, 1, OptionalDouble.empty(),
-                List.of(new Review.PositionResult("Sales", 1, 1, 1, List.of())), List.of(), USED);
+                List.of(new Review.PositionResult("Sales", 1, 1, 1, List.of())), List.of(), List.of(), USED);
 
         assertThat(ReviewText.of(review, "muse-ember-1.1")).startsWith("1 test question. Nobody was asked.")
                 .contains("Nothing to look at.").doesNotContain("agents").doesNotContain("Not counted");
@@ -91,7 +104,7 @@ class ReviewTextTest {
     @Test
     void aPositionWithoutQuestionsHasNoNumbers() {
         Review review = new Review(0, List.of(), 0, 0, OptionalDouble.empty(),
-                List.of(new Review.PositionResult("Sales", 0, 0, 0, List.of())), List.of(new Finding.TooThin("Sales")), USED);
+                List.of(new Review.PositionResult("Sales", 0, 0, 0, List.of())), List.of(new Finding.TooThin("Sales")), List.of(), USED);
 
         assertThat(ReviewText.of(review, "muse-ember-1.1")).startsWith("0 test questions.").doesNotContain("%")
                 .contains("1 thing to look at");

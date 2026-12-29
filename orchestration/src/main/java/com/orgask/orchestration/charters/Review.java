@@ -11,9 +11,10 @@ import java.util.OptionalDouble;
  * @param right     how often the right position was asked
  * @param only      how often nobody else was asked
  * @param hasAnswer how often an agent's charter contains the answer; empty without agents
+ * @param notChecked what is missing from this review, in words
  */
 public record Review(int questions, List<String> setAside, double right, double only, OptionalDouble hasAnswer,
-        List<PositionResult> positions, List<Finding> findings, Usage used) {
+        List<PositionResult> positions, List<Finding> findings, List<String> notChecked, Usage used) {
 
     /**
      * @param reached    how often the position's own questions reached it, or somebody below it

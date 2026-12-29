@@ -7,11 +7,14 @@ import com.orgask.graph.BindingKind;
 import com.orgask.llm.LlmException;
 import com.orgask.llm.LlmRequest;
 import com.orgask.orchestration.FakeLlmClient;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -185,6 +188,37 @@ class CharterReviewTest {
     }
 
     @Test
+    void aManagerWhoKeepsWhatAReportShouldAnswerIsNotAnOverlap() {
+        goesTo("Is the payment API up?", "Engineering");
+        goesTo("Does the web app work on a phone?", "Engineering", "Sales");
+        // Sales gets the second one too; Engineering passes neither on.
+        Review review = review();
+
+        assertThat(review.findings()).as("'leaves to others' in the manager's charter would cut the reports off").containsExactly(
+                new Finding.Overlap(List.of("Frontend", "Sales"), List.of(
+                        new Finding.Shared("Does the web app work on a phone?", "Frontend", true, Map.of("Sales", 5), 5))),
+                new Finding.KeptByManager("Engineering", List.of(new Finding.Missed("Is the payment API up?", "Backend", 5, 5),
+                        new Finding.Missed("Does the web app work on a phone?", "Frontend", 5, 5))));
+    }
+
+    @Test
+    void positionsNobodyHoldsAreNamedBecauseTheirQuestionsGetNoAnswer() {
+        Position vacant = new Position("Sales", "answers: prices", BindingKind.HUMAN, false, List.of());
+        Position noApprover = new Position("Frontend", "answers: the web app", BindingKind.HYBRID, false, List.of());
+        Position agent = new Position("Backend", "answers: outages", BindingKind.AGENT, false, List.of());
+        Position manager = new Position("Engineering", "answers: delivery, outages, the web app", BindingKind.HUMAN, false,
+                List.of(agent, noApprover));
+        goesTo("When do we ship?", "Engineering", "Backend");
+
+        Review review = new CharterReview(model, "router", new Position("CEO", "answers: strategy", BindingKind.HUMAN, true,
+                List.of(vacant, manager)), 4, 8).run(progress -> {});
+
+        assertThat(review.findings()).as("a manager's questions can still be passed on, and an agent needs no holder")
+                .containsExactly(new Finding.Vacant(List.of("Sales", "Frontend")));
+        assertThat(review.right()).as("the charters do their part").isEqualTo(1.0);
+    }
+
+    @Test
     void theMostUrgentFindingsComeFirst() {
         goesTo("What does it cost?", "Sales", "Engineering", "Frontend");
         goesTo("Is the payment API up?");
@@ -318,12 +352,84 @@ class CharterReviewTest {
     }
 
     @Test
-    void itStopsAtTheLimit() {
-        CharterReview review = new CharterReview(model, "router", ceo, 4, 8);
+    void atTheLimitItShowsWhatItHasSoFar() {
+        goesTo("What does it cost?", "Sales", "Engineering", "Backend");
+        int untilBothRunsAreDone = 1 + 4 + 2 * (2 + 2 + 2 + 2);
 
-        assertThatThrownBy(() -> review.run(progress -> {}, 7)).isInstanceOf(ReviewStopped.class).hasMessageContaining("7 calls");
+        Review review = new CharterReview(model, "router", ceo, 4, 8).run(progress -> {}, untilBothRunsAreDone);
 
-        assertThat(model.requests()).hasSizeLessThanOrEqualTo(7);
+        assertThat(model.requests()).hasSize(untilBothRunsAreDone);
+        assertThat(review.used().calls()).isEqualTo(untilBothRunsAreDone);
+        assertThat(review.questions()).isEqualTo(4);
+        assertThat(review.findings()).containsExactly(new Finding.Overlap(List.of("Backend", "Sales"), List.of(
+                new Finding.Shared("What does it cost?", "Sales", false, Map.of("Backend", 2), 2))));
+        assertThat(review.hasAnswer()).isEmpty();
+        assertThat(review.notChecked()).singleElement().asString().contains("limit of 21 calls");
+    }
+
+    @Test
+    void aQuestionThatWasNotFollowedTwiceSaysNothing() {
+        Review review = new CharterReview(model, "router", ceo, 4, 8).run(progress -> {}, 1 + 4 + 2);
+
+        assertThat(review.questions()).isLessThan(4);
+        assertThat(review.findings()).isEmpty();
+        assertThat(review.notChecked()).isNotEmpty();
+    }
+
+    @Test
+    void aCheckWithoutAUsableAnswerLosesOnlyItself() {
+        goesTo("What does it cost?", "Sales", "Engineering", "Backend");
+        for (String broken : List.of("contradictions", "needs_several", "has_answer", "test_questions")) {
+            model.answer(request -> {
+                if (request.output().name().equals(broken)
+                        && (!broken.equals("test_questions") || request.input().contains("title=\"Frontend\""))) {
+                    throw new LlmException(LlmException.Kind.INVALID_OUTPUT, "no JSON");
+                }
+                return answer(request);
+            });
+
+            Review review = review();
+
+            assertThat(review.findings()).as(broken).singleElement().isInstanceOf(Finding.Overlap.class);
+            assertThat(review.notChecked()).as(broken).hasSize(1);
+        }
+    }
+
+    @Test
+    void chartersThatAreTooLongToCompareLoseOnlyThatCheck() {
+        model.answer(request -> {
+            if (request.output().name().equals("contradictions")) {
+                throw new LlmException(LlmException.Kind.PERMANENT, "HTTP 400");
+            }
+            return answer(request);
+        });
+
+        assertThat(review().notChecked()).singleElement().asString().contains("contradict").contains("HTTP 400");
+    }
+
+    @Test
+    void aProviderThatNeedsItSlowerGetsFewerCallsAtOnce() {
+        AtomicInteger running = new AtomicInteger();
+        model.answer(request -> {
+            try {
+                if (running.incrementAndGet() > 2) {
+                    throw new LlmException(LlmException.Kind.TRANSIENT, "HTTP 429");
+                }
+                Thread.sleep(2);   // long enough for calls at the same time to meet
+                return answer(request);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            } finally {
+                running.decrementAndGet();
+            }
+        });
+        List<String> progress = Collections.synchronizedList(new ArrayList<>());
+
+        Review review = new CharterReview(model, "router", ceo, 4, 8, Duration.ofMillis(5)).run(progress::add);
+
+        assertThat(review.findings()).isEmpty();
+        assertThat(review.notChecked()).isEmpty();
+        assertThat(progress).anyMatch(line -> line.contains("HTTP 429") && line.contains("8 calls at once"));
     }
 
     @Test
@@ -360,7 +466,7 @@ class CharterReviewTest {
     // ------------------------------------------------------------------ the scripted model
 
     private Review review() {
-        return new CharterReview(model, "router", ceo, 4, 8).run(progress -> {});
+        return new CharterReview(model, "router", ceo, 4, 8, Duration.ZERO).run(progress -> {});
     }
 
     private static Position leaf(String title, String charter, BindingKind answeredBy) {

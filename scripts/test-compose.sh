@@ -31,6 +31,7 @@ chmod 644 "$ORGASK_ENV_FILE"
 ./deploy/init-env.sh "$ORGASK_ENV_FILE" >/dev/null
 case "$(ls -l "$ORGASK_ENV_FILE")" in -rw-------*) pass "only the owner can read .env" ;; *) fail ".env is readable for others" ;; esac
 echo "ORGASK_TOOL_SELFTEST=reaches-the-app" >> "$ORGASK_ENV_FILE"
+echo "MODEL_API_KEY=nothing-is-sent" >> "$ORGASK_ENV_FILE"
 echo "ORGASK_DEV_IDENTITY=true" >> "$ORGASK_ENV_FILE"   # must not turn the headers on
 
 # 2. What a real installation gets: no open port, and nobody can claim to be someone else.

@@ -47,6 +47,10 @@ public final class ReviewText {
         if (!review.setAside().isEmpty()) {
             text.append("\nNot counted, because they need several positions:\n").append(quoted(review.setAside()));
         }
+        if (!review.notChecked().isEmpty()) {
+            text.append("\nNot checked:\n");
+            review.notChecked().forEach(missing -> text.append("     ").append(missing).append('\n'));
+        }
         return text.append("\nUsed ").append(usage(review.used().calls(), review.used().tokens(), model)).append('.').toString();
     }
 
@@ -79,6 +83,12 @@ public final class ReviewText {
             case Finding.DifferentFacts facts -> "%s and %s say different things.\n".formatted(facts.one(), facts.other())
                     + "     %s: \"%s\"\n     %s: \"%s\"\n".formatted(facts.one(), facts.quoteOne(), facts.other(), facts.quoteOther())
                     + "   Keep the fact in one charter only.\n";
+            case Finding.KeptByManager kept -> "%s keeps questions that a position below should answer.\n".formatted(kept.manager())
+                    + kept.questions().stream().map(one -> quoted(one.question()) + "        meant for %s, kept %d of %d times\n"
+                            .formatted(one.owner(), one.times(), one.runs())).collect(Collectors.joining())
+                    + "   Keep these topics in its \"answers\", each with who answers it, like \"refunds (Billing)\".\n";
+            case Finding.Vacant vacant -> "Nobody holds %s.\n".formatted(listed(vacant.titles(), "or"))
+                    + "   Questions that go there get no answer.\n";
             case Finding.TooDeep deep -> "Questions asked at the top don't get as far as %s.\n".formatted(String.join(", ", deep.titles()))
                     + "   They are passed on at most %s down.\n".formatted(count(deep.limit(), "level"));
         };

@@ -21,6 +21,12 @@ public sealed interface Finding {
     /** @param times how often the question didn't reach {@code owner} */
     record Missed(String question, String owner, int times, int runs) {}
 
+    /** {@code manager} answers what a position below should: {@code times} says how often it stayed there. */
+    record KeptByManager(String manager, List<Missed> questions) implements Finding {}
+
+    /** Nobody holds these positions and no agent answers there, so whoever asks gets no answer. Not about the charters. */
+    record Vacant(List<String> titles) implements Finding {}
+
     /** The charter names nothing that somebody could ask about. */
     record TooThin(String title) implements Finding {}
 
