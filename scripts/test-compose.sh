@@ -52,7 +52,11 @@ sql() { dev exec -T postgres psql -X -q -At -v ON_ERROR_STOP=1 -U "$1" -d "$2"; 
 [ "$(echo "select rolpassword is null from pg_authid where rolname = 'postgres'" | sql postgres postgres)" = t ] \
   || fail "the superuser has a password"
 pass "no program is a database superuser"
-if dev exec -T temporal wget -q -T 5 -O /dev/null https://example.com 2>/dev/null; then fail "Temporal reaches the internet"; fi
+# The same command must work outside our network, or its failure inside would prove nothing.
+FETCH=(wget -q -T 5 -O /dev/null https://example.com)
+docker run --rm --entrypoint "" "$(docker inspect -f '{{.Config.Image}}' "$(dev ps -q temporal)")" "${FETCH[@]}" \
+  || fail "can't test the way out: this machine has no internet"
+if dev exec -T temporal "${FETCH[@]}" 2>/dev/null; then fail "Temporal reaches the internet"; fi
 pass "Temporal has no way out"
 [ "$(dev exec -T orgask printenv ORGASK_TOOL_SELFTEST)" = reaches-the-app ] || fail "a key from .env doesn't reach OrgAsk"
 [ "$(dev exec -T orgask id -u)" != 0 ] || fail "OrgAsk runs as root"
