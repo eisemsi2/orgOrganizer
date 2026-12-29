@@ -20,7 +20,8 @@ class DraftTextTest {
                         new Charter("tech, alerts (On-call)", Optional.empty(), Optional.of("We use Macs."))),
                 new Change("On-call", new Charter("", Optional.empty(), Optional.empty()),
                         new Charter("alerts", Optional.of("prices (Sales)"), Optional.of("As of 30 December 2026:\nIt's Alice")))),
-                List.of(new Draft.LeftOut("On-call", List.of("vat", "I like tea"))), List.of("Sales", "Press"), List.of("Legal", "Lab"), USED);
+                List.of(new Draft.LeftOut("On-call", List.of("vat", "I like tea"))), List.of("Sales", "Press"), List.of("Legal", "Lab"),
+                List.of(new Draft.Blocked("COO", "holidays", "Office")), USED);
 
         assertThat(DraftText.of(draft, "muse-ember-1.1")).isEqualTo("""
                 From your words:
@@ -43,7 +44,10 @@ class DraftTextTest {
 
                 As you wrote it, because it couldn't be sorted into parts: Sales and Press.
 
-                Still without a charter: Legal and Lab.
+                These questions won't get there. Change one of the two charters:
+                     COO leaves "holidays" to others, but Office below it answers that.
+
+                Still without a charter, because nobody said what they answer: Legal and Lab.
 
                 Used 2 calls to muse-ember-1.1: 900 tokens in and 700 out, less than 0.1 cents.""");
     }
@@ -51,7 +55,7 @@ class DraftTextTest {
     @Test
     void onlyWhatThereIsToSay() {
         Draft draft = new Draft(List.of(new Change("On-call", new Charter("", Optional.empty(), Optional.empty()),
-                new Charter("alerts (all of them)", Optional.empty(), Optional.empty()))), List.of(), List.of("On-call"), List.of(),
+                new Charter("alerts (all of them)", Optional.empty(), Optional.empty()))), List.of(), List.of("On-call"), List.of(), List.of(),
                 new Usage(1, new TokenUsage(40, 9_999, 0)));
 
         assertThat(DraftText.of(draft, "m")).isEqualTo("""
@@ -63,7 +67,7 @@ class DraftTextTest {
                 As you wrote it, because it couldn't be sorted into parts: On-call.
 
                 Used 1 call to m: 100 tokens in and 10,000 out.""");
-        assertThat(DraftText.of(new Draft(List.of(), List.of(), List.of(), List.of("CEO"), new Usage(0, TokenUsage.NONE)), "m"))
-                .isEqualTo("Still without a charter: CEO.");
+        assertThat(DraftText.of(new Draft(List.of(), List.of(), List.of(), List.of("CEO"), List.of(), new Usage(0, TokenUsage.NONE)), "m"))
+                .isEqualTo("Still without a charter, because nobody said what they answer: CEO.");
     }
 }

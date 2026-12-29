@@ -28,7 +28,9 @@ import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,9 +51,12 @@ final class ChartersCommand {
 
     private static final String USAGE = """
             Usage: charters missing | estimate | review | suggest < org.yaml
-                   charters draft <what people come for, one line for each position on the list of  missing> < org.yaml
+                   charters draft <what people come for, in base64, for each position on the list of  missing> < org.yaml
                    charters apply <code> <all, or numbers such as "1 3"> < org.yaml
             ./deploy/charters.sh does all of it.""";
+
+    private static final String FILE = "The file isn't in UTF-8, so changing it could damage other text in it. Save it as UTF-8 first.";
+    private static final String LINES = "Your lines aren't in UTF-8. Set your terminal to UTF-8 first.";
 
     private ChartersCommand() {}
 
@@ -77,10 +82,20 @@ final class ChartersCommand {
         PrintStream problems = apply || draft ? messages : out;
         try {
             if (apply) {
-                return apply(args.get(2), args.get(3), text(file.readAllBytes()), out, messages);
+                return apply(args.get(2), args.get(3), text(file.readAllBytes(), FILE), out, messages);
             }
             if (draft) {
-                return draft(args.subList(2, args.size()), text(file.readAllBytes()), out, messages, environment, clients);
+                // Base64, because Java reads arguments in the terminal's character set, which can lose letters such as ü.
+                List<String> lines = new ArrayList<>();
+                for (String line : args.subList(2, args.size())) {
+                    try {
+                        lines.add(text(Base64.getDecoder().decode(line), LINES));
+                    } catch (IllegalArgumentException e) {
+                        out.println(USAGE);
+                        return 2;
+                    }
+                }
+                return draft(lines, text(file.readAllBytes(), FILE), out, messages, environment, clients);
             }
             String yaml = new String(file.readAllBytes(), StandardCharsets.UTF_8);
             switch (args.get(1)) {
@@ -100,11 +115,11 @@ final class ChartersCommand {
         return 1;
     }
 
-    /** Changing it could damage text that isn't in UTF-8. */
-    private static String text(byte[] file) {
-        String text = new String(file, StandardCharsets.UTF_8);
-        if (!Arrays.equals(text.getBytes(StandardCharsets.UTF_8), file)) {
-            throw new ReviewStopped("The file isn't in UTF-8, so changing it could damage other text in it. Save it as UTF-8 first.");
+    /** @param otherwise what to say if it isn't UTF-8, because then writing it would damage it */
+    private static String text(byte[] bytes, String otherwise) {
+        String text = new String(bytes, StandardCharsets.UTF_8);
+        if (!Arrays.equals(text.getBytes(StandardCharsets.UTF_8), bytes)) {
+            throw new ReviewStopped(otherwise);
         }
         return text;
     }

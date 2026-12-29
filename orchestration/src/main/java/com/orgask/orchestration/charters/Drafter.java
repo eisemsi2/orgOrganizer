@@ -15,6 +15,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -22,6 +23,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -35,6 +38,8 @@ public final class Drafter {
     private static final int AT_ONCE = 16;
     /** One more try if the model used other words than the person. */
     private static final int TRIES = 2;
+    /** What separates two topics in a line. */
+    private static final Pattern PART = Pattern.compile("[,;.!?/&+]|\\b(and|or|und|oder|et|ou|y)\\b", Pattern.CASE_INSENSITIVE);
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMMM uuuu", Locale.ENGLISH);
 
     static final String SORT = """
@@ -60,6 +65,19 @@ public final class Drafter {
     private record Sorted(List<String> topics, List<Left> leaves, List<String> facts, List<String> leftOut, boolean byModel) {}
 
     private record Left(String topic, String who) {}
+
+    /** A topic, and the position that answers it. */
+    private record Named(String topic, String owner) {
+
+        boolean is(Named other) {
+            return topic.equalsIgnoreCase(other.topic) && owner.equals(other.owner);
+        }
+
+        @Override
+        public String toString() {
+            return topic + " (" + owner + ")";
+        }
+    }
 
     /** @param model sorts what people said, the same one that will route their questions */
     public Drafter(LlmClient client, String model, Position top) {
@@ -104,11 +122,13 @@ public final class Drafter {
     private Draft draft(Map<String, Sorted> sorted, LocalDate today, Usage used) {
         List<Change> changes = new ArrayList<>();
         List<String> without = new ArrayList<>();
+        List<Draft.Blocked> blocked = new ArrayList<>();
         for (Position position : chart.all()) {
-            Charter after = charter(position, sorted, today);
+            Charter after = charter(position, sorted, today, blocked);
             if (after.answers().isEmpty()) {
                 without.add(position.title());
-            } else if (!after.equals(position.charter())) {
+            }
+            if (!after.equals(position.charter())) {
                 changes.add(new Change(position.title(), position.charter(), after));
             }
         }
@@ -116,28 +136,48 @@ public final class Drafter {
         return new Draft(changes,
                 titles.stream().filter(title -> !sorted.get(title).leftOut().isEmpty())
                         .map(title -> new Draft.LeftOut(title, sorted.get(title).leftOut())).toList(),
-                titles.stream().filter(title -> !sorted.get(title).byModel()).toList(), without, used);
+                titles.stream().filter(title -> !sorted.get(title).byModel()).toList(), without, blocked, used);
     }
 
     // ------------------------------------------------------------------ a charter
 
-    private Charter charter(Position position, Map<String, Sorted> sorted, LocalDate today) {
+    private Charter charter(Position position, Map<String, Sorted> sorted, LocalDate today, List<Draft.Blocked> blocked) {
         Charter before = position.charter();
         Optional<Sorted> said = Optional.ofNullable(sorted.get(position.title()));
-        // What a manager leaves to others never gets to somebody below (ADR-0029).
-        Map<Boolean, List<Left>> leaves = said.stream().flatMap(some -> some.leaves().stream())
-                .collect(Collectors.partitioningBy(left -> isBelow(left.who(), position)));
-        String own = said.map(some -> String.join(", ", new LinkedHashSet<>(some.topics()))).orElse(before.answers());
-        Set<String> below = new LinkedHashSet<>();
-        leaves.get(true).forEach(left -> below.add(left.topic() + " (" + left.who() + ")"));
+        List<Named> below = new ArrayList<>(said.map(some -> named(position, some)).orElse(List.of()));
+        below.removeIf(named -> named.owner().equals(position.title()));
         if (position != chart.top()) {   // nobody reads that one to decide whom to ask
-            below.addAll(topicsBelow(position, sorted, before.answers()));
+            below(position, sorted).stream().filter(named -> below.stream().noneMatch(named::is)).toList().forEach(below::add);
         }
-        String others = leaves.get(false).stream().map(left -> left.topic() + (left.who().isEmpty() ? "" : " (" + left.who() + ")"))
-                .collect(Collectors.joining(", "));
-        String facts = said.map(Sorted::facts).filter(some -> !some.isEmpty())
-                .map(some -> "As of %s:\n%s".formatted(DAY.format(today), String.join("\n", some))).orElse("");
-        return new Charter(below.isEmpty() ? own : Edit.added(own, String.join(", ", below)), also(before.leavesToOthers(), ", ", others), also(before.knows(), "\n", facts));
+        List<Left> leaves = said.stream().flatMap(some -> some.leaves().stream()).filter(left -> !isBelow(left.who(), position))
+                // Whoever isn't named is the position below that has the topic.
+                .filter(left -> chart.position(left.who()) != null || below.stream().noneMatch(named -> named.topic().equalsIgnoreCase(left.topic())))
+                .toList();
+
+        // What a manager leaves to others never gets to somebody below (ADR-0029), so it can't do both.
+        Set<String> left = new HashSet<>();
+        leaves.forEach(some -> left.add(some.topic().toLowerCase(Locale.ROOT)));
+        before.leavesToOthers().ifPresent(text -> pieces(text).forEach(piece ->
+                left.add(piece.replaceFirst("\\s*\\([^()]*\\)$", "").toLowerCase(Locale.ROOT))));
+        below.removeIf(named -> {
+            boolean both = left.contains(named.topic().toLowerCase(Locale.ROOT));
+            if (both) {
+                blocked.add(new Draft.Blocked(position.title(), named.topic(), named.owner()));
+            }
+            return both;
+        });
+
+        String own = said.map(some -> String.join(", ", new LinkedHashSet<>(some.topics()))).orElse(before.answers());
+        String others = leaves.stream().map(some -> some.topic() + (some.who().isEmpty() ? "" : " (" + some.who() + ")"))
+                .filter(some -> !contains(before.leavesToOthers(), some)).collect(Collectors.joining(", "));
+        List<String> facts = said.stream().flatMap(some -> some.facts().stream()).filter(fact -> !contains(before.knows(), fact)).toList();
+        return new Charter(below.isEmpty() ? own : Edit.added(own, below.stream().map(Named::toString).collect(Collectors.joining(", "))),
+                also(before.leavesToOthers(), ", ", others),
+                also(before.knows(), "\n", facts.isEmpty() ? "" : "As of %s:\n%s".formatted(DAY.format(today), String.join("\n", facts))));
+    }
+
+    private static boolean contains(Optional<String> text, String words) {
+        return text.filter(some -> find(some, words, 0) >= 0).isPresent();
     }
 
     private static Optional<String> also(Optional<String> before, String between, String more) {
@@ -148,43 +188,60 @@ public final class Drafter {
         return chart.position(title) != null && !title.equals(manager.title()) && chart.inBranch(title, manager.title());
     }
 
-    /** Every topic below with who answers it. If the manager has a charter, only the new ones that it doesn't name yet. */
-    private List<String> topicsBelow(Position manager, Map<String, Sorted> sorted, String named) {
-        List<String> topics = new ArrayList<>();
+    /** Every topic below with who answers it. If the manager has a charter, only what is new and not named in it yet. */
+    private List<Named> below(Position manager, Map<String, Sorted> sorted) {
+        boolean first = manager.charter().answers().isEmpty();
+        List<Named> known = first ? List.of() : named(manager, manager.charter().answers());
+        List<Named> found = new ArrayList<>();
         for (Position position : chart.all()) {
-            if (isBelow(position.title(), manager) && (named.isEmpty() || sorted.containsKey(position.title()))) {
-                topicsOf(position, sorted.get(position.title())).stream().filter(topic -> find(named, topic, 0) < 0)
-                        .forEach(topic -> topics.add(topic + " (" + position.title() + ")"));
+            if (isBelow(position.title(), manager) && (first || sorted.containsKey(position.title()))) {
+                Sorted said = sorted.get(position.title());
+                for (Named named : said == null ? named(position, position.charter().answers()) : named(position, said)) {
+                    if (found.stream().noneMatch(named::is) && known.stream().noneMatch(old -> old.is(named)
+                            || old.is(new Named(named.topic(), manager.title())))) {
+                        found.add(named);
+                    }
+                }
             }
         }
-        return topics;
+        return found;
     }
 
-    private List<String> topicsOf(Position position, Sorted said) {
-        return said == null ? topicsOf(position.charter().answers(), position)
-                : said.byModel() ? said.topics() : topicsOf(said.topics().getFirst(), position);
+    /** What a position answers, and what it says about the ones below. */
+    private List<Named> named(Position position, Sorted said) {
+        return !said.byModel() ? named(position, said.topics().getFirst())
+                : Stream.concat(said.topics().stream().map(topic -> new Named(topic, position.title())), said.leaves().stream()
+                        .filter(left -> isBelow(left.who(), position)).map(left -> new Named(left.topic(), left.who()))).toList();
     }
 
-    /** The topics of a text that somebody wrote: what is between commas, or a sentence. Without those of positions below. */
-    private List<String> topicsOf(String answers, Position position) {
-        List<String> topics = new ArrayList<>();
+    /** The same from a text that somebody wrote. */
+    private List<Named> named(Position position, String answers) {
+        return pieces(answers).stream().map(piece -> chart.all().stream().map(Position::title)
+                .filter(title -> isBelow(title, position) && piece.toLowerCase(Locale.ROOT).endsWith(" (" + title.toLowerCase(Locale.ROOT) + ")"))
+                .findFirst().map(title -> new Named(piece.substring(0, piece.length() - title.length() - 3), title))
+                .orElse(new Named(piece, position.title()))).toList();
+    }
+
+    /** What is between commas outside of brackets, or a sentence. */
+    private static List<String> pieces(String written) {
+        List<String> pieces = new ArrayList<>();
         int depth = 0;
-        StringBuilder topic = new StringBuilder();
-        String text = answers + "\n";
+        StringBuilder piece = new StringBuilder();
+        String text = written + "\n";
         for (int i = 0; i < text.length(); i++) {
             char at = text.charAt(i);
             depth += at == '(' ? 1 : at == ')' ? -1 : 0;
             boolean endOfSentence = ".!?".indexOf(at) >= 0 && Character.isWhitespace(text.charAt(i + 1));
             if (at == '\n' || depth <= 0 && (at == ',' || at == ';' || endOfSentence)) {
-                topics.add(topic.toString().strip().replaceFirst("^(and|or) ", ""));
-                topic.setLength(0);
+                pieces.add(piece.toString().strip().replaceFirst("^(and|or) ", ""));
+                piece.setLength(0);
                 depth = 0;
             } else {
-                topic.append(at);
+                piece.append(at);
             }
         }
-        topics.removeIf(some -> some.isEmpty() || some.endsWith(")") && isBelow(some.substring(some.lastIndexOf('(') + 1, some.length() - 1), position));
-        return topics;
+        pieces.removeIf(String::isEmpty);
+        return pieces;
     }
 
     // ------------------------------------------------------------------ the person's words
@@ -202,30 +259,33 @@ public final class Drafter {
                 + escape(position.title()) + "</position>\n<said>" + escape(line) + "</said>\n",
                 new OutputSchema("charter_parts", strictObject(Map.of("topics", texts, "facts", texts, "leavesToOthers",
                         Map.of("type", "array", "items", strictObject(Map.of("topic", text, "who", text)))))), 8_000);
-        for (int i = 0; i < TRIES; i++) {
-            Optional<Sorted> sorted = work.attempt("What was said about " + position.title(), () -> work.ask(request))
-                    .flatMap(parts -> read(parts, line));
-            if (sorted.isPresent()) {
-                return sorted;
-            }
+        Optional<Sorted> sorted = Optional.empty();
+        for (int i = 0; i < TRIES && sorted.filter(some -> !some.topics().isEmpty()).isEmpty(); i++) {
+            Optional<Sorted> before = sorted;
+            sorted = work.attempt("What was said about " + position.title(), () -> work.ask(request))
+                    .flatMap(parts -> read(parts, line, position)).or(() -> before);
         }
-        return Optional.empty();
+        return sorted;
     }
 
-    private Optional<Sorted> read(Map<String, Object> parts, String line) {
+    private Optional<Sorted> read(Map<String, Object> parts, String line, Position position) {
         List<Optional<String>> topics = said(parts.get("topics"), line);
         List<Optional<String>> facts = said(parts.get("facts"), line);
         List<Optional<Left>> leaves = list(parts.get("leavesToOthers")).map(raw -> raw instanceof Map<?, ?> left
                 ? said(Reviewer.text(left.get("topic")), line).flatMap(topic -> who(Reviewer.text(left.get("who")), line)
-                        .map(who -> new Left(topic, who))) : Optional.<Left>empty()).toList();
-        if (topics.isEmpty() || Stream.of(topics, facts, leaves).flatMap(List::stream).anyMatch(Optional::isEmpty)) {
+                        .filter(who -> !who.equals(position.title())).map(who -> new Left(topic, who))) : Optional.<Left>empty()).toList();
+        List<Optional<?>> all = Stream.of(topics, facts, leaves).<Optional<?>>flatMap(List::stream).toList();
+        if (all.isEmpty() || all.stream().anyMatch(Optional::isEmpty)) {
             return Optional.empty();
         }
-        List<String> used = Stream.of(topics.stream().flatMap(Optional::stream), facts.stream().flatMap(Optional::stream),
-                leaves.stream().flatMap(Optional::stream).flatMap(left -> Stream.of(left.topic(), left.who())).filter(words -> !words.isEmpty()))
-                .flatMap(words -> words).toList();
-        return Optional.of(new Sorted(topics.stream().flatMap(Optional::stream).toList(), leaves.stream().flatMap(Optional::stream).toList(),
-                facts.stream().flatMap(Optional::stream).toList(), leftOut(line, used), true));
+        Sorted sorted = new Sorted(present(topics), present(leaves), present(facts), List.of(), true);
+        List<String> used = Stream.of(sorted.topics().stream(), sorted.facts().stream(), sorted.leaves().stream()
+                .flatMap(left -> Stream.of(left.topic(), left.who())).filter(words -> !words.isEmpty())).flatMap(words -> words).toList();
+        return Optional.of(new Sorted(sorted.topics(), sorted.leaves(), sorted.facts(), leftOut(line, used), true));
+    }
+
+    private static <T> List<T> present(List<Optional<T>> all) {
+        return all.stream().flatMap(Optional::stream).toList();
     }
 
     private static Stream<?> list(Object raw) {
@@ -259,7 +319,7 @@ public final class Drafter {
         return -1;
     }
 
-    /** Parts of the line, between commas or full stops, of which nothing was used. */
+    /** Parts of the line, between commas, full stops or words such as "and", of which nothing was used. */
     private static List<String> leftOut(String line, List<String> used) {
         boolean[] covered = new boolean[line.length()];
         for (String words : used) {
@@ -268,15 +328,15 @@ public final class Drafter {
             }
         }
         List<String> leftOut = new ArrayList<>();
-        int from = 0;
-        for (int i = 0; i <= line.length(); i++) {
-            if (i == line.length() || ",;.!?".indexOf(line.charAt(i)) >= 0) {
-                String part = line.substring(from, i).strip();
-                if (part.chars().anyMatch(Character::isLetterOrDigit) && IntStream.range(from, i).noneMatch(place -> covered[place])) {
-                    leftOut.add(part);
-                }
-                from = i + 1;
+        Matcher part = PART.matcher(line);
+        for (int from = 0; from <= line.length(); ) {
+            boolean more = part.find(from);
+            int to = more ? part.start() : line.length();
+            String words = line.substring(from, to).strip();
+            if (words.chars().anyMatch(Character::isLetterOrDigit) && IntStream.range(from, to).noneMatch(place -> covered[place])) {
+                leftOut.add(words);
             }
+            from = more ? part.end() : line.length() + 1;
         }
         return leftOut;
     }

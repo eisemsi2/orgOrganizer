@@ -69,13 +69,15 @@ class DrafterTest {
 
     @Test
     void aManagerWithACharterOnlyGetsTheNewTopicsThatItDoesNotNameYet() {
-        sorts("outages, Laptops, on call", List.of("outages", "Laptops", "on call"), List.of(), List.of());
-        Position cto = new Position("CTO", new Charter("tech, new laptops", Optional.of("prices (Sales)"), Optional.of("We use Macs.")),
-                BindingKind.HUMAN, true, List.of(position("App", "the app"), empty("Platform")));
+        sorts("outages, Laptops, on-call, alerts", List.of("outages", "Laptops", "on-call", "alerts"), List.of(), List.of());
+        Position cto = new Position("CTO", new Charter("tech, laptops, outages (platform), alerts (On-call)", Optional.of("prices (Sales)"),
+                Optional.of("We use Macs.")), BindingKind.HUMAN, true, List.of(position("App", "the app"), position("On-call", "alerts"),
+                        empty("Platform")));
 
-        Draft draft = draft(ceo(cto), Map.of("Platform", "outages, Laptops, on call"));
+        Draft draft = draft(ceo(cto), Map.of("Platform", "outages, Laptops, on-call, alerts"));
 
-        assertThat(charter(draft, "CTO")).isEqualTo(new Charter("tech, new laptops, outages (Platform), on call (Platform)",
+        assertThat(charter(draft, "CTO")).as("a title isn't a topic, and somebody else's topic isn't theirs").isEqualTo(new Charter(
+                "tech, laptops, outages (platform), alerts (On-call), on-call (Platform), alerts (Platform)",
                 Optional.of("prices (Sales)"), Optional.of("We use Macs.")));
         assertThat(draft.changes()).extracting(Suggestions.Change::title).containsExactly("CTO", "Platform");
     }
@@ -107,6 +109,68 @@ class DrafterTest {
     }
 
     @Test
+    void managersFurtherUpAlsoNameWhatAManagerSaysAboutSomebodyBelow() {
+        sorts("customers, but invoices go to Billing", List.of("customers"), List.of(left("invoices", "Billing")), List.of());
+        sorts("the rest", List.of("the rest"), List.of(), List.of());
+
+        Draft draft = draft(ceo(empty("COO", empty("Customers", position("Billing", "refunds")))),
+                Map.of("COO", "the rest", "Customers", "customers, but invoices go to Billing"));
+        assertThat(charter(draft, "COO").answers())
+                .isEqualTo("the rest, customers (Customers), invoices (Billing), refunds (Billing)");
+
+        Draft later = draft(ceo(empty("COO", position("Customers", "customers, invoices (Billing), refunds (Billing)",
+                position("Billing", "refunds")))), Map.of("COO", "the rest"));
+        assertThat(charter(later, "COO").answers()).as("the same from a charter that is there")
+                .isEqualTo("the rest, customers (Customers), invoices (Billing), refunds (Billing)");
+    }
+
+    @Test
+    void aManagerNeverNamesATopicAndLeavesItToOthers() {
+        String line = "customers, not invoices, the ladies do vat, contracts go to Legal";
+        sorts(line, List.of("customers"), List.of(left("invoices", ""), left("vat", "the ladies"), left("contracts", "Legal")), List.of());
+        sorts("Invoices, VAT, contracts", List.of("Invoices", "VAT", "contracts"), List.of(), List.of());
+
+        Draft draft = draft(ceo(empty("Customers", empty("Billing")), position("Legal", "ndas")),
+                Map.of("Customers", line, "Billing", "Invoices, VAT, contracts"));
+
+        assertThat(charter(draft, "Customers")).as("who isn't named is somebody below; Legal is named")
+                .isEqualTo(new Charter("customers, Invoices (Billing), VAT (Billing)", Optional.of("contracts (Legal)"), Optional.empty()));
+        assertThat(draft.blocked()).containsExactly(new Draft.Blocked("Customers", "contracts", "Billing"));
+    }
+
+    @Test
+    void whatAnOlderCharterLeavesToOthersIsPointedOutAndNotContradicted() {
+        sorts("holidays, payslips", List.of("holidays", "payslips"), List.of(), List.of());
+        Position coo = new Position("COO", new Charter("operations", Optional.of("Holidays (HR), prices"), Optional.empty()),
+                BindingKind.HUMAN, true, List.of(empty("Office")));
+
+        Draft draft = draft(ceo(coo), Map.of("Office", "holidays, payslips"));
+
+        assertThat(charter(draft, "COO")).isEqualTo(new Charter("operations, payslips (Office)", Optional.of("Holidays (HR), prices"),
+                Optional.empty()));
+        assertThat(draft.blocked()).containsExactly(new Draft.Blocked("COO", "holidays", "Office"));
+    }
+
+    @Test
+    void aLineWithoutATopicIsKeptButIsNoCharterYet() {
+        String line = "I don't do holidays, that's the office. The shop opens at 9";
+        sorts(line, List.of(), List.of(left("holidays", "Office")), List.of("The shop opens at 9"));
+        Position top = ceo(empty("Customers", empty("Shifts")), position("Office", "laptops"));
+
+        Draft draft = draft(top, Map.of("Shifts", line));
+
+        Charter shifts = new Charter("", Optional.of("holidays (Office)"), Optional.of("As of 30 December 2026:\nThe shop opens at 9"));
+        assertThat(draft.changes()).extracting(Suggestions.Change::title).as("nothing for the manager to name").containsExactly("Shifts");
+        assertThat(charter(draft, "Shifts")).isEqualTo(shifts);
+        assertThat(draft.without()).containsExactly("Customers", "Shifts");
+        assertThat(draft.asSaid()).isEmpty();
+        assertThat(requests).as("maybe the model only missed it").hasSize(2);
+
+        assertThat(draft(top.withCharters(Map.of("Shifts", shifts)), Map.of("Shifts", line)).changes())
+                .as("the same words aren't written twice").isEmpty();
+    }
+
+    @Test
     void whoeverIsLeftSomethingIsAPositionOrWasNamedInTheLine() {
         sorts("shifts, holidays do the office people, not parking", List.of("shifts"),
                 List.of(left("holidays", "the office people"), left("parking", "")), List.of());
@@ -124,7 +188,8 @@ class DrafterTest {
                 sorted(List.of("refunds"), List.of(), List.of("Refunds take 5 days")),
                 sorted(List.of("refunds"), List.of(left("things", "Legal department")), List.of()),
                 sorted(List.of("fund"), List.of(), List.of()),            // only a part of a word
-                sorted(List.of(), List.of(left("refunds", "")), List.of()),   // answers nothing
+                sorted(List.of(), List.of(), List.of()),
+                sorted(List.of("refunds"), List.of(left("various things", "billing")), List.of()),   // leaves it to itself
                 sorted(List.of(" "), List.of(), List.of()));
         for (Map<String, Object> answer : wrong) {
             answers.put(line, List.of(answer));
@@ -149,6 +214,11 @@ class DrafterTest {
         Draft draft = draft(ceo(empty("Billing")), Map.of("Billing", line));
 
         assertThat(draft.leftOut()).containsExactly(new Draft.LeftOut("Billing", List.of("vat", "I also like tea")));
+
+        String together = "People ask me about refunds and invoices & vat/contracts or tea, and search and replace";
+        sorts(together, List.of("refunds", "search and replace"), List.of(), List.of());
+        assertThat(draft(ceo(empty("Billing")), Map.of("Billing", together)).leftOut())
+                .containsExactly(new Draft.LeftOut("Billing", List.of("invoices", "vat", "contracts", "tea")));
 
         String others = "refunds. I don't do holidays, that's the office";
         sorts(others, List.of("refunds"), List.of(left("holidays", "Office")), List.of());

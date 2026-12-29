@@ -12,11 +12,14 @@ import java.util.stream.Collectors;
  * @param leftOut  what they said that is in no part of the charter
  * @param asSaid   the positions whose line became the charter as it is, because the model gave nothing usable
  * @param without  the positions that still have no charter
+ * @param blocked  topics that don't get to a position, because a manager above leaves them to others
  */
 public record Draft(List<Suggestions.Change> changes, List<LeftOut> leftOut, List<String> asSaid, List<String> without,
-        Usage used) {
+        List<Blocked> blocked, Usage used) {
 
     public record LeftOut(String title, List<String> words) {}
+
+    public record Blocked(String manager, String topic, String owner) {}
 
     /** What to write into the org file, by title. */
     public Map<String, Charter> charters() {

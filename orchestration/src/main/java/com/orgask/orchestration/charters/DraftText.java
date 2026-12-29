@@ -25,8 +25,13 @@ public final class DraftText {
         if (!draft.asSaid().isEmpty()) {
             parts.add("As you wrote it, because it couldn't be sorted into parts: " + ReviewText.listed(draft.asSaid(), "and") + ".");
         }
+        if (!draft.blocked().isEmpty()) {
+            parts.add("These questions won't get there. Change one of the two charters:\n" + draft.blocked().stream()
+                    .map(some -> "     %s leaves \"%s\" to others, but %s below it answers that.".formatted(some.manager(), some.topic(),
+                            some.owner())).collect(Collectors.joining("\n")));
+        }
         if (!draft.without().isEmpty()) {
-            parts.add("Still without a charter: " + ReviewText.listed(draft.without(), "and") + ".");
+            parts.add("Still without a charter, because nobody said what they answer: " + ReviewText.listed(draft.without(), "and") + ".");
         }
         if (draft.used().calls() > 0) {
             parts.add("Used " + ReviewText.usage(draft.used().calls(), draft.used().tokens(), model) + ".");

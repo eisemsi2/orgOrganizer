@@ -15,8 +15,8 @@ charters() {
   if [ -n "${ORGASK_JAR:-}" ]; then java -jar "$ORGASK_JAR" charters "$@" < "$file"
   else docker compose run --rm --no-deps -T orgask charters "$@" < "$file"; fi
 }
-result="$(mktemp)"
-trap 'rm -f "$result"' EXIT
+result="$(mktemp)" seen="$(mktemp)"
+trap 'rm -f "$result" "$seen"' EXIT
 write() {   # puts the result into the file, and the old file next to it
   old="$file.$(date +%Y%m%d-%H%M%S)"
   while [ -e "$old" ]; do old="$old+"; done
@@ -38,29 +38,34 @@ case "$shown" in *"no charter yet."*)
   echo "Just press Enter if you don't know, or if a position only leads the ones below it."
   case "$missing" in *"(agent"*) echo "An agent knows only what you write here, so add the facts it needs." ;; esac
   set --
-  skipped="" said=""
+  said=""
   while IFS= read -r position <&3; do   # the list comes from 3, so that your lines can come from the terminal
     printf '  %s > ' "$position"
     read -r line || line=""
-    case "$line" in *[![:space:]]*) said=yes ;; *) skipped=yes ;; esac
-    set -- "$@" "$line"
+    case "$line" in *[![:space:]]*) said=yes ;; esac
+    set -- "$@" "$(printf '%s' "$line" | base64 | tr -d '\n')"   # so that ü arrives as ü in any terminal
   done 3<<LIST
 $missing
 LIST
   echo
   [ -n "$said" ] || { echo "Nothing was changed."; exit 0; }
-  until charters draft "$@" > "$result"; do
-    printf '\nTry again with the same lines? [Y/n] '
+  while :; do
+    cp "$file" "$seen"
+    until charters draft "$@" > "$result"; do
+      printf '\nTry again with the same lines? [Y/n] '
+      read -r answer || answer=n
+      case "$answer" in ""|y|Y|yes) echo ;; *) echo "Nothing was changed."; exit 1 ;; esac
+      cp "$file" "$seen"
+    done
+    printf '\nWrite this into %s? You can still change it there. [Y/n] ' "$file"
     read -r answer || answer=n
-    case "$answer" in ""|y|Y|yes) echo ;; *) echo "Nothing was changed."; exit 1 ;; esac
+    case "$answer" in ""|y|Y|yes) ;; *) echo "Nothing was changed."; exit 0 ;; esac
+    if cmp -s "$file" "$seen"; then break; fi
+    printf '\nSomebody has changed %s in the meantime, so nothing was written. Once more with that file:\n\n' "$file"
   done
-  printf '\nWrite this into %s? You can still change it there. [Y/n] ' "$file"
-  read -r answer || answer=n
-  case "$answer" in
-    ""|y|Y|yes) write; printf 'The file from before is %s\n\n' "$old" ;;
-    *) echo "Nothing was changed."; exit 0 ;;
-  esac
-  if [ -n "$skipped" ] && [ -n "$(charters missing)" ]; then
+  write
+  printf 'The file from before is %s\n\n' "$old"
+  if [ -n "$(charters missing)" ]; then
     echo "The review needs all charters. Run this again when you know the missing ones."
     exit 0
   fi ;;

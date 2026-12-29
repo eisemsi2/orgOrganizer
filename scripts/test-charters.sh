@@ -12,19 +12,26 @@ cat > "$work/bin/java" <<'J'
 # java -jar app.jar charters <command> [words...] < org.yaml
 shift 3
 file="$(cat)"
-{ printf '%s' "$1"; command="$1"; shift; for word in "$@"; do printf ' [%s]' "$word"; done; echo; } >> "$CALLS"
+command="$1"; shift
+{ printf '%s' "$command"
+  for word in "$@"; do
+    [ "$command" != draft ] || word="$(printf '%s' "$word" | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))')"
+    printf ' [%s]' "$word"
+  done; echo; } >> "$CALLS"
 case "$command" in
   estimate) echo "2 positions."; case "$file" in *empty*) echo; echo "2 positions have no charter yet. More words." ;; esac ;;
   missing) case "$file" in *empty*) printf 'CTO (Priya)\nBot (agent)\n' ;; esac ;;
   draft) echo "the charters" >&2
          if [ -e "$FAIL" ]; then rm "$FAIL"; echo "no network" >&2; exit 1; fi
-         case "$*" in *'  '*|*' ') echo "$file, half empty" ;; *) echo "finished" ;; esac ;;
+         # Somebody changes the file while the person reads
+         if [ -e "$FAIL.edit" ]; then rm "$FAIL.edit"; echo "empty, edited" > "$EDITED"; fi
+         case " $* " in *'  '*) echo "$file, half empty" ;; *) echo "finished from $file" | tr a-z A-Z ;; esac ;;
   suggest) echo "a review"; [ -z "${CODE:-}" ] || echo "Code: $CODE" ;;
   apply) [ "$2" = 1 ] || { echo "Pick again" >&2; exit 2; }; echo "picked" ;;
 esac
 J
 chmod +x "$work/bin/java"
-export PATH="$work/bin:$PATH" ORGASK_JAR=app.jar CALLS="$work/calls" FAIL="$work/fail"
+export PATH="$work/bin:$PATH" ORGASK_JAR=app.jar CALLS="$work/calls" FAIL="$work/fail" EDITED="$work/org.yaml"
 file="$work/org.yaml"
 failed=0
 
@@ -51,12 +58,13 @@ is "and stays as it is" "complete 0" "$(cat "$file") $copies"
 run empty 'n\n'
 is "without a yes nothing is sent" "estimate" "$calls"
 
-run empty 'y\nouts, "tech" & $HOME *\n  a\\b  \n\n'
+run empty 'y\nouts, "tech" & $HOME *\n  ü, a\\b  \n\n'
 is "each line arrives as it was typed" 'estimate
 missing
-draft [outs, "tech" & $HOME *] [a\b]
+draft [outs, "tech" & $HOME *] [ü, a\b]
+missing
 suggest' "$calls"
-is "Enter writes them, and the old file stays" "finished 1 empty" "$(cat "$file") $copies $(cat "$file".*)"
+is "Enter writes them, and the old file stays" "FINISHED FROM EMPTY 1 empty" "$(cat "$file") $copies $(cat "$file".*)"
 says "it says who has to answer" "CTO (Priya) >"
 says "an agent needs facts" "add the facts it needs"
 
@@ -67,7 +75,7 @@ is "and then there is no review" "0" "$(grep -c suggest "$CALLS" || true)"
 touch "$FAIL"
 run empty 'y\ntech\nalerts\ny\ny\n'
 is "after a failure it tries again with the same lines" "2" "$(grep -c '^draft \[tech\] \[alerts\]$' "$CALLS")"
-is "and goes on" "finished 0" "$(cat "$file") $code"
+is "and goes on" "FINISHED FROM EMPTY 0" "$(cat "$file") $code"
 touch "$FAIL"
 run empty 'y\ntech\nalerts\nn\n'
 is "or stops with the file as it was" "empty 0 1" "$(cat "$file") $copies $code"
@@ -77,6 +85,14 @@ run empty 'y\ntech\nalerts\n'
 is "whoever leaves at that question gets no second try" "empty 0 1" "$(cat "$file") $copies $code"
 run empty 'y\ntech\nalerts\n'
 is "and leaving isn't a yes" "empty 0 0" "$(cat "$file") $copies $code"
+
+touch "$FAIL.edit"
+run empty 'y\ntech\nalerts\ny\ny\n'
+is "a change made in the meantime isn't lost" "FINISHED FROM EMPTY, EDITED 1" "$(cat "$file") $copies"
+says "and it's said" "has changed $file in the meantime"
+touch "$FAIL.edit"
+run empty 'y\ntech\nalerts\ny\nn\n'
+is "also not after a no" "empty, edited 0" "$(cat "$file") $copies"
 
 run empty 'y\ntech\n\ny\n'
 is "an empty line leaves one open, and the rest is written" "empty, half empty 0" "$(cat "$file") $code"

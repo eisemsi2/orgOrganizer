@@ -18,21 +18,24 @@ people come to it for? An empty answer is fine: the position stays without a cha
 
 **2. A model sorts the line, word for word.** It copies topics into `answers`, what others do into `leaves to others`, and facts
 into `knows`. The code checks that every piece really is in the line. If one isn't, it asks once more, and then the whole line
-becomes `answers`, as the person wrote it. So nothing is made up, also not by a line that gives the model instructions.
+becomes `answers`, as the person wrote it. So nothing is made up, also not by a line that gives the model instructions. A line that
+only has facts, or only says what others do, is kept in those parts. The position still counts as one without a charter.
 
 **3. Code writes the rest of a manager's charter.** Every manager names each topic of everybody below, with who answers it, such as
 "outages (Backend on-call)". A manager that already has a charter gets the topics of the new positions that it doesn't name yet.
 The position at the top doesn't, because nobody chooses it by its charter.
 
 **4. A topic isn't left "to others" above its owner.** "Invoices go to Billing", said about Billing's own manager, becomes
-"invoices (Billing)" in `answers`. In `leaves to others` it would cut Billing off (ADR-0029).
+"invoices (Billing)" in `answers`. In `leaves to others` it would cut Billing off (ADR-0029). If a manager leaves a topic to
+somebody else, although a position below answers it, code doesn't decide who is right. It keeps what was said and points it out.
 
 **5. Facts get a date.** `knows` starts with "As of 30 December 2026:". "This week it's Alice" is no use without one.
 
-**6. What didn't fit is shown.** A part of the line that is in none of the three is named, so that nothing gets lost silently.
+**6. What didn't fit is shown.** A part of the line that is in none of the three is named, so that nothing gets lost silently. A part
+is what stands between commas, full stops or a word such as "and".
 
 **7. Nothing is written until the person says yes.** They see every charter and every change first. The old file stays next to the
-new one. After that, the review goes on as before, with the new charters.
+new one. If somebody has changed the file in the meantime, it's drafted again with the new file. After that, the review goes on as before, with the new charters.
 
 **8. If the provider fails, the lines aren't lost.** The command keeps them and offers to try again.
 
@@ -63,6 +66,8 @@ good real ones will be.
 ## Consequences
 - The charter of a manager over many positions gets long, and every routing decision at that level pays for it. With hundreds of
   positions below one manager it would need another way.
+- An org with a single position can't use it: `charters.sh` stops, because there is nothing to review.
+- "And" is known in English, German, French and Spanish. In other languages a lost topic is only noticed between commas.
 - If the charter of a report changes later, nothing changes above it. The review finds that as "doesn't name these topics".
 - Still open in #47: choosing between owners, adding facts that an agent lacks, an org file from a pasted list, documents, and
   asking where one question goes.

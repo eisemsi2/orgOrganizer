@@ -252,9 +252,9 @@ class ChartersCommandTest {
 
     @Test
     void draftPrintsTheFileWithTheCharters() {
-        assertThat(run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), "charters", "draft", "prices", "refunds: \"fast\"")).isZero();
+        assertThat(run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), "charters", "draft", base64("prices für alle"), base64("refunds: \"fast\""))).isZero();
 
-        assertThat(printed).isEqualTo(UNFINISHED.replace("held by: sam\n", "held by: sam\n      answers: prices\n")
+        assertThat(printed).isEqualTo(UNFINISHED.replace("held by: sam\n", "held by: sam\n      answers: prices für alle\n")
                 .replace("answered by: agent\n", "answered by: agent\n      answers: \"refunds: \\\"fast\\\"\"\n"));
         assertThat(messages).startsWith("Writing 2 charters ...\n\nFrom your words:\n").contains("Support, answers")
                 .contains("Used 2 calls to small-model");
@@ -265,7 +265,7 @@ class ChartersCommandTest {
     void draftNeedsALineForEveryPositionOnTheList() {
         for (List<String> lines : List.of(List.of("prices"), List.of("prices", "refunds", "more"))) {
             List<String> args = new ArrayList<>(List.of("charters", "draft"));
-            args.addAll(lines);
+            lines.forEach(line -> args.add(base64(line)));
             assertThat(run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), args.toArray(String[]::new))).as("%s", lines).isEqualTo(1);
             assertThat(printed).isEmpty();
         }
@@ -276,19 +276,34 @@ class ChartersCommandTest {
 
     @Test
     void draftPrintsNoFileWhenNothingWasSaid() {
-        assertThat(run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), "charters", "draft", "", " ")).isEqualTo(1);
+        assertThat(run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), "charters", "draft", "", base64(" "))).isEqualTo(1);
 
         assertThat(printed).isEmpty();
-        assertThat(messages).isEqualTo("Still without a charter: Sales and Support.\n");
+        assertThat(messages).isEqualTo("Still without a charter, because nobody said what they answer: Sales and Support.\n");
         assertThat(requests).isEmpty();
     }
 
     @Test
     void draftLeavesAFileThatIsNotUtf8Alone() {
-        assertThat(run(UNFINISHED.getBytes(StandardCharsets.ISO_8859_1), Map.of("MODEL_API_KEY", "k"), "charters", "draft", "a", "b"))
+        assertThat(run(UNFINISHED.getBytes(StandardCharsets.ISO_8859_1), Map.of("MODEL_API_KEY", "k"), "charters", "draft", "", ""))
                 .isEqualTo(1);
         assertThat(printed).isEmpty();
         assertThat(messages).contains("isn't in UTF-8");
+    }
+
+    @Test
+    void linesThatCannotBeReadAreRefusedInsteadOfDamaged() {
+        String latin = java.util.Base64.getEncoder().encodeToString("Gehälter".getBytes(StandardCharsets.ISO_8859_1));
+        assertThat(run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), "charters", "draft", latin, "")).isEqualTo(1);
+        assertThat(messages).contains("Your lines aren't in UTF-8");
+
+        assertThat(run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), "charters", "draft", "not base64!", "")).isEqualTo(2);
+        assertThat(printed).startsWith("Usage:");
+        assertThat(requests).isEmpty();
+    }
+
+    private static String base64(String line) {
+        return java.util.Base64.getEncoder().encodeToString(line.getBytes(StandardCharsets.UTF_8));
     }
 
     private static Suggestion change(String title, String add) {
