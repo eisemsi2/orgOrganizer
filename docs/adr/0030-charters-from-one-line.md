@@ -37,6 +37,10 @@ is what stands between commas, full stops or a word such as "and".
 **7. Nothing is written until the person says yes.** They see every charter and every change first. The old file stays next to the
 new one. If somebody has changed the file in the meantime, it's drafted again with the new file. After that, the review goes on as before, with the new charters.
 
+This differs from #47, which wants the tests before anything is saved. First charters are saved before their test, because a file
+without them is of no use, there is nothing to compare them with, and the lines would be lost if the provider fails during the
+review. Nobody is asked by an untested charter: OrgAsk only knows it after `org.sh`. Changes to charters are still tested first.
+
 **8. If the provider fails, the lines aren't lost.** The command keeps them and offers to try again.
 
 ## What we measured
