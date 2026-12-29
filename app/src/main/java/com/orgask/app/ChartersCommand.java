@@ -2,12 +2,14 @@ package com.orgask.app;
 
 import com.orgask.core.Charter;
 import com.orgask.graph.BindingKind;
-import com.orgask.llm.ApiKey;
 import com.orgask.llm.EnvSecretResolver;
 import com.orgask.llm.LlmClient;
 import com.orgask.llm.LlmEndpoint;
 import com.orgask.llm.LlmException;
 import com.orgask.orchestration.charters.CharterReview;
+import com.orgask.orchestration.charters.Draft;
+import com.orgask.orchestration.charters.DraftText;
+import com.orgask.orchestration.charters.Drafter;
 import com.orgask.orchestration.charters.Position;
 import com.orgask.orchestration.charters.ReviewStopped;
 import com.orgask.orchestration.charters.ReviewText;
@@ -25,9 +27,12 @@ import java.io.PrintStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
@@ -35,14 +40,16 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /**
- * The charters of an org file, which comes on standard input: {@code review} finds what is unclear (ADR-0028), {@code suggest}
- * also tests changes for it, and {@code apply} prints the file with the changes a person picked (ADR-0029). It needs only the
- * file and the model's key: no database and no server.
+ * The charters of an org file, which comes on standard input: {@code draft} writes the missing ones from a person's words and
+ * prints the file with them (ADR-0030), {@code review} finds what is unclear (ADR-0028), {@code suggest} also tests changes for
+ * it, and {@code apply} prints the file with the changes a person picked (ADR-0029). It needs only the file and the model's key:
+ * no database and no server.
  */
 final class ChartersCommand {
 
     private static final String USAGE = """
-            Usage: charters estimate | review | suggest < org.yaml
+            Usage: charters missing | estimate | review | suggest < org.yaml
+                   charters draft <what people come for, one line for each position on the list of  missing> < org.yaml
                    charters apply <code> <all, or numbers such as "1 3"> < org.yaml
             ./deploy/charters.sh does all of it.""";
 
@@ -54,7 +61,7 @@ final class ChartersCommand {
 
     /**
      * @param out         the result
-     * @param messages    what {@code apply} has to say, because its result is the file itself
+     * @param messages    what {@code draft} and {@code apply} have to say, because their result is the file itself
      * @param environment where {@code env:NAME} is looked up
      * @param clients     makes the client for the file's model
      * @return the exit code: 0 done, 1 refused or stopped, 2 not understood
@@ -62,16 +69,25 @@ final class ChartersCommand {
     static int run(List<String> args, InputStream file, PrintStream out, PrintStream messages, UnaryOperator<String> environment,
             Function<LlmEndpoint, LlmClient> clients) {
         boolean apply = args.size() == 4 && args.get(1).equals("apply");
-        if (!apply && !(args.size() == 2 && List.of("estimate", "review", "suggest").contains(args.get(1)))) {
+        boolean draft = args.size() > 2 && args.get(1).equals("draft");
+        if (!apply && !draft && !(args.size() == 2 && List.of("missing", "estimate", "review", "suggest").contains(args.get(1)))) {
             out.println(USAGE);
             return 2;
         }
-        PrintStream problems = apply ? messages : out;
+        PrintStream problems = apply || draft ? messages : out;
         try {
             if (apply) {
-                return apply(args.get(2), args.get(3), file.readAllBytes(), out, messages);
+                return apply(args.get(2), args.get(3), text(file.readAllBytes()), out, messages);
             }
-            review(args.get(1), OrgFileReader.read(new String(file.readAllBytes(), StandardCharsets.UTF_8)), out, environment, clients);
+            if (draft) {
+                return draft(args.subList(2, args.size()), text(file.readAllBytes()), out, messages, environment, clients);
+            }
+            String yaml = new String(file.readAllBytes(), StandardCharsets.UTF_8);
+            switch (args.get(1)) {
+                case "missing" -> missing(OrgFileReader.readUnfinished(yaml), out);
+                case "estimate" -> estimate(OrgFileReader.readUnfinished(yaml), out, environment);
+                default -> review(args.get(1), OrgFileReader.read(yaml), out, environment, clients);
+            }
             return 0;
         } catch (OrgFileException e) {
             problems.println("The file has mistakes.");
@@ -84,32 +100,107 @@ final class ChartersCommand {
         return 1;
     }
 
-    private static void review(String what, OrgFile org, PrintStream out, UnaryOperator<String> environment,
-            Function<LlmEndpoint, LlmClient> clients) {
-        OrgFile.Model model = org.model().filter(m -> m.routing().isPresent()).orElseThrow(() -> new ReviewStopped(
-                "The file names no model that chooses whom to ask, so OrgAsk asks everyone and charters don't matter for that. "
-                        + "Add  routing:  under  model:  first."));
-        String routing = model.routing().orElseThrow();
-        CaseLimits limits = CaseLimits.defaults();
-        LlmEndpoint endpoint = new LlmEndpoint(model.url(), key(model, environment));
-        LlmClient client = what.equals("estimate") ? null : clients.apply(endpoint);
-        CharterReview review = new CharterReview(client, routing, position(org.top()), limits.maxDepth(), limits.maxFanOut());
-        Consumer<String> progress = step -> out.println(step + " ...");
-        switch (what) {
-            case "estimate" -> out.println(ReviewText.of(review.estimate(), routing, URI.create(model.url()).getHost()));
-            case "review" -> out.println("\n" + ReviewText.of(review.run(progress), routing));
-            default -> {
-                Suggestions suggestions = review.suggest(progress, done -> out.println("\n" + ReviewText.of(done, routing) + "\n"));
-                out.println("\n" + SuggestionText.of(suggestions, routing));
-                List<Suggestion> offered = SuggestionText.offered(suggestions);
-                if (!offered.isEmpty()) {
-                    out.println("Code: " + SuggestionCode.of(offered));
-                }
-            }
+    /** Changing it could damage text that isn't in UTF-8. */
+    private static String text(byte[] file) {
+        String text = new String(file, StandardCharsets.UTF_8);
+        if (!Arrays.equals(text.getBytes(StandardCharsets.UTF_8), file)) {
+            throw new ReviewStopped("The file isn't in UTF-8, so changing it could damage other text in it. Save it as UTF-8 first.");
+        }
+        return text;
+    }
+
+    // ------------------------------------------------------------------ first charters
+
+    /** One line for each position without a charter, with who answers there. */
+    private static void missing(OrgFile org, PrintStream out) {
+        Map<String, OrgFile.Position> positions = new HashMap<>();
+        byTitle(org.top(), positions);
+        for (Position position : Drafter.withoutCharter(position(org.top()))) {
+            OrgFile.Position found = positions.get(position.title());
+            Optional<String> holder = found.holder().flatMap(email -> org.people().stream()
+                    .filter(person -> person.email().equals(email)).findFirst()).map(OrgFile.Person::name);
+            String who = switch (found.answeredBy()) {
+                case PERSON -> holder.orElse("nobody yet");
+                case AGENT -> "agent";
+                case AGENT_AND_PERSON -> "agent, checked by " + holder.orElse("nobody yet");
+            };
+            out.println("%s (%s)".formatted(position.title(), who).replaceAll("[\\p{Cntrl}\\s]+", " "));
         }
     }
 
-    private static int apply(String code, String picked, byte[] file, PrintStream out, PrintStream messages) {
+    private static void byTitle(OrgFile.Position position, Map<String, OrgFile.Position> positions) {
+        positions.put(position.title(), position);
+        position.reports().forEach(report -> byTitle(report, positions));
+    }
+
+    private static int draft(List<String> lines, String yaml, PrintStream out, PrintStream messages, UnaryOperator<String> environment,
+            Function<LlmEndpoint, LlmClient> clients) {
+        OrgFile org = OrgFileReader.readUnfinished(yaml);
+        Position top = position(org.top());
+        List<Position> missing = Drafter.withoutCharter(top);
+        if (missing.size() != lines.size()) {
+            throw new ReviewStopped("The file has changed: %d of its positions have no charter, but there are %d lines.".formatted(missing.size(), lines.size()));
+        }
+        Map<String, String> said = new HashMap<>();
+        for (int i = 0; i < lines.size(); i++) {
+            said.put(missing.get(i).title(), lines.get(i));
+        }
+        OrgFile.Model model = model(org);
+        String routing = model.routing().orElseThrow();
+        Draft draft = new Drafter(clients.apply(endpoint(model, environment)), routing, top)
+                .draft(said, LocalDate.now(), step -> messages.println(step + " ...\n"));
+        messages.println(DraftText.of(draft, routing));
+        if (draft.changes().isEmpty()) {
+            return 1;
+        }
+        out.print(OrgFileEditor.withCharters(yaml, draft.charters()));
+        out.flush();
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ the review
+
+    private static OrgFile.Model model(OrgFile org) {
+        return org.model().filter(model -> model.routing().isPresent()).orElseThrow(() -> new ReviewStopped(
+                "The file names no model that chooses whom to ask, so OrgAsk asks everyone and charters don't matter for that. "
+                        + "Add  routing:  under  model:  first."));
+    }
+
+    private static CharterReview review(LlmClient client, OrgFile org) {
+        CaseLimits limits = CaseLimits.defaults();
+        return new CharterReview(client, model(org).routing().orElseThrow(), position(org.top()), limits.maxDepth(), limits.maxFanOut());
+    }
+
+    private static void estimate(OrgFile org, PrintStream out, UnaryOperator<String> environment) {
+        OrgFile.Model model = model(org);
+        endpoint(model, environment);   // a missing key is better known now
+        out.println(ReviewText.of(review(null, org).estimate(), model.routing().orElseThrow(), URI.create(model.url()).getHost()));
+        int missing = Drafter.withoutCharter(position(org.top())).size();
+        if (missing > 0) {
+            out.println("\n%s no charter yet. You'll be asked for one line about each, and it writes the charters."
+                    .formatted(missing == 1 ? "1 position has" : missing + " positions have"));
+        }
+    }
+
+    private static void review(String what, OrgFile org, PrintStream out, UnaryOperator<String> environment,
+            Function<LlmEndpoint, LlmClient> clients) {
+        OrgFile.Model model = model(org);
+        String routing = model.routing().orElseThrow();
+        CharterReview review = review(clients.apply(endpoint(model, environment)), org);
+        Consumer<String> progress = step -> out.println(step + " ...");
+        if (what.equals("review")) {
+            out.println("\n" + ReviewText.of(review.run(progress), routing));
+            return;
+        }
+        Suggestions suggestions = review.suggest(progress, done -> out.println("\n" + ReviewText.of(done, routing) + "\n"));
+        out.println("\n" + SuggestionText.of(suggestions, routing));
+        List<Suggestion> offered = SuggestionText.offered(suggestions);
+        if (!offered.isEmpty()) {
+            out.println("Code: " + SuggestionCode.of(offered));
+        }
+    }
+
+    private static int apply(String code, String picked, String yaml, PrintStream out, PrintStream messages) {
         List<Suggestion> offered;
         List<Integer> numbers;
         boolean all = picked.strip().equalsIgnoreCase("all");
@@ -124,10 +215,6 @@ final class ChartersCommand {
         } catch (IllegalArgumentException e) {
             messages.println("Pick  all  or numbers from the list, such as  1 3");
             return 2;
-        }
-        String yaml = new String(file, StandardCharsets.UTF_8);
-        if (!Arrays.equals(yaml.getBytes(StandardCharsets.UTF_8), file)) {
-            throw new ReviewStopped("The file isn't in UTF-8, so changing it could damage other text in it. Save it as UTF-8 first.");
         }
         Position top = position(OrgFileReader.read(yaml).top());
         List<Suggestion> chosen = numbers.stream().map(number -> offered.get(number - 1)).toList();
@@ -152,9 +239,9 @@ final class ChartersCommand {
         return 0;
     }
 
-    private static ApiKey key(OrgFile.Model model, UnaryOperator<String> environment) {
+    private static LlmEndpoint endpoint(OrgFile.Model model, UnaryOperator<String> environment) {
         try {
-            return new EnvSecretResolver(environment).resolve(model.key());
+            return new LlmEndpoint(model.url(), new EnvSecretResolver(environment).resolve(model.key()));
         } catch (LlmException e) {
             throw new ReviewStopped("%s isn't set. Add it to .env, or change  key:  in the file."
                     .formatted(model.key().substring("env:".length())));

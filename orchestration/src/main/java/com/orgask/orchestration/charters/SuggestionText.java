@@ -140,11 +140,12 @@ public final class SuggestionText {
         return tried.changes().stream().map(SuggestionText::change).collect(Collectors.joining());
     }
 
-    private static String change(Change change) {
+    static String change(Change change) {
         Charter before = change.before();
         Charter after = change.after();
         return part(change.title(), "answers", Optional.of(before.answers()), Optional.of(after.answers()))
-                + part(change.title(), "leaves to others", before.leavesToOthers(), after.leavesToOthers());
+                + part(change.title(), "leaves to others", before.leavesToOthers(), after.leavesToOthers())
+                + part(change.title(), "knows", before.knows(), after.knows());
     }
 
     private static String part(String title, String part, Optional<String> before, Optional<String> after) {

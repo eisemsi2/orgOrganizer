@@ -127,14 +127,16 @@ public final class ReviewText {
     }
 
     static String usage(long calls, TokenUsage tokens, String model) {
-        String cents = model.equals(PRICED_MODEL) ? String.format(Locale.ROOT, ", about %.1f cents",
-                (tokens.inputTokens() * CENTS_IN + tokens.outputTokens() * CENTS_OUT) / 1_000_000) : "";
-        return String.format(Locale.ROOT, "%,d calls to %s: %,d tokens in and %,d out", calls, model,
-                thousands(tokens.inputTokens()), thousands(tokens.outputTokens())) + cents;
+        double cents = (tokens.inputTokens() * CENTS_IN + tokens.outputTokens() * CENTS_OUT) / 1_000_000;
+        String price = !model.equals(PRICED_MODEL) ? "" : cents < 0.1 ? ", less than 0.1 cents"
+                : String.format(Locale.ROOT, ", about %.1f cents", cents);
+        return String.format(Locale.ROOT, "%,d call%s to %s: %,d tokens in and %,d out", calls, calls == 1 ? "" : "s", model,
+                rounded(tokens.inputTokens()), rounded(tokens.outputTokens())) + price;
     }
 
-    private static long thousands(long tokens) {
-        return Math.round(tokens / 1000.0) * 1000;
+    /** To thousands, and small numbers to hundreds. */
+    private static long rounded(long tokens) {
+        return tokens < 1000 ? (tokens + 99) / 100 * 100 : Math.round(tokens / 1000.0) * 1000;
     }
 
     private static String percent(double share) {

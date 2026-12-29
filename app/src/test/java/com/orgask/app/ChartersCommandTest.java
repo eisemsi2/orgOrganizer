@@ -115,7 +115,7 @@ class ChartersCommandTest {
     @Test
     void anythingElseExplainsItself() {
         assertThat(run(FILE, Map.of(), "charters")).isEqualTo(2);
-        assertThat(printed).startsWith("Usage: charters estimate | review | suggest");
+        assertThat(printed).startsWith("Usage: charters missing | estimate | review | suggest");
     }
 
     @Test
@@ -217,6 +217,80 @@ class ChartersCommandTest {
         assertThat(messages).contains("isn't in UTF-8");
     }
 
+    /** Zoë's own charter is there; Sales and Support lack theirs. */
+    private static final String UNFINISHED = FILE.replace("      answers: prices\n      leaves to others: launches (Zoë)\n", "")
+            .replace("      answers: refunds\n      knows: Refunds take 14 days.\n", "");
+
+    @Test
+    void positionsWithoutACharterAreListedWithWhoAnswers() {
+        assertThat(run(UNFINISHED.replace("answers: strategy", "answers:"), Map.of(), "charters", "missing")).isZero();
+        assertThat(printed).isEqualTo("Geschäftsführung (Zoë)\nSales (Sam)\nSupport (agent)\n");
+
+        assertThat(run(UNFINISHED.replace("held by: sam", "held by: sam\n      answered by: agent and person")
+                .replace("- title: Support\n      answered by: agent\n", "- title: Support\n      held by: nobody\n"),
+                Map.of(), "charters", "missing")).isZero();
+        assertThat(printed).isEqualTo("Sales (agent, checked by Sam)\nSupport (nobody yet)\n");
+
+        assertThat(run(FILE, Map.of(), "charters", "missing")).isZero();
+        assertThat(printed).isEmpty();
+        assertThat(run(UNFINISHED.replace("held by: sam", "held by: bob"), Map.of(), "charters", "missing")).isEqualTo(1);
+        assertThat(printed).contains("bob isn't one of the people").doesNotContain("no charter");
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void theEstimateSaysThatItWillAskForWhatIsMissing() {
+        assertThat(run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), "charters", "estimate")).isZero();
+        assertThat(printed).startsWith("2 positions, about 6 test questions.")
+                .contains("2 positions have no charter yet. You'll be asked for one line about each, and it writes the charters.");
+
+        run(FILE, Map.of("MODEL_API_KEY", "k"), "charters", "estimate");
+        assertThat(printed).doesNotContain("no charter yet");
+        assertThat(run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), "charters", "suggest")).as("the review needs all of them").isEqualTo(1);
+        assertThat(printed).contains("Sales has no charter");
+    }
+
+    @Test
+    void draftPrintsTheFileWithTheCharters() {
+        assertThat(run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), "charters", "draft", "prices", "refunds: \"fast\"")).isZero();
+
+        assertThat(printed).isEqualTo(UNFINISHED.replace("held by: sam\n", "held by: sam\n      answers: prices\n")
+                .replace("answered by: agent\n", "answered by: agent\n      answers: \"refunds: \\\"fast\\\"\"\n"));
+        assertThat(messages).startsWith("Writing 2 charters ...\n\nFrom your words:\n").contains("Support, answers")
+                .contains("Used 2 calls to small-model");
+        assertThat(urls).containsExactly("https://llm.acme.test/v1");
+    }
+
+    @Test
+    void draftNeedsALineForEveryPositionOnTheList() {
+        for (List<String> lines : List.of(List.of("prices"), List.of("prices", "refunds", "more"))) {
+            List<String> args = new ArrayList<>(List.of("charters", "draft"));
+            args.addAll(lines);
+            assertThat(run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), args.toArray(String[]::new))).as("%s", lines).isEqualTo(1);
+            assertThat(printed).isEmpty();
+        }
+        assertThat(messages).contains("2 of its positions have no charter, but there are 3 lines");
+        assertThat(run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), "charters", "draft")).isEqualTo(2);
+        assertThat(printed).startsWith("Usage:");
+    }
+
+    @Test
+    void draftPrintsNoFileWhenNothingWasSaid() {
+        assertThat(run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), "charters", "draft", "", " ")).isEqualTo(1);
+
+        assertThat(printed).isEmpty();
+        assertThat(messages).isEqualTo("Still without a charter: Sales and Support.\n");
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void draftLeavesAFileThatIsNotUtf8Alone() {
+        assertThat(run(UNFINISHED.getBytes(StandardCharsets.ISO_8859_1), Map.of("MODEL_API_KEY", "k"), "charters", "draft", "a", "b"))
+                .isEqualTo(1);
+        assertThat(printed).isEmpty();
+        assertThat(messages).contains("isn't in UTF-8");
+    }
+
     private static Suggestion change(String title, String add) {
         return new Suggestion(1, "t", title, List.of(new Edit(title, Edit.Part.ANSWERS, "", add)));
     }
@@ -250,6 +324,8 @@ class ChartersCommandTest {
                         : to("Support", request);
                 case "has_answer" -> Map.of("hasAnswer", false);
                 case "contradictions" -> Map.of("contradictions", List.of());
+                case "charter_parts" -> Map.of("topics", List.of(com.orgask.llm.PromptText.unescape(
+                        request.input().replaceAll("(?s).*<said>(.*)</said>.*", "$1"))), "leavesToOthers", List.of(), "facts", List.of());
                 case "charter_suggestions" -> Map.of("suggestions", suggestions);
                 case "topic_questions" -> Map.of("questions", List.of("Is it expensive?"));
                 default -> throw new AssertionError(request.output().name());

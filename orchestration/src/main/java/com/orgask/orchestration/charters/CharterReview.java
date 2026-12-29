@@ -16,8 +16,6 @@ import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -140,12 +138,7 @@ public final class CharterReview {
     }
 
     private <T> T with(Consumer<String> progress, int mostCalls, Function<Work, T> job) {
-        ExecutorService workers = Executors.newFixedThreadPool(AT_ONCE);
-        try {
-            return job.apply(new Work(new MeteredClient(client, mostCalls, AT_ONCE, pause, progress), model, workers));
-        } finally {
-            workers.shutdownNow();
-        }
+        return Work.with(client, model, mostCalls, AT_ONCE, pause, progress, job);
     }
 
     /** What a real question gets there is a decline (RuleBasedRouter). Managers can still pass it on. */
