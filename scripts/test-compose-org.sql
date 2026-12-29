@@ -1,0 +1,16 @@
+-- The org that scripts/test-compose.sh asks: Maya holds CEO, and Sam reports to her as VP Sales.
+insert into tenants (id, slug, name) values ('01900000-0000-7000-8000-000000000001', 'acme', 'Acme');
+begin;
+select set_config('app.tenant_id', '01900000-0000-7000-8000-000000000001', true);
+insert into users (id, tenant_id, email, display_name) values
+  ('01900000-0000-7000-8000-0000000000a1', '01900000-0000-7000-8000-000000000001', 'maya@acme.test', 'Maya'),
+  ('01900000-0000-7000-8000-0000000000a2', '01900000-0000-7000-8000-000000000001', 'sam@acme.test',  'Sam');
+insert into graphs (id, tenant_id, kind, name) values
+  ('01900000-0000-7000-8000-0000000000b1', '01900000-0000-7000-8000-000000000001', 'canonical', 'Acme');
+insert into nodes (id, tenant_id, graph_id, parent_id, title) values
+  ('01900000-0000-7000-8000-0000000000c1', '01900000-0000-7000-8000-000000000001', '01900000-0000-7000-8000-0000000000b1', null, 'CEO'),
+  ('01900000-0000-7000-8000-0000000000c2', '01900000-0000-7000-8000-000000000001', '01900000-0000-7000-8000-0000000000b1', '01900000-0000-7000-8000-0000000000c1', 'VP Sales');
+insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at) values
+  ('01900000-0000-7000-8000-0000000000d1', '01900000-0000-7000-8000-000000000001', '01900000-0000-7000-8000-0000000000c1', '01900000-0000-7000-8000-0000000000a1', 'holder', now() - interval '1 day'),
+  ('01900000-0000-7000-8000-0000000000d2', '01900000-0000-7000-8000-000000000001', '01900000-0000-7000-8000-0000000000c2', '01900000-0000-7000-8000-0000000000a2', 'holder', now() - interval '1 day');
+commit;

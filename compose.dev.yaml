@@ -1,0 +1,7 @@
+# DEVELOPMENT ONLY: anyone who reaches the port can claim to be anyone. It's open on this machine only.
+#   docker compose -f compose.yaml -f compose.dev.yaml up -d --build
+services:
+  orgask:
+    environment:
+      ORGASK_DEV_IDENTITY: "true"
+    ports: ["127.0.0.1:${ORGASK_DEV_PORT:-8080}:8080"]

@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Starts OrgAsk with Docker Compose, asks a question, restarts everything while it waits for a person, and answers it.
+# Needs Docker only. Uses its own project, volume, image, .env and port, so an installation on this machine isn't touched.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+WORK="$(mktemp -d)"
+export ORGASK_ENV_FILE="$WORK/env" ORGASK_DEV_PORT="${ORGASK_DEV_PORT:-18080}" ORGASK_IMAGE=orgask:selftest
+base() { docker compose -p orgask-selftest --env-file "$ORGASK_ENV_FILE" -f compose.yaml "$@"; }
+dev() { base -f compose.dev.yaml "$@"; }
+fail() { echo "FAIL  $1"; exit 1; }
+pass() { echo "PASS  $1"; }
+finish() {
+  status=$?
+  if [ "$status" != 0 ]; then
+    dev ps -a || true
+    dev logs --no-color --tail 60 || true
+  fi
+  dev down -v --remove-orphans >/dev/null 2>&1 || true
+  docker image rm "$ORGASK_IMAGE" >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+  exit "$status"
+}
+trap finish EXIT
+
+# 1. Without passwords it doesn't start, and says what to do.
+touch "$ORGASK_ENV_FILE"
+if out="$(base config 2>&1)"; then fail "starts without passwords"; fi
+case "$out" in *init-env.sh*) pass "without passwords it stops and names init-env.sh" ;; *) fail "unhelpful message: $out" ;; esac
+chmod 644 "$ORGASK_ENV_FILE"
+./deploy/init-env.sh "$ORGASK_ENV_FILE" >/dev/null
+case "$(ls -l "$ORGASK_ENV_FILE")" in -rw-------*) pass "only the owner can read .env" ;; *) fail ".env is readable for others" ;; esac
+echo "ORGASK_TOOL_SELFTEST=reaches-the-app" >> "$ORGASK_ENV_FILE"
+echo "ORGASK_DEV_IDENTITY=true" >> "$ORGASK_ENV_FILE"   # must not turn the headers on
+
+# 2. What a real installation gets: no open port, and nobody can claim to be someone else.
+base config --format json > "$WORK/config.json"
+python3 - "$WORK/config.json" <<'P' || fail "the base file opens a port or trusts identity headers"
+import json, sys
+c = json.load(open(sys.argv[1]))
+assert not [n for n, s in c["services"].items() if s.get("ports")], "open port"
+assert c["services"]["orgask"]["environment"]["ORGASK_DEV_IDENTITY"] == "false", "identity headers"
+assert c["networks"]["inside"]["internal"] is True, "the inside network has a way out"
+assert [n for n, s in c["services"].items() if "outside" in s.get("networks", {})] == ["orgask"], "outside"
+P
+pass "no open port, no identity headers, only OrgAsk reaches the internet"
+
+# The README's way without Docker exports these two. OrgAsk must then use the same values as Postgres and SpiceDB.
+export ORGASK_DB_PASSWORD=set-in-the-shell ORGASK_SPICEDB_KEY=set-in-the-shell
+echo "Building and starting"
+dev up -d --build --wait --wait-timeout 300 --quiet-pull
+pass "everything is healthy"
+
+sql() { dev exec -T postgres psql -X -q -At -v ON_ERROR_STOP=1 -U "$1" -d "$2"; }
+[ "$(echo "select bool_or(rolsuper or rolbypassrls) from pg_roles where rolname in ('orgask_app','spicedb','temporal')" \
+     | sql postgres postgres)" = f ] || fail "a role can bypass row-level security"
+[ "$(echo "select rolpassword is null from pg_authid where rolname = 'postgres'" | sql postgres postgres)" = t ] \
+  || fail "the superuser has a password"
+pass "no program is a database superuser"
+HEALTH="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["services"]["postgres"]["healthcheck"]["test"][1])' "$WORK/config.json")"
+dev exec -T postgres sh -c "$HEALTH" || fail "the health check fails on a finished setup"
+echo "alter role postgres password 'x'" | sql postgres postgres    # as if the first start had stopped before its last step
+if dev exec -T postgres sh -c "$HEALTH"; then fail "an interrupted first start looks healthy"; fi
+echo "alter role postgres password null" | sql postgres postgres
+pass "an interrupted first start doesn't look healthy"
+# The same command must work outside our network, or its failure inside would prove nothing.
+FETCH=(wget -q -T 5 -O /dev/null https://example.com)
+docker run --rm --entrypoint "" "$(docker inspect -f '{{.Config.Image}}' "$(dev ps -q temporal)")" "${FETCH[@]}" \
+  || fail "can't test the way out: this machine has no internet"
+if dev exec -T temporal "${FETCH[@]}" 2>/dev/null; then fail "Temporal reaches the internet"; fi
+pass "Temporal has no way out"
+[ "$(dev exec -T orgask printenv ORGASK_TOOL_SELFTEST)" = reaches-the-app ] || fail "a key from .env doesn't reach OrgAsk"
+[ -z "$(dev exec -T orgask printenv SPICEDB_DB_PASSWORD TEMPORAL_DB_PASSWORD)" ] || fail "OrgAsk gets the others' passwords"
+[ "$(dev exec -T orgask id -u)" != 0 ] || fail "OrgAsk runs as root"
+pass "keys from .env reach OrgAsk, which doesn't run as root"
+
+# 3. A question that waits for a person survives a restart of everything.
+T=01900000-0000-7000-8000-000000000001 CEO=01900000-0000-7000-8000-0000000000c1
+MAYA=01900000-0000-7000-8000-0000000000a1 SAM=01900000-0000-7000-8000-0000000000a2
+sql orgask_app orgask < scripts/test-compose-org.sql >/dev/null
+api() { user="$1"; path="$2"; shift 2
+  curl -fsS -H "X-OrgAsk-Tenant: $T" -H "X-OrgAsk-User: $user" -H "Content-Type: application/json" \
+       "http://127.0.0.1:$ORGASK_DEV_PORT/api/v0/$path" "$@"; }
+get() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
+# wait_for <what> <user> <path> <expression>: prints the first true value
+wait_for() { for _ in $(seq 60); do
+    value="$(api "$2" "$3" 2>/dev/null | get "$4" 2>/dev/null)" || value=""
+    case "$value" in ''|None|False) sleep 1 ;; *) echo "$value"; return ;; esac
+  done; echo "timed out: $1" >&2; return 1; }
+
+# The relay tells SpiceDB about the new org every 2 seconds; until then Maya may not ask.
+CASE=""
+for _ in $(seq 30); do
+  CASE="$(api "$MAYA" cases -d "{\"originNodeId\": \"$CEO\", \"question\": \"Is the launch on track?\"}" 2>/dev/null | get 'd["caseId"]')" && break
+  sleep 1
+done
+[ -n "$CASE" ] || fail "Maya can't ask"
+wait_for "Sam's question" "$SAM" inbox 'd[0]["requestId"] if d else None' >/dev/null
+pass "the question waits for Sam"
+
+dev down >/dev/null 2>&1
+dev up -d --wait --wait-timeout 300
+REQUEST="$(wait_for "Sam's question after the restart" "$SAM" inbox 'd[0]["requestId"] if d else None')"
+api "$SAM" "inbox/$REQUEST/answer" -d '{"answer": "Yes, Friday."}' >/dev/null
+ANSWER="$(wait_for "Maya's answer" "$MAYA" "cases/$CASE" 'd["finalAnswer"]')"
+case "$ANSWER" in *Friday*) pass "after down and up, Sam answers and Maya reads: $ANSWER" ;; *) fail "wrong answer: $ANSWER" ;; esac

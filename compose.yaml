@@ -1,0 +1,167 @@
+# OrgAsk with everything it needs, for a machine that only has Docker (ADR-0026).
+#
+#   ./deploy/init-env.sh       # once: writes random passwords into .env
+#   docker compose up -d --build
+#
+# Nothing here opens a port. Only OrgAsk reaches the internet (Slack, your model provider); the others can't.
+name: orgask
+
+services:
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg18
+    # Temporal alone may open 120 connections (4 services with 20 + 10 each).
+    command: ["postgres", "-c", "max_connections=200"]
+    environment:
+      # The image insists on a superuser password. This one is random and unknown, and postgres-init.sh removes it.
+      POSTGRES_PASSWORD_FILE: /proc/sys/kernel/random/uuid
+      ORGASK_DB_PASSWORD: ${ORGASK_DB_PASSWORD:?run ./deploy/init-env.sh first}
+      SPICEDB_DB_PASSWORD: ${SPICEDB_DB_PASSWORD:?run ./deploy/init-env.sh first}
+      TEMPORAL_DB_PASSWORD: ${TEMPORAL_DB_PASSWORD:?run ./deploy/init-env.sh first}
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./deploy/postgres-init.sh:/docker-entrypoint-initdb.d/orgask.sh:ro
+    networks: [inside]
+    restart: unless-stopped
+    stop_grace_period: 1m
+    healthcheck:
+      # Over TCP, because the server only listens on its socket while postgres-init.sh runs. And the script's last step
+      # must be done: Postgres never repeats a first start that was interrupted, so it would only look healthy.
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -q -h 127.0.0.1 -U postgres &&
+          psql -X -At -U postgres -d orgask -c "select rolpassword is null from pg_authid where rolname = 'postgres'" | grep -qx t
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  spicedb-migrate:
+    image: &spicedb authzed/spicedb:v1.57.1
+    command: ["datastore", "migrate", "head", "--skip-release-check"]
+    environment: &spicedb-datastore
+      SPICEDB_DATASTORE_ENGINE: postgres
+      SPICEDB_DATASTORE_CONN_URI: postgres://spicedb:${SPICEDB_DB_PASSWORD:?run ./deploy/init-env.sh first}@postgres:5432/spicedb?sslmode=disable
+    networks: [inside]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  spicedb:
+    image: *spicedb
+    # The telemetry flag must be a flag: SpiceDB ignores an empty environment variable.
+    command: ["serve", "--telemetry-endpoint=", "--skip-release-check", "--http-enabled=false", "--metrics-enabled=false"]
+    environment:
+      <<: *spicedb-datastore
+      SPICEDB_GRPC_PRESHARED_KEY: ${ORGASK_SPICEDB_KEY:?run ./deploy/init-env.sh first}
+    networks: [inside]
+    restart: unless-stopped
+    depends_on:
+      spicedb-migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "grpc_health_probe", "-addr=localhost:50051"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  temporal-schema:
+    image: &temporal-tools temporalio/admin-tools:1.32.4
+    entrypoint: ["/bin/sh", "/deploy/temporal-schema.sh"]
+    environment:
+      SQL_PLUGIN: postgres12
+      SQL_HOST: postgres
+      SQL_PORT: "5432"
+      SQL_USER: temporal
+      SQL_PASSWORD: ${TEMPORAL_DB_PASSWORD:?run ./deploy/init-env.sh first}
+    volumes:
+      - ./deploy/temporal-schema.sh:/deploy/temporal-schema.sh:ro
+    networks: [inside]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  temporal:
+    image: temporalio/server:1.32.4
+    environment:
+      DB: postgres12
+      POSTGRES_SEEDS: postgres
+      DB_PORT: "5432"
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: ${TEMPORAL_DB_PASSWORD:?run ./deploy/init-env.sh first}
+      BIND_ON_IP: 0.0.0.0
+      # Can't be changed after the first start.
+      NUM_HISTORY_SHARDS: "512"
+      DYNAMIC_CONFIG_FILE_PATH: /deploy/temporal-config.yaml
+    volumes:
+      - ./deploy/temporal-config.yaml:/deploy/temporal-config.yaml:ro
+    networks: [inside]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      temporal-schema: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "7233"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  temporal-namespace:
+    image: *temporal-tools
+    entrypoint: ["/bin/sh", "/deploy/temporal-namespace.sh"]
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_NAMESPACE: &namespace orgask
+    volumes:
+      - ./deploy/temporal-namespace.sh:/deploy/temporal-namespace.sh:ro
+    networks: [inside]
+    depends_on:
+      temporal: { condition: service_healthy }
+
+  orgask:
+    build: .
+    image: ${ORGASK_IMAGE:-orgask:local}
+    # All of .env reaches OrgAsk, because the names of your keys are up to you (env:NAME).
+    env_file: ["${ORGASK_ENV_FILE:-.env}"]
+    environment:
+      ORGASK_DB_URL: jdbc:postgresql://postgres:5432/orgask
+      ORGASK_DB_USER: orgask_app
+      # Named here too, so that OrgAsk gets the same value as Postgres and SpiceDB if your shell sets another one.
+      ORGASK_DB_PASSWORD: ${ORGASK_DB_PASSWORD:?run ./deploy/init-env.sh first}
+      ORGASK_SPICEDB_KEY: ${ORGASK_SPICEDB_KEY:?run ./deploy/init-env.sh first}
+      # In .env, but not for OrgAsk: with them it could change permissions and workflows behind the servers' backs.
+      SPICEDB_DB_PASSWORD: ""
+      TEMPORAL_DB_PASSWORD: ""
+      ORGASK_SPICEDB_ENDPOINT: spicedb:50051
+      ORGASK_SPICEDB_PLAINTEXT: "true"
+      ORGASK_TEMPORAL_TARGET: temporal:7233
+      ORGASK_TEMPORAL_NAMESPACE: *namespace
+      # Trusting identity headers is for development only (compose.dev.yaml). A value in .env doesn't turn it on.
+      ORGASK_DEV_IDENTITY: "false"
+    networks: [inside, outside]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      spicedb: { condition: service_healthy }
+      temporal-namespace: { condition: service_completed_successfully }
+    healthcheck:
+      # The image has no curl. Bash can open the connection itself.
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/localhost/8080 && printf 'GET /actuator/health/readiness HTTP/1.0\r\n\r\n' >&3 && grep -q '"UP"' <&3
+      interval: 5s
+      timeout: 5s
+      retries: 40
+
+networks:
+  # No way out: Postgres, SpiceDB and Temporal can't send anything to anyone.
+  inside:
+    internal: true
+  outside:
+
+volumes:
+  # Everything OrgAsk knows, and the questions that are waiting. `docker compose down -v` deletes it.
+  postgres:

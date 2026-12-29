@@ -1,0 +1,3 @@
+# Temporal's dynamic settings. The server doesn't start without this file.
+frontend.enableServerVersionCheck:   # it would ask version-info.temporal.io once a day
+  - value: false

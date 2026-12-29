@@ -41,6 +41,7 @@ read model) · `orchestration` (Temporal workflows, router, aggregator, human ta
 ./gradlew :orchestration:test --tests '*RuleBasedRouterTest'   # one test
 ./scripts/validate-authz.sh         # SpiceDB schema scenarios (needs zed or Docker)
 ./scripts/test-db.sh                # migrations + SQL tests (needs psql + Postgres superuser via PG* env vars)
+./scripts/test-compose.sh           # starts everything with Docker, asks, restarts, answers (needs Docker)
 ./gradlew :app:bootRun              # needs Postgres, SpiceDB, Temporal; see README "Running the app"
 ```
 
