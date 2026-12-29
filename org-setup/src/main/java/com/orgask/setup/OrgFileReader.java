@@ -1,7 +1,7 @@
 package com.orgask.setup;
 
+import com.orgask.core.Charter;
 import com.orgask.setup.OrgFile.AnsweredBy;
-import com.orgask.setup.OrgFile.Charter;
 import com.orgask.setup.OrgFile.Model;
 import com.orgask.setup.OrgFile.Person;
 import com.orgask.setup.OrgFile.Position;

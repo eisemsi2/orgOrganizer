@@ -1,22 +1,17 @@
 # Try it: are my charters clear?
 
-Hands-on check of [ADR-0028](../adr/0028-charter-review.md). You review an org with five planted problems, fix them, and review
-it again. Nobody is asked and nothing is changed. About 10 minutes and 5 cents.
+Hands-on check of [ADR-0028](../adr/0028-charter-review.md) and [ADR-0029](../adr/0029-charter-suggestions.md). You review an org with
+five planted problems, let OrgAsk suggest and test changes, pick some, and fix the rest yourself. Nobody else is asked. About 15
+minutes and 35 cents.
 
 ## 0. What you need
 
-The key of your model provider in `.env`, as in `MODEL_API_KEY=…`. OrgAsk doesn't have to run.
-
-With Docker, use `./deploy/charters.sh coffee.yaml` wherever this guide says `charters`. Without Docker:
+The key of your model provider in `.env`, as in `MODEL_API_KEY=…`. OrgAsk doesn't have to run. Without Docker, do this first:
 
 ```bash
 ./gradlew :app:bootJar
 set -a; source .env; set +a
-charters() {   # what deploy/charters.sh does, without Docker
-  java -jar app/build/libs/app.jar charters estimate < coffee.yaml || return 1
-  printf 'Go on? [y/N] '; read -r answer
-  [ "$answer" = y ] && java -jar app/build/libs/app.jar charters review < coffee.yaml
-}
+export ORGASK_JAR=app/build/libs/app.jar
 ```
 
 ## 1. An org with problems
@@ -68,10 +63,10 @@ Y
 *Before you run it:* find the five problems yourself. Which question would get stuck, and at whose charter?
 
 ```bash
-charters
+./deploy/charters.sh coffee.yaml
 ```
 
-*Prediction:*
+Answer `y`. *Prediction for the first part, after about a minute:*
 
 1. **Billing or Support: who should answer?** Both answer refunds.
 2. **The charter of Head of Product** doesn't name outages. The founder's router sees only that charter, not App's below it.
@@ -81,21 +76,36 @@ charters
 
 The questions are new every time, so yours differ, and there can be up to three more findings.
 
-## 2. Fix them
+## 2. Pick from the changes
 
-In `coffee.yaml`:
+It goes on by itself, and needs one to three more minutes. *Prediction:* two to five changes, for the first two problems and perhaps for
+broken machines. Each one names a topic, who answers it, the words that change, and how new questions about it went before and
+after.
 
-- **Support:** `answers: customer questions, returns, broken machines`, and below it `leaves to others: refunds (Billing)`
-- **Billing:** `answers: invoices, payment problems, all refunds, discounts`, and delete the sentence with "within 30 days"
-- **Head of Product:** `answers: the roadmap, coffee machines, new features, the mobile app and its cloud service with outages`
+*Before you pick:* outages should be BETTER, from about 0% to more than 80%. Why was it 0%? And if there's a change that says CAN'T TELL:
+how high was its number before?
+
+- Type `9`. It asks again, because there is no change 9.
+- Type `all`, or only the numbers you agree with. **You decide who answers a topic.** If it says "Refunds: Support answers" and you
+  want Billing, leave it out and change the file yourself.
+
+```bash
+diff coffee.yaml.2* coffee.yaml     # only the lines you picked
+```
+
+To go back, copy the old file over the new one. OrgAsk itself still knows nothing of this, until you run `org.sh`.
+
+## 3. What only you can fix
+
+A model would have to make these up, so it doesn't suggest anything. In `coffee.yaml`:
+
+- **Billing:** delete the sentence with "within 30 days"
 - **App:** add `knows: Version 4.2 comes out on 12 January. The cloud service is up. The last outage was on 3 December.`
 - **Special projects:** delete the position
 
-Run `charters` again. *Prediction:* the first four are gone. Two to four other points remain, and they differ from run to
-run:
+Run `./deploy/charters.sh coffee.yaml` again, and press Enter when it asks what to pick. *Prediction:* most of the five are gone, and
+more questions reach the right position and nobody else. One to four other points remain, and they differ from run to run:
 
-- **"A customer's machine is broken"** also goes to Billing, App or Head of Product. Nobody under Head of Product answers for the
-  machines themselves. That's a real gap, and only a person can decide who fills it.
 - **"Can you help a customer with a question?"** goes to several, because "customer questions" is a vague topic.
 - **An agent still lacks an answer:** Billing doesn't know how a refund works, and three facts don't cover every question about an
   app.
@@ -103,7 +113,7 @@ run:
 You don't have to get to zero. If two positions get a question, the asker still gets an answer. Fix what would go wrong often, or
 where the wrong position would answer.
 
-## 3. What it refuses
+## 4. What it refuses
 
 - `held by: tim` under Support: the mistake is listed with its line, and nothing is sent.
 - Delete the line with `routing:`. Without a routing model OrgAsk asks everyone, so there's nothing to review.
@@ -112,6 +122,9 @@ where the wrong position would answer.
 
 - `orchestration/.../charters/Chart.java`: the way down the org with the product's `LlmRouter`
 - `orchestration/.../charters/CharterReview.java`: what becomes a finding, and what doesn't
+- `orchestration/.../charters/Trials.java` and `Comparison.java`: how a change is tested, and when it's better or worse
+- `org-setup/.../setup/OrgFileEditor.java`: how a change gets into the file while your comments stay
 - `ArchitectureTest.theCharterReviewCannotAskAnyone`: why it can't write to anybody
 
-*A question to think about:* why does the review stop when the provider fails, although a real question goes on without it?
+*Two questions to think about:* why does the review stop when the provider fails, although a real question goes on without it? And
+why may the model that suggests a change not see the questions that test it?

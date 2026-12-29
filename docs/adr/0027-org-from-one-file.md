@@ -1,7 +1,7 @@
 # ADR-0027: The org comes from one YAML file
 
-- **Status:** Proposed. Decided by the user: YAML instead of CSV and charters in three parts (2026-12-28), no tools in the
-  file (2026-12-29).
+- **Status:** Accepted (2026-12-29). Decided by the user: YAML instead of CSV and charters in three parts (2026-12-28), no
+  tools in the file (2026-12-29).
 - **Date:** 2026-12-29
 
 ## Context

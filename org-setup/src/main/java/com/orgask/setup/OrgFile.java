@@ -1,9 +1,8 @@
 package com.orgask.setup;
 
+import com.orgask.core.Charter;
 import java.util.List;
 import java.util.Optional;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /** What an org file says (ADR-0027). {@code line} is where something starts, for messages about it. */
 public record OrgFile(String company, List<Person> people, Optional<Model> model, Position top) {
@@ -37,15 +36,6 @@ public record OrgFile(String company, List<Person> people, Optional<Model> model
         @Override
         public String toString() {
             return words;
-        }
-    }
-
-    public record Charter(String answers, Optional<String> leavesToOthers, Optional<String> knows) {
-
-        /** What routers and agents read. */
-        public String summary() {
-            return Stream.of(Optional.of(answers), leavesToOthers.map("Leaves to others: "::concat),
-                    knows.map("Knows: "::concat)).flatMap(Optional::stream).collect(Collectors.joining("\n"));
         }
     }
 }

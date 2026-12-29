@@ -1,6 +1,6 @@
 # ADR-0026: Docker Compose for a small installation
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-29)
 - **Date:** 2026-12-29
 
 ## Context

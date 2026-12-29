@@ -19,13 +19,24 @@ public final class ReviewText {
 
     /** @param provider the host that gets the charters */
     public static String of(Estimate estimate, String model, String provider) {
-        int minutes = Math.max(1, (int) Math.round(estimate.calls() / CALLS_PER_MINUTE));
         return String.format(Locale.ROOT, """
                 %s, about %d test questions. Nobody in your company is asked.
                 Your charters go to your model provider, %s.
-                About %s. It stops at %,d calls.
-                Takes about %s.""", count(estimate.positions(), "position"), estimate.questions(), provider,
-                usage(Math.max(10, Math.round(estimate.calls() / 10.0) * 10), estimate.tokens(), model), estimate.mostCalls(), minutes == 1 ? "a minute" : minutes + " minutes");
+                About %s.
+                If other words can fix something, it suggests at most %d changes and tests them. Each adds about %s.
+                It stops at %,d calls. Takes about %s, and %s more with changes.""", count(estimate.positions(), "position"),
+                estimate.questions(), provider, usage(tens(estimate.calls()), estimate.tokens(), model), Suggester.MOST,
+                usage(tens(estimate.callsPerSuggestion()), estimate.tokensPerSuggestion(), model),
+                estimate.mostCallsWithSuggestions(), minutes(estimate.calls()), minutes(estimate.callsPerSuggestion() * 3));
+    }
+
+    private static long tens(int calls) {
+        return Math.max(10, Math.round(calls / 10.0) * 10);
+    }
+
+    private static String minutes(int calls) {
+        int minutes = Math.max(1, (int) Math.round(calls / CALLS_PER_MINUTE));
+        return minutes == 1 ? "a minute" : minutes + " minutes";
     }
 
     public static String of(Review review, String model) {
@@ -102,7 +113,7 @@ public final class ReviewText {
     }
 
     /** "A", "A or B", "A, B or C". */
-    private static String listed(List<String> words, String last) {
+    static String listed(List<String> words, String last) {
         return words.size() == 1 ? words.getFirst()
                 : String.join(", ", words.subList(0, words.size() - 1)) + " " + last + " " + words.getLast();
     }
@@ -115,7 +126,7 @@ public final class ReviewText {
         return "     \"" + question + "\"\n";
     }
 
-    private static String usage(long calls, TokenUsage tokens, String model) {
+    static String usage(long calls, TokenUsage tokens, String model) {
         String cents = model.equals(PRICED_MODEL) ? String.format(Locale.ROOT, ", about %.1f cents",
                 (tokens.inputTokens() * CENTS_IN + tokens.outputTokens() * CENTS_OUT) / 1_000_000) : "";
         return String.format(Locale.ROOT, "%,d calls to %s: %,d tokens in and %,d out", calls, model,
@@ -130,7 +141,7 @@ public final class ReviewText {
         return "%6s".formatted(Math.round(share * 100) + "%");
     }
 
-    private static String count(int number, String what) {
+    static String count(int number, String what) {
         return number + " " + what + (number == 1 ? "" : "s");
     }
 }

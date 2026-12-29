@@ -9,7 +9,7 @@ Status: early development. Case flow v0 works end to end over REST (`/api/v0`), 
 (ADR-0019, Meta Muse via OpenAI-compatible Chat Completions), LLM aggregation into cited claims (ADR-0021),
 aggregation holds (ADR-0022), hybrid nodes whose agent drafts for the holder to approve (ADR-0023), partial answers with gaps carried up
 (ADR-0024), agents with tools over MCP using the holder's own token, every tool-based statement held for that holder
-(ADR-0025, `tools-mcp`), a charter review that tests the org file's charters (ADR-0028), and in
+(ADR-0025, `tools-mcp`), a charter review that tests the org file's charters and suggested edits (ADR-0028, ADR-0029), and in
 Slack over Socket Mode (ADR-0020, `channel-slack`, off unless `orgask.slack.enabled`). Not built yet: login, graph
 editor, Teams.
 

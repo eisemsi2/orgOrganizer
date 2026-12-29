@@ -1,9 +1,9 @@
 package com.orgask.setup;
 
+import com.orgask.core.Charter;
 import com.orgask.core.TenantId;
 import com.orgask.core.Uuid7;
 import com.orgask.setup.OrgFile.AnsweredBy;
-import com.orgask.setup.OrgFile.Charter;
 import com.orgask.setup.OrgFile.Model;
 import com.orgask.setup.OrgFile.Position;
 import java.util.List;
