@@ -125,8 +125,8 @@ public final class OrgFileEditor {
             throw refused(field.getKeyNode().getStartMark().getLine() + 1, position.title(),
                     "'" + ((ScalarNode) field.getKeyNode()).getValue() + "' shares its line with something else");
         }
-        int to = endOfLine(end(field));
-        replacements.add(new Replacement(line, Math.min(yaml.length(), to + lineBreak.length()), ""));
+        int to = yaml.indexOf('\n', end(field));
+        replacements.add(new Replacement(line, to < 0 ? yaml.length() : to + 1, ""));
     }
 
     /** From the last to the first, so that the places of the others stay right. Several at one place keep their order. */
@@ -155,8 +155,8 @@ public final class OrgFileEditor {
     }
 
     private int endOfLine(int at) {
-        int end = yaml.indexOf(lineBreak, at);
-        return end < 0 ? yaml.length() : end;
+        int end = yaml.indexOf('\n', at);   // a file can have both kinds of line breaks
+        return end < 0 ? yaml.length() : end > at && yaml.charAt(end - 1) == '\r' ? end - 1 : end;
     }
 
     private static boolean isOneLine(MappingNode node) {

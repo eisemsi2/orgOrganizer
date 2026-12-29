@@ -29,6 +29,7 @@ final class Work {
     private final MeteredClient metered;
     private final String model;
     private final ExecutorService workers;
+    private volatile boolean atLimit;
     private final Set<String> notChecked = Collections.synchronizedSet(new LinkedHashSet<>());
     private final Map<Call, LlmResult> routed = new ConcurrentHashMap<>();
 
@@ -46,6 +47,11 @@ final class Work {
 
     Usage used() {
         return metered.used();
+    }
+
+    /** Whether something is missing because no more calls were allowed. */
+    boolean atLimit() {
+        return atLimit;
     }
 
     /** What is missing from the result, in words. */
@@ -96,6 +102,9 @@ final class Work {
         try {
             return Optional.of(work.get());
         } catch (NoAnswer e) {
+            if (e.atLimit()) {
+                atLimit = true;
+            }
             missing(e.atLimit() ? "Stopped at the limit of %d calls, so some questions were followed less often or not at all."
                     .formatted(used().calls()) : what + ": " + e.getMessage());
             return Optional.empty();

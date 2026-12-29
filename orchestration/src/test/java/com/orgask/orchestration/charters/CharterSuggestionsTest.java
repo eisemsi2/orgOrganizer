@@ -328,6 +328,47 @@ class CharterSuggestionsTest {
         assertThat(suggestions.tried()).allSatisfy(tried -> assertThat(tried.comparison().verdict()).isEqualTo(Verdict.CANNOT_TELL));
     }
 
+    @Test
+    void whatOnlyLooksLostWhenTheLimitComesIsNotCalledLost() {
+        suggested.add(suggestion(1, "refunds", "Billing", edit("Support", "answers", "returns, refunds, ", "")));
+        CharterReview review = new CharterReview(model, "router", ceo(), 4, 8, Duration.ZERO);
+        Suggestions all = review.suggest(progress -> {}, reviews::add);
+        assertThat(all.tried().getFirst().comparison().lost()).as("asked five more times").isNotEmpty();
+        writes.clear();
+
+        Suggestions oneCallShort = review.suggest(progress -> {}, reviews::add, all.used().calls() - 1);
+
+        Comparison comparison = oneCallShort.tried().getFirst().comparison();
+        assertThat(comparison.lost()).hasSizeLessThan(all.tried().getFirst().comparison().lost().size());
+        assertThat(comparison.shakier()).isNotEmpty();
+        assertThat(oneCallShort.notChecked()).anyMatch(missing -> missing.startsWith("Stopped at the limit"));
+    }
+
+    @Test
+    void aTopicThatGoesToAManagerMovesAlongToThoseBelow() {
+        billing = person("Billing", "invoices");
+        cloud = person("Cloud", "outages, backups, late payments");
+        written.put("Support", List.of("Are refunds on the roadmap?", "Can I see late refunds?"));
+        suggested.add(suggestion(1, "refunds", "Tech", edit("Support", "answers", "refunds, ", ""), edit("Head", "answers", "refunds, ", ""),
+                edit("Tech", "answers", "", "refunds")));
+
+        Suggestions.Tried tried = suggest().tried().getFirst();
+
+        assertThat(tried.moved()).as("Tech passes it on to Cloud").contains("Can I see late refunds?");
+        assertThat(tried.comparison().lost()).isEmpty();
+    }
+
+    @Test
+    void twoThatChangeTheSameWordsAreNotTestedTogether() {
+        suggested.add(suggestion(1, "refunds", "Billing", edit("Support", "answers", "refunds", "vouchers")));
+        suggested.add(suggestion(1, "other refunds", "Billing", edit("Support", "answers", "refunds, ", "")));
+
+        Suggestions suggestions = suggest();
+
+        assertThat(suggestions.together()).isEmpty();
+        assertThat(suggestions.conflicting()).extracting(Suggestion::topic).containsExactly("other refunds");
+    }
+
     // ------------------------------------------------------------------ the org and the scripted model
 
     private Suggestions suggest() {

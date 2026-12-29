@@ -8,12 +8,13 @@ import java.util.Optional;
  * Changes for what a review found, each with its test (ADR-0029).
  *
  * @param together   how all of them do that aren't worse, if there are several
+ * @param conflicting offered as well, but they change the same words as a better one
  * @param without    the findings that other words could fix, but for which there is no suggestion
  * @param notChecked what is missing from the tests, in words
  * @param used       what the review and the suggestions took
  */
-public record Suggestions(List<Tried> tried, Optional<Together> together, List<Integer> without,
-        List<String> notChecked, Usage used) {
+public record Suggestions(List<Tried> tried, Optional<Together> together, List<Suggestion> conflicting,
+        List<Integer> without, List<String> notChecked, Usage used) {
 
     /** @param moved questions that go to the topic's new owner now, as the suggestion says; they don't count */
     public record Tried(Suggestion suggestion, List<Change> changes, Comparison comparison, List<String> moved) {}

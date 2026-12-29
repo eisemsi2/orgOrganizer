@@ -116,6 +116,15 @@ class OrgFileEditorTest {
     }
 
     @Test
+    void aFileWithBothKindsOfLineBreaksKeepsItsComments() {
+        String mixed = "company: A\r\npeople:\n  m: { name: M, email: m@a.test }\norg:\n  title: CEO\n  held by: m\n  answers: all\n"
+                + "  leaves to others: prices\n# Ask Mia before you change this.\n# Really.\n";
+
+        assertThat(change(mixed, "CEO", charter -> new Charter("all", Optional.empty(), Optional.empty())))
+                .isEqualTo(mixed.replace("  leaves to others: prices\n", ""));
+    }
+
+    @Test
     void theOldTextIsReturnedWhenNothingChanges() {
         assertThat(change(FILE, "Support", charter -> charter)).isEqualTo(FILE);
     }

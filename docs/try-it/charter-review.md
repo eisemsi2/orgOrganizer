@@ -2,7 +2,7 @@
 
 Hands-on check of [ADR-0028](../adr/0028-charter-review.md) and [ADR-0029](../adr/0029-charter-suggestions.md). You review an org with
 five planted problems, let OrgAsk suggest and test changes, pick some, and fix the rest yourself. Nobody else is asked. About 15
-minutes and 30 cents.
+minutes and 35 cents.
 
 ## 0. What you need
 

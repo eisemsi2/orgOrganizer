@@ -39,18 +39,18 @@ repeated: its answer counts for both. That saves money, and chance can't look li
 **5. Better, worse or can't tell.**
 - **Worse:** a question that always reached its position never does after the change, also not when it's asked five more times.
   Or an agent's charter lost an answer in the same way. Or the questions got worse on average, beyond chance.
-- **Better:** not worse, and the questions about the topic improved beyond chance. That needs at least four of them.
+- **Better:** not worse, and the questions about the topic improved beyond chance.
 - **Can't tell:** everything else.
 
-"Beyond chance" is a bootstrap over the questions (4,000 draws). "Worse" needs 97.5% of the draws, "better" 99.5%: wrong praise is
-the bigger mistake. Every question that got worse is named, even if the change is better on the whole.
+"Beyond chance" is a bootstrap over at least four questions (4,000 draws). "Worse" needs 97.5% of the draws, "better" 99.5%: wrong
+praise is the bigger mistake. If the limit comes first, or questions are missing, a change is never called better. Every question that got worse is named, even if the change is better on the whole.
 
 A decision takes its questions along. If returns now belong to Billing, a question about returns that Support used to get isn't
 lost. The model has to say twice that such a question is about the topic, and it's shown as "Now goes to Billing, as this change
 says".
 
-**6. What isn't offered.** A worse change, and one that improved none of the questions about its topic. Both are shown with the
-reason. All others are also tested together, because two good changes can disturb each other. If two of them change the same
+**6. What isn't offered.** A worse change, one that improved none of the questions about its topic, and one that wasn't tested
+because the limit came first. They are shown with the reason. All others are also tested together, because two good changes can disturb each other. If two of them change the same
 words, the better one goes first and the other one says that it can't be combined.
 
 **7. Only what the person picks goes into the file.** Comments, order and layout stay: only the changed values are replaced. The

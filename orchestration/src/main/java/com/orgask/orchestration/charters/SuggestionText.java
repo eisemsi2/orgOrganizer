@@ -25,7 +25,8 @@ public final class SuggestionText {
     public static String of(Suggestions suggestions, String model) {
         List<Tried> offered = those(suggestions, Comparison::offered);
         List<Tried> worse = those(suggestions, comparison -> comparison.verdict() == Verdict.WORSE);
-        List<Tried> useless = those(suggestions, comparison -> comparison.verdict() != Verdict.WORSE && !comparison.offered());
+        List<Tried> useless = those(suggestions, comparison -> comparison.verdict() != Verdict.WORSE && comparison.tested() && !comparison.offered());
+        List<Tried> untested = those(suggestions, comparison -> comparison.verdict() != Verdict.WORSE && !comparison.tested());
         StringBuilder text = new StringBuilder();
         if (offered.isEmpty()) {
             text.append(suggestions.tried().isEmpty() ? "No change to suggest: what is left to look at needs somebody who knows the company.\n"
@@ -36,11 +37,10 @@ public final class SuggestionText {
         }
         for (int i = 0; i < offered.size(); i++) {
             Tried tried = offered.get(i);
-            boolean alone = suggestions.together().isPresent() && !suggestions.together().get().suggestions().contains(tried.suggestion());
             text.append("\n%d. %s%s".formatted(i + 1, headline(tried), changes(tried)))
                     .append("   ").append(verdict(tried.comparison().verdict())).append(": ").append(aboutTheTopic(tried)).append('\n')
                     .append(gotWorse(tried.comparison()))
-                    .append(alone ? "     Can't be combined with those above: it changes the same words.\n" : "");
+                    .append(suggestions.conflicting().contains(tried.suggestion()) ? "     Can't be combined with those above: it changes the same words.\n" : "");
             if (!tried.moved().isEmpty()) {
                 text.append("     Now goes to %s, as this change says:\n".formatted(tried.suggestion().owner())).append(quoted(tried.moved()));
             }
@@ -54,6 +54,10 @@ public final class SuggestionText {
             text.append("\nTried, but it improved nothing:\n");
             useless.forEach(tried -> text.append("\n   ").append(headline(tried)).append(changes(tried))
                     .append("     ").append(aboutTheTopic(tried)).append('\n'));
+        }
+        if (!untested.isEmpty()) {
+            text.append("\nNot tested, so not offered:\n");
+            untested.forEach(tried -> text.append("\n   ").append(headline(tried)).append(changes(tried)));
         }
         if (!suggestions.without().isEmpty()) {
             text.append("\nFor finding%s %s it has no suggestion.\n".formatted(suggestions.without().size() == 1 ? "" : "s",

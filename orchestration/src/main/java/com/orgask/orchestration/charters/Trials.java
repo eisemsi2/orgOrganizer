@@ -50,8 +50,12 @@ final class Trials {
         }
     }
 
-    /** Several suggestions at once if they're tested together. */
-    private record Trial(List<Suggestion> suggestions, Chart after, List<Case> cases, List<String> moved) {
+    /**
+     * Several suggestions at once if they're tested together.
+     *
+     * @param allWritten whether the model wrote every kind of question for it
+     */
+    private record Trial(List<Suggestion> suggestions, Chart after, List<Case> cases, List<String> moved, boolean allWritten) {
 
         Set<String> titles() {
             Set<String> titles = new HashSet<>();
@@ -64,14 +68,14 @@ final class Trials {
     Suggestions suggest(Review review, Collection<Asked> asked) {
         List<Suggester.Problem> problems = Suggester.problems(review, chart);
         if (problems.isEmpty()) {
-            return new Suggestions(List.of(), Optional.empty(), List.of(), List.of(), work.used());
+            return new Suggestions(List.of(), Optional.empty(), List.of(), List.of(), List.of(), work.used());
         }
         progress.accept("Looking for changes that would fix %d of the findings".formatted(
                 problems.stream().map(Suggester.Problem::number).distinct().count()));
         List<Suggestion> suggestions = work.attempt("What to change",
                 () -> work.suggester.suggestionsFor(problems, chart)).orElse(List.of());
         if (suggestions.isEmpty()) {
-            return new Suggestions(List.of(), Optional.empty(), without(problems, suggestions), work.notChecked(), work.used());
+            return new Suggestions(List.of(), Optional.empty(), List.of(), without(problems, suggestions), work.notChecked(), work.used());
         }
         progress.accept("Testing %d change%s on new questions".formatted(suggestions.size(), suggestions.size() == 1 ? "" : "s"));
         Set<String> seen = new HashSet<>();
@@ -82,8 +86,14 @@ final class Trials {
 
         List<Suggestions.Tried> tried = IntStream.range(0, trials.size()).mapToObj(i -> new Suggestions.Tried(suggestions.get(i),
                 changes(trials.get(i)), comparisons.get(i), List.copyOf(trials.get(i).moved()))).toList();
-        Optional<Suggestions.Together> together = together(trials, comparisons);
-        return new Suggestions(tried, together, without(problems, suggestions), work.notChecked(), work.used());
+        List<Trial> offered = IntStream.range(0, trials.size()).boxed()
+                .filter(i -> comparisons.get(i).offered())
+                .sorted(Comparator.comparing(i -> comparisons.get(i).verdict()))   // as they're listed: the first one wins
+                .map(trials::get).toList();
+        List<Suggestion> fitting = Suggestion.fitting(chart.top(), offered.stream().map(trial -> trial.suggestions().getFirst()).toList());
+        List<Suggestion> conflicting = offered.stream().map(trial -> trial.suggestions().getFirst())
+                .filter(suggestion -> !fitting.contains(suggestion)).toList();
+        return new Suggestions(tried, together(offered, fitting), conflicting, without(problems, suggestions), work.notChecked(), work.used());
     }
 
     private static List<Integer> without(List<Suggester.Problem> problems, List<Suggestion> suggestions) {
@@ -116,7 +126,9 @@ final class Trials {
         for (int i = 0; i < suggestions.size(); i++) {
             Set<String> taken = new HashSet<>(seen);
             List<Case> cases = new ArrayList<>();
-            Trial trial = new Trial(List.of(suggestions.get(i)), afters.get(i), cases, new ArrayList<>());
+            int number = i;
+            Trial trial = new Trial(List.of(suggestions.get(i)), afters.get(i), cases, new ArrayList<>(), IntStream.range(0, wanted.size())
+                    .allMatch(j -> wanted.get(j).trial() != number || written.get(j).isPresent()));
             for (Asked other : others) {
                 if (other.runs().stream().anyMatch(trip -> chart.read(trip, trial.titles()))) {
                     cases.add(new Case(other, false));
@@ -173,9 +185,31 @@ final class Trials {
                 cases.put(score, one);
                 scores.add(score);
             }
-            return Comparison.of(scores, score -> cases.get(score).after().timesReached(chart) > 0,
-                    score -> cases.get(score).answersAfter().contains(true));
+            Comparison comparison = Comparison.of(scores, score -> !lost(cases.get(score)), score -> !gone(cases.get(score)));
+            return trial.allWritten() && !work.atLimit() && trial.cases().stream().noneMatch(one -> openQuestion(trial, one))
+                    ? comparison : comparison.unfinished();
         }).toList();
+    }
+
+    /** Only if it really was asked again, and never arrived. */
+    private boolean lost(Case one) {
+        return askedAgain(one) && one.after().timesReached(chart) == 0;
+    }
+
+    private static boolean gone(Case one) {
+        return one.answersAfter().size() == RUNS + AGAIN && !one.answersAfter().contains(true);
+    }
+
+    private static boolean askedAgain(Case one) {
+        return one.after().byRun().size() == RUNS + AGAIN;
+    }
+
+    /** It looks lost, but some of the answers that would show it are missing. */
+    private boolean openQuestion(Trial trial, Case one) {
+        Score score = score(trial, one);
+        return Comparison.looksLost(score.right()) && !askedAgain(one) && one.after().timesReached(chart) == 0
+                || score.answered().filter(Comparison::looksLost).isPresent() && one.answersAfter().size() < RUNS + AGAIN
+                        && !one.answersAfter().contains(true);
     }
 
     private Score score(Trial trial, Case one) {
@@ -232,7 +266,7 @@ final class Trials {
                 if (!one.topic() && (score.right().after() < score.right().before() || score.only().after() < score.only().before())) {
                     List<Suggestion> to = trial.suggestions().stream().filter(suggestion ->
                             !suggestion.owner().equals(one.before().owner().title()) && one.after().runs().stream()
-                                    .anyMatch(trip -> trip.ends().contains(suggestion.owner()))).toList();
+                                    .anyMatch(trip -> trip.ends().stream().anyMatch(end -> chart.inBranch(end, suggestion.owner())))).toList();
                     if (!to.isEmpty()) {
                         candidates.add(new Moved(trial, one, to));
                     }
@@ -253,24 +287,19 @@ final class Trials {
 
     // ------------------------------------------------------------------ all of them together
 
-    private Optional<Suggestions.Together> together(List<Trial> trials, List<Comparison> comparisons) {
-        List<Trial> good = IntStream.range(0, trials.size()).boxed()
-                .filter(i -> comparisons.get(i).offered())
-                .sorted(Comparator.comparing(i -> comparisons.get(i).verdict()))   // as they're offered: the first one wins
-                .map(trials::get).toList();
-        List<Suggestion> fitting = Suggestion.fitting(chart.top(), good.stream().map(trial -> trial.suggestions().getFirst()).toList());
+    private Optional<Suggestions.Together> together(List<Trial> offered, List<Suggestion> fitting) {
         if (fitting.size() < 2) {
             return Optional.empty();
         }
         progress.accept("Testing %d of them together".formatted(fitting.size()));
         Map<String, Case> cases = new LinkedHashMap<>();
-        for (Trial trial : good) {
-            if (fitting.containsAll(trial.suggestions())) {
-                trial.cases().forEach(one -> cases.merge(one.before().question(), new Case(one.before(), one.topic()),
-                        (known, other) -> known.topic() ? known : other));
-            }
+        List<Trial> parts = offered.stream().filter(trial -> fitting.containsAll(trial.suggestions())).toList();
+        for (Trial trial : parts) {
+            trial.cases().forEach(one -> cases.merge(one.before().question(), new Case(one.before(), one.topic()),
+                    (known, other) -> known.topic() ? known : other));
         }
-        Trial all = new Trial(fitting, after(fitting), new ArrayList<>(cases.values()), new ArrayList<>());
+        Trial all = new Trial(fitting, after(fitting), new ArrayList<>(cases.values()), new ArrayList<>(),
+                parts.stream().allMatch(Trial::allWritten));
         return Optional.of(new Suggestions.Together(fitting, run(List.of(all)).getFirst()));
     }
 

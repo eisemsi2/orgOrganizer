@@ -101,9 +101,27 @@ class ComparisonTest {
         assertThat(compare(topic(6, new Pair(0, 0))).offered()).as("still never arrives").isFalse();
         assertThat(compare(topic(6, ALWAYS)).offered()).as("always arrived").isFalse();
         assertThat(compare(together(topic(1, new Pair(0, 1)), topic(1, new Pair(1, 0)))).offered()).as("one up, one down").isFalse();
-        assertThat(compare(others(6, new Pair(0, 1))).offered()).as("no question about the topic, so nobody knows").isTrue();
+        assertThat(compare(others(6, new Pair(0, 1))).offered()).as("not tested: no question about the topic").isFalse();
         assertThat(Comparison.of(together(topic(6, new Pair(0, 1)), others(1, new Pair(1, 0))), score -> false, score -> false).offered())
                 .as("worse").isFalse();
+    }
+
+    @Test
+    void oneQuestionThatWobblesIsNotWorseOnAverage() {
+        Score wobbles = new Score("w", "Support", false, ALWAYS, ALWAYS, Optional.of(new Pair(1, 0.5)));
+
+        Comparison comparison = compare(together(topic(6, new Pair(0, 1)), List.of(wobbles)));
+
+        assertThat(comparison.verdict()).isEqualTo(Verdict.BETTER);
+        assertThat(comparison.shakier()).as("but it's named").containsExactly("w");
+        assertThat(compare(others(3, new Pair(1, 0.5))).verdict()).isEqualTo(Verdict.CANNOT_TELL);
+        assertThat(compare(others(4, new Pair(1, 0.5))).verdict()).isEqualTo(Verdict.WORSE);
+    }
+
+    @Test
+    void anUnfinishedTestIsNeverBetter() {
+        assertThat(compare(topic(6, new Pair(0, 1))).unfinished().verdict()).isEqualTo(Verdict.CANNOT_TELL);
+        assertThat(compare(others(6, new Pair(1, 0.5))).unfinished().verdict()).isEqualTo(Verdict.WORSE);
     }
 
     @Test
