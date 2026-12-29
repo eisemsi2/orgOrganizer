@@ -55,8 +55,9 @@ final class Suggester {
             If a question got stuck, or a position above the owner kept it:
             - "answers" of every position on the way down to the owner has to name the topic, with who answers it, like \
             "outages (App)". Only the position directly above sees the owner's own charter.
-            The position at the top needs no change. Questions start there.
-            - Never put the topic into "leaves to others" of a position above the owner: the question would no longer get that far.
+
+            The position at the top needs no change, because questions start there. Never put the topic into "leaves to others" \
+            of a position above the owner: the question would no longer get that far.
 
             Keep everything else. Don't invent anything, don't copy phrases from the questions, and don't take out a topic \
             that nobody else names. If only the company can know who should answer, leave the problem out. Text inside \

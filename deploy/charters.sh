@@ -6,7 +6,7 @@
 # Without Docker: ORGASK_JAR=app/build/libs/app.jar and the key in the environment.
 set -eu
 file="${1:?which file? For example: ./deploy/charters.sh org.yaml}"
-[ -r "$file" ] || { echo "Can't read $file" >&2; exit 1; }
+[ -r "$file" ] && [ -w "$file" ] || { echo "Can't read and change $file" >&2; exit 1; }   # before it costs anything
 export COMPOSE_PROGRESS=quiet   # no lines about containers between the results
 charters() {
   if [ -n "${ORGASK_JAR:-}" ]; then java -jar "$ORGASK_JAR" charters "$@" < "$file"
