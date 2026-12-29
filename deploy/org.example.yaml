@@ -16,7 +16,8 @@ model:
   routing: muse-ember-1.1
 
 # A charter has three parts: what the position answers, what it leaves to others, and what it knows. Agents know nothing
-# else, and they repeat it to whoever asks. To rename a position, change its title and add  formerly: <old title>
+# else, and they repeat it to whoever asks. Leave the charters out, and ./deploy/charters.sh org.yaml asks you for one line per
+# position and writes them. To rename a position, change its title and add  formerly: <old title>
 org:
   title: CEO
   held by: maya
