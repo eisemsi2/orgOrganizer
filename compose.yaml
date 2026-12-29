@@ -83,8 +83,9 @@ services:
       BIND_ON_IP: 0.0.0.0
       # Can't be changed after the first start.
       NUM_HISTORY_SHARDS: "512"
-      # Otherwise it asks version-info.temporal.io once a day.
-      TEMPORAL_VERSION_CHECK_DISABLED: "1"
+      DYNAMIC_CONFIG_FILE_PATH: /deploy/temporal-config.yaml
+    volumes:
+      - ./deploy/temporal-config.yaml:/deploy/temporal-config.yaml:ro
     networks: [inside]
     restart: unless-stopped
     stop_grace_period: 30s
