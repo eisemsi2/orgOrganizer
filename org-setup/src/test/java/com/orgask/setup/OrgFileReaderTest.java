@@ -51,8 +51,8 @@ class OrgFileReaderTest {
         assertThat(engineering.holder()).contains("priya@acme.test");
         assertThat(engineering.answeredBy()).isEqualTo(AnsweredBy.PERSON);
         Position bot = engineering.reports().get(1);
-        assertThat(bot.holder()).isEmpty();
-        assertThat(bot.answeredBy()).isEqualTo(AnsweredBy.AGENT);
+        assertThat(bot.holder()).contains("priya@acme.test");
+        assertThat(bot.answeredBy()).as("people copy this: a person approves").isEqualTo(AnsweredBy.AGENT_AND_PERSON);
         assertThat(engineering.charter().summary()).isEqualTo("""
                 delivery, architecture, on-call, hiring engineers
                 Leaves to others: budget (CEO), prices (VP Sales)""");

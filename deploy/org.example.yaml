@@ -35,8 +35,10 @@ org:
           held by: carol
           answers: the web app, accessibility, browser support
 
+        # The agent drafts, and Priya approves or corrects it. With "answered by: agent" nobody checks: it answers at once.
         - title: Backend on-call
-          answered by: agent
+          held by: priya
+          answered by: agent and person
           answers: outages, who is on call, the status of the payment API
           knows: |
             Primary this week is Alice, secondary is Bob.

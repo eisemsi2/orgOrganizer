@@ -58,7 +58,7 @@ class OrgSetupIT {
                 "CEO > VP Sales | sam@acme.test | human0",
                 "CEO > VP Engineering | priya@acme.test | human0",
                 "VP Engineering > Frontend lead | carol@acme.test | human0",
-                "VP Engineering > Backend on-call | nobody | agent4");
+                "VP Engineering > Backend on-call | priya@acme.test | hybrid2");
         assertThat(rows("select base_url || ' ' || secret_ref || ' ' || default_model || ' ' || router_model || ' ' "
                 + "|| api_style from llm_providers")).containsExactly(
                 "https://api.meta.ai/v1 env:MODEL_API_KEY muse-spark-1.3 muse-ember-1.1 openai_compatible");
@@ -261,7 +261,7 @@ class OrgSetupIT {
         apply(example);
 
         assertThat(rows("select action || ' ' || count(*) from audit_events group by action order by action")).containsExactly(
-                "charter.changed 5", "holder.changed 4", "model.changed 1", "node.answered_by 1",
+                "charter.changed 5", "holder.changed 5", "model.changed 1", "node.answered_by 1",
                 "node.created 5", "user.created 4");
         assertThat(rows("select distinct details::text from audit_events")).allSatisfy(details ->
                 assertThat(details).contains("org_file").doesNotContain("acme.test").doesNotContain("Carol").doesNotContain("outages"));
@@ -373,14 +373,13 @@ class OrgSetupIT {
 
     @Test
     void anAutonomyLevelThatTheWordsDoNotMeanIsAChange() {
-        String file = example.replace("answered by: agent", "answered by: agent and person\n          held by: carol");
-        apply(file);
+        apply(example);
         assertThat(rows("select kind || autonomy_level from node_bindings")).containsExactly("hybrid2");
         transactions.runInTenant(tenant(), tx -> tx.sql("update node_bindings set autonomy_level = 0").update());
 
-        assertThat(setup.preview(file).text()).contains(
+        assertThat(setup.preview(example).text()).contains(
                 "~ Backend on-call is now answered by agent and person (before: agent and person at autonomy level 0)");
-        apply(file);
+        apply(example);
 
         assertThat(rows("select kind || autonomy_level from node_bindings")).containsExactly("hybrid2");
     }
