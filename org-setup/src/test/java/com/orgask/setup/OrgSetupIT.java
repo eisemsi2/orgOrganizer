@@ -300,7 +300,7 @@ class OrgSetupIT {
 
         String id = empty.inTenant(TenantId.generate(), tx -> tx.sql("select id::text from tenants").query(String.class).single());
         assertThat(preview.text()).contains("+ the company " + company);
-        assertThat(result).contains("ORGASK_SLACK_TENANT_ID=" + id);
+        assertThat(result).contains("If Slack is on, /orgask works now").doesNotContain(id);
         List<String> actions = empty.inTenant(TenantId.of(id), tx -> tx.sql(
                 "select action from audit_events where action like 'company.%'").query(String.class).list());
         assertThat(actions).containsExactly("company.created");

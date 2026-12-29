@@ -48,6 +48,17 @@ external users in Slack Connect channels. Finding the tenant from a workspace go
 company runs several workspaces (Slack Enterprise Grid) or one installation serves several companies (see open
 question Q15).
 
+*Amendment 2026-12-29 (#43, Proposed): both ids are found, and nobody has to look them up.*
+- **Workspace:** at startup, OrgAsk asks Slack which workspace the bot token belongs to (`auth.test`). `workspace-id` is
+  optional. If it's set and names another workspace, startup stops, because one of the two is a mistake.
+- **Company:** without `tenant-id`, it's the only company in the database. It's read at every request, so Slack works as soon
+  as the org file is applied, without a restart. Until then OrgAsk runs, the log says what to do, and `/orgask` answers that
+  it doesn't know the company yet.
+- **Several companies:** startup stops and asks for `ORGASK_SLACK_TENANT_ID`, listing the companies with their ids in the log.
+  If a second company appears while OrgAsk runs, Slack requests fail until the id is set. It's never guessed: the wrong
+  company would mean the wrong people reading answers.
+- **Startup now needs Slack to answer one more call.** It already needed Slack before, to open the Socket Mode connection.
+
 Slack app permissions, from the manifest we ship (`slack/manifest.yaml`): `chat:write`, `commands`, `im:write`,
 `users:read`, `users:read.email`. The App Home messages tab is on and read-only: the bot's DMs show there, and people
 can't type replies that would go nowhere.
@@ -153,8 +164,12 @@ Setup and trust
 1. **Given** `orgask.slack.enabled` is not set, **then** the app starts without any Slack settings and behaves as
    today: notices go to the log, and no case posts anything.
 2. **Given** Slack is enabled and a token's environment variable is missing, **then** startup fails with a message
-   naming the variable, never a token value.
-3. **Given** a payload whose team id is not the configured workspace, **then** it is ignored: no lookup, no case, no
+   naming the variable, never a token value. *(#43)* A token that Slack refuses stops startup too, and so does a
+   `workspace-id` that isn't the token's.
+   - **Given** no `workspace-id` and no `tenant-id`, **then** Slack works with the token's workspace and the only company.
+     **Given** no company yet, **then** `/orgask` says so, and works once the org is loaded, without a restart. **Given**
+     several companies, **then** startup stops and asks for the id.
+3. **Given** a payload whose team id is not the installation's workspace, **then** it is ignored: no lookup, no case, no
    reply.
 4. **Given** a Slack user's first request, a full member whose email matches one active OrgAsk user, **then** a
    `chat_identities` row links them, and their next request uses the link without asking Slack again.

@@ -37,12 +37,6 @@ Time: about 30 minutes, most of it creating the Slack app once.
    export SLACK_APP_TOKEN=xapp-...
    ```
 
-6. Find your workspace id, the Slack "team id", which starts with `T`:
-
-   ```bash
-   curl -s -H "Authorization: Bearer $SLACK_BOT_TOKEN" https://slack.com/api/auth.test | jq -r .team_id
-   ```
-
 ## 2. Make the OrgAsk emails match your Slack emails
 
 OrgAsk links a Slack member to the OrgAsk user who has **the same email**. The link is made only for full members,
@@ -56,16 +50,16 @@ update users set email = 'you+carol@example.com' where id = '01900000-0000-7000-
 
 ## 3. Start OrgAsk with Slack on
 
-Start it the same way as before, with four more settings:
+Start it the same way as before, with one more setting next to the two tokens:
 
 ```bash
 export ORGASK_SLACK_ENABLED=true
-export ORGASK_SLACK_WORKSPACE_ID=T...                                  # from step 1.6
-export ORGASK_SLACK_TENANT_ID=01900000-0000-7000-8000-000000000001     # Acme
 ./gradlew :app:bootRun
 ```
 
-- **What to expect:** the log shows Bolt connecting in Socket Mode.
+- **What to expect:** the log shows Bolt connecting in Socket Mode. OrgAsk asks Slack which workspace the token belongs to,
+  and uses the only company in the database.
+- **If your database has more than one company,** startup stops and lists them. Set `ORGASK_SLACK_TENANT_ID` to the right one.
 - **If a token is missing:** startup stops with a message naming the setting and the variable, for example
   `orgask.slack.app-token-ref: secret reference 'env:SLACK_APP_TOKEN' names an environment variable that is not set`.
   The message never contains a token.

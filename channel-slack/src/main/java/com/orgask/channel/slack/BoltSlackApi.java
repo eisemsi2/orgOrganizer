@@ -40,6 +40,12 @@ public final class BoltSlackApi implements SlackApi {
     }
 
     @Override
+    public SlackWorkspace workspace() {
+        var response = send("auth.test", () -> client.authTest(r -> r), null);
+        return new SlackWorkspace(response.getTeamId(), response.getTeam());
+    }
+
+    @Override
     public Optional<SlackUser> user(String userId) {
         var response = send("users.info", () -> client.usersInfo(r -> r.user(userId)), "user_not_found");
         return Optional.ofNullable(response).map(r -> member(r.getUser()));
