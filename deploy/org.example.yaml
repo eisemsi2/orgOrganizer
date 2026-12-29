@@ -1,0 +1,43 @@
+# Your org in one file. Copy it, change it, then run ./deploy/org.sh org.yaml: it shows what will change and asks first.
+# People and positions that aren't in the file (any more) are removed; their history stays.
+company: Acme
+
+people:
+  maya:  { name: Maya,  email: maya@acme.test, admin: true }
+  sam:   { name: Sam,   email: sam@acme.test }
+  priya: { name: Priya, email: priya@acme.test }
+  carol: { name: Carol, email: carol@acme.test }
+
+# Agents answer with one model, and another one chooses whom to ask. The key itself goes into .env, never in here.
+model:
+  url: https://api.meta.ai/v1
+  key: env:MODEL_API_KEY
+  agents: muse-spark-1.3
+  routing: muse-ember-1.1
+
+# A charter has three parts: what the position answers, what it leaves to others, and what it knows. Agents know nothing
+# else, and they repeat it to whoever asks. To rename a position, change its title and add  formerly: <old title>
+org:
+  title: CEO
+  held by: maya
+  answers: strategy, launches, budget
+  reports:
+    - title: VP Sales
+      held by: sam
+      answers: customers, contracts, prices, sales forecasts
+
+    - title: VP Engineering
+      held by: priya
+      answers: delivery, architecture, on-call, hiring engineers
+      leaves to others: budget (CEO), prices (VP Sales)
+      reports:
+        - title: Frontend lead
+          held by: carol
+          answers: the web app, accessibility, browser support
+
+        - title: Backend on-call
+          answered by: agent
+          answers: outages, who is on call, the status of the payment API
+          knows: |
+            Primary this week is Alice, secondary is Bob.
+            The payment API is up. The last outage was on 3 December and took 20 minutes.
