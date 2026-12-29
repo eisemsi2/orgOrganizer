@@ -18,6 +18,7 @@
 - [x] The org from one YAML file ([ADR-0027](adr/0027-org-from-one-file.md)); try it: [guide](try-it/org-file.md)
 - [x] Charter review: finds overlapping, vague and contradicting charters before anyone asks ([ADR-0028](adr/0028-charter-review.md)); try it: [guide](try-it/charter-review.md)
 - [x] Charter changes: suggests small edits, tests each one, and writes what you pick into the org file ([ADR-0029](adr/0029-charter-suggestions.md))
+- [x] First charters: asks for one line per position and writes the charters from it ([ADR-0030](adr/0030-charters-from-one-line.md)); try it: [guide](try-it/first-charters.md)
 - [ ] Spikes: Slack Bolt interactive approval (L1/L2 draft-and-approve)
 
 ## Phase 1: MVP (P0 requirements)
