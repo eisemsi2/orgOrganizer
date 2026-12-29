@@ -58,12 +58,6 @@ public record RoutingContext(
                 asker, known);
     }
 
-    /** The same context without candidates: the node must handle the question itself. */
-    public RoutingContext withoutCandidates() {
-        return new RoutingContext(question, originalQuestion, node, binding, holder, List.of(), depth, maxDepth, maxFanOut,
-                asker, charters);
-    }
-
     /**
      * What the asker is told when the fan-out limit left reports out (ADR-0024 §3b). Whether those mattered isn't known: a
      * model that is told the limit chooses that many and doesn't mention the rest.

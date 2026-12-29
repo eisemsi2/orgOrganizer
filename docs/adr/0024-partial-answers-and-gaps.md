@@ -131,8 +131,9 @@ looked complete.
 - **Accepted cost:** if exactly 8 of 12 really were enough, the answer is partial without need.
 - **A report that authorization refuses is hidden from the asker** *(decided by the user 2026-12-29, Q20)*. Routers see only
   the reports a node may ask, so neither the routing reason, nor a model's wording, nor a gap can mention another one. The
-  audit log lists the refused ones (`task.routed`, `refused`). Until then the reason ended with "1 refused by
-  authorization", which the asker could read over REST.
+  audit log lists the refused ones (`task.routed`, `refused`). If a report is taken away while a model decides, routing
+  starts over, because the model's reason may be about that report. Until then the reason ended with "1 refused by
+  authorization", which the asker could read over REST. Cases routed before this change keep that text.
 
 ### 3c. Not built: asking further reports when the first ones can't answer (*measured 2026-12-29, #48, Proposed*)
 

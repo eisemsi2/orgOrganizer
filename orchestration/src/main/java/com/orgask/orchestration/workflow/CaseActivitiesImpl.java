@@ -68,6 +68,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.ConcurrentModificationException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -141,36 +142,23 @@ public final class CaseActivitiesImpl implements CaseActivities {
         Predicate<UUID> mayAsk = report -> authorizer.check(ObjectRef.of("node", report), "accept_task_from",
                 SubjectRef.node(prepared.task().assigneeNode()), Consistency.fullyConsistent());
         RoutingContext context = prepared.context().askable(mayAsk);
-        List<UUID> refused = new ArrayList<>(prepared.context().candidates().stream().map(GraphNode::id).toList());
-        context.candidates().forEach(candidate -> refused.remove(candidate.id()));
-        Router router = routers.forProvider(prepared.routerProvider());
-        Routed routed = router.route(context);
-        RoutingDecision decision = routed.decision();
-        Optional<String> leftOut = Optional.empty();
-        if (decision instanceof RoutingDecision.Delegate delegate) {
-            // Again for every chosen one: access may have changed while a model was deciding.
-            List<RoutingDecision.Target> accepted = new ArrayList<>();
-            for (RoutingDecision.Target target : delegate.targets()) {
-                if (mayAsk.test(target.nodeId())) {
-                    accepted.add(target);
-                } else {
-                    refused.add(target.nodeId());
-                }
-            }
-            decision = accepted.isEmpty() ? router.route(context.withoutCandidates()).decision()
-                    : new RoutingDecision.Delegate(accepted, delegate.notAsked(), delegate.reason());
-            leftOut = accepted.isEmpty() ? Optional.empty() : context.leftOut(delegate.targets());
+        Routed routed = routers.forProvider(prepared.routerProvider()).route(context);
+        if (!context.askable(mayAsk).candidates().equals(context.candidates())) {
+            // A model can take a minute, and its choice and its reason may be about a report that was just taken away.
+            throw new ConcurrentModificationException("the reports this node may ask changed while routing; Temporal retries");
         }
+        Optional<String> leftOut = routed.decision() instanceof RoutingDecision.Delegate delegate
+                ? context.leftOut(delegate.targets()) : Optional.empty();
+        List<UUID> refused = prepared.context().candidates().stream()
+                .filter(candidate -> !context.candidates().contains(candidate)).map(GraphNode::id).toList();
 
         // 3. Store, unless a retry of this activity got there first.
-        Optional<String> notReached = leftOut;
-        Routed chosen = new Routed(decision, routed.router(), routed.model(), routed.usage());
         return transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
             if (task.routed()) {
                 return storedRoute(tx, task);
             }
-            return storeRoute(tx, tenant, task, input, chosen, notReached, refused);
+            return storeRoute(tx, tenant, task, input, routed, leftOut, refused);
         });
     }
 

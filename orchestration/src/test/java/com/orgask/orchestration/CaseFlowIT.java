@@ -2686,6 +2686,36 @@ class CaseFlowIT {
     }
 
     @Test
+    void aReportMovedAwayWhileTheModelDecidesStartsRoutingAgain() {   // the reason may be about that report
+        org.run(jdbc -> {
+            org.node(jdbc, "sales_east", "vp_sales", "zoe");
+            org.node(jdbc, "sales_ops", "vp_sales", "zoe");
+        });
+        syncAuthz();
+        useRouterModel("muse-ember-1.1");
+        routing = request -> {
+            if (!offers(request, "sales_ops")) {
+                return delegate(Map.of("sales_east", "Headcount in the east?"), "The east knows.");
+            }
+            org.run(jdbc -> jdbc.sql("update nodes set parent_id = ? where id = ?")
+                    .param(org.id("vp_eng")).param(org.id("sales_ops")).update());
+            syncAuthz();
+            return delegate(Map.of("sales_ops", "Headcount?", "sales_east", "Headcount in the east?"),
+                    "sales_ops plans the reorganisation.");
+        };
+
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("vp_sales"), "Headcount?",
+                new CaseLimits(1, 2, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        answer("zoe", "East: 6.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(cases.view(org.tenant(), org.user("maya"), caseId).tasks())
+                .extracting(t -> t.nodeTitle(), t -> t.routingReason())
+                .containsExactlyInAnyOrder(tuple("vp_sales", "LLM router: The east knows."),
+                        tuple("sales_east", "the node has no reports to ask; asks the node's holder"));
+    }
+
+    @Test
     void whenNoReportMayBeAskedTheReasonDoesNotSaySo() {
         org.run(jdbc -> org.node(jdbc, "sales_ops", "vp_sales", "zoe"));   // unknown to SpiceDB, and the only report there
         UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Headcount?", CaseLimits.defaults());
