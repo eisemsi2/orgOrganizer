@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Starts OrgAsk with Docker Compose, asks a question, restarts everything while it waits for a person, and answers it.
-# Needs Docker only. Uses its own project, volume, .env and port, so an installation on this machine isn't touched.
+# Needs Docker only. Uses its own project, volume, image, .env and port, so an installation on this machine isn't touched.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 WORK="$(mktemp -d)"
-export ORGASK_ENV_FILE="$WORK/env" ORGASK_DEV_PORT="${ORGASK_DEV_PORT:-18080}"
+export ORGASK_ENV_FILE="$WORK/env" ORGASK_DEV_PORT="${ORGASK_DEV_PORT:-18080}" ORGASK_IMAGE=orgask:selftest
 base() { docker compose -p orgask-selftest --env-file "$ORGASK_ENV_FILE" -f compose.yaml "$@"; }
 dev() { base -f compose.dev.yaml "$@"; }
 fail() { echo "FAIL  $1"; exit 1; }
@@ -17,6 +17,7 @@ finish() {
     dev logs --no-color --tail 60 || true
   fi
   dev down -v --remove-orphans >/dev/null 2>&1 || true
+  docker image rm "$ORGASK_IMAGE" >/dev/null 2>&1 || true
   rm -rf "$WORK"
   exit "$status"
 }
@@ -26,7 +27,9 @@ trap finish EXIT
 touch "$ORGASK_ENV_FILE"
 if out="$(base config 2>&1)"; then fail "starts without passwords"; fi
 case "$out" in *init-env.sh*) pass "without passwords it stops and names init-env.sh" ;; *) fail "unhelpful message: $out" ;; esac
+chmod 644 "$ORGASK_ENV_FILE"
 ./deploy/init-env.sh "$ORGASK_ENV_FILE" >/dev/null
+case "$(ls -l "$ORGASK_ENV_FILE")" in -rw-------*) pass "only the owner can read .env" ;; *) fail ".env is readable for others" ;; esac
 echo "ORGASK_TOOL_SELFTEST=reaches-the-app" >> "$ORGASK_ENV_FILE"
 echo "ORGASK_DEV_IDENTITY=true" >> "$ORGASK_ENV_FILE"   # must not turn the headers on
 
@@ -42,6 +45,8 @@ assert [n for n, s in c["services"].items() if "outside" in s.get("networks", {}
 P
 pass "no open port, no identity headers, only OrgAsk reaches the internet"
 
+# The README's way without Docker exports these two. OrgAsk must then use the same values as Postgres and SpiceDB.
+export ORGASK_DB_PASSWORD=set-in-the-shell ORGASK_SPICEDB_KEY=set-in-the-shell
 echo "Building and starting"
 dev up -d --build --wait --wait-timeout 300 --quiet-pull
 pass "everything is healthy"
@@ -52,6 +57,12 @@ sql() { dev exec -T postgres psql -X -q -At -v ON_ERROR_STOP=1 -U "$1" -d "$2"; 
 [ "$(echo "select rolpassword is null from pg_authid where rolname = 'postgres'" | sql postgres postgres)" = t ] \
   || fail "the superuser has a password"
 pass "no program is a database superuser"
+HEALTH="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["services"]["postgres"]["healthcheck"]["test"][1])' "$WORK/config.json")"
+dev exec -T postgres sh -c "$HEALTH" || fail "the health check fails on a finished setup"
+echo "alter role postgres password 'x'" | sql postgres postgres    # as if the first start had stopped before its last step
+if dev exec -T postgres sh -c "$HEALTH"; then fail "an interrupted first start looks healthy"; fi
+echo "alter role postgres password null" | sql postgres postgres
+pass "an interrupted first start doesn't look healthy"
 # The same command must work outside our network, or its failure inside would prove nothing.
 FETCH=(wget -q -T 5 -O /dev/null https://example.com)
 docker run --rm --entrypoint "" "$(docker inspect -f '{{.Config.Image}}' "$(dev ps -q temporal)")" "${FETCH[@]}" \
@@ -59,6 +70,7 @@ docker run --rm --entrypoint "" "$(docker inspect -f '{{.Config.Image}}' "$(dev 
 if dev exec -T temporal "${FETCH[@]}" 2>/dev/null; then fail "Temporal reaches the internet"; fi
 pass "Temporal has no way out"
 [ "$(dev exec -T orgask printenv ORGASK_TOOL_SELFTEST)" = reaches-the-app ] || fail "a key from .env doesn't reach OrgAsk"
+[ -z "$(dev exec -T orgask printenv SPICEDB_DB_PASSWORD TEMPORAL_DB_PASSWORD)" ] || fail "OrgAsk gets the others' passwords"
 [ "$(dev exec -T orgask id -u)" != 0 ] || fail "OrgAsk runs as root"
 pass "keys from .env reach OrgAsk, which doesn't run as root"
 

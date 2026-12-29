@@ -76,6 +76,7 @@ Add your own keys to `.env` under any name, for example `MODEL_API_KEY=…`, and
 - **No port is open**, and nobody can log in yet: people use Slack. To try the REST API on this machine, add `-f compose.yaml -f compose.dev.yaml` after `docker compose`. It trusts identity headers, so never use it for real data.
 - **Load your org** with SQL until there is a file for it (#42): `docker compose exec -T postgres psql -U orgask_app orgask < org.sql`.
 - **Stopping:** `docker compose down` keeps everything, also questions that wait for a person. `docker compose down -v` deletes everything.
+- **If Postgres stays unhealthy on the very first start**, that start was interrupted. Run `docker compose down -v` and start again.
 - **`.env` holds the passwords.** Keep a copy with your backups.
 
 ### Running the app

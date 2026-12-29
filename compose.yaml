@@ -24,8 +24,13 @@ services:
     restart: unless-stopped
     stop_grace_period: 1m
     healthcheck:
-      # Over TCP: while postgres-init.sh runs, the server only listens on its socket.
-      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"]
+      # Over TCP, because the server only listens on its socket while postgres-init.sh runs. And the script's last step
+      # must be done: Postgres never repeats a first start that was interrupted, so it would only look healthy.
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -q -h 127.0.0.1 -U postgres &&
+          psql -X -At -U postgres -d orgask -c "select rolpassword is null from pg_authid where rolname = 'postgres'" | grep -qx t
       interval: 3s
       timeout: 3s
       retries: 40
@@ -111,13 +116,18 @@ services:
 
   orgask:
     build: .
-    image: orgask:local
-    # Everything in .env reaches OrgAsk, because the names of your keys are up to you (env:NAME). So nothing in .env
-    # may be stronger than what OrgAsk has anyway; see postgres-init.sh about the superuser.
+    image: ${ORGASK_IMAGE:-orgask:local}
+    # All of .env reaches OrgAsk, because the names of your keys are up to you (env:NAME).
     env_file: ["${ORGASK_ENV_FILE:-.env}"]
     environment:
       ORGASK_DB_URL: jdbc:postgresql://postgres:5432/orgask
       ORGASK_DB_USER: orgask_app
+      # Named here too, so that OrgAsk gets the same value as Postgres and SpiceDB if your shell sets another one.
+      ORGASK_DB_PASSWORD: ${ORGASK_DB_PASSWORD:?run ./deploy/init-env.sh first}
+      ORGASK_SPICEDB_KEY: ${ORGASK_SPICEDB_KEY:?run ./deploy/init-env.sh first}
+      # In .env, but not for OrgAsk: with them it could change permissions and workflows behind the servers' backs.
+      SPICEDB_DB_PASSWORD: ""
+      TEMPORAL_DB_PASSWORD: ""
       ORGASK_SPICEDB_ENDPOINT: spicedb:50051
       ORGASK_SPICEDB_PLAINTEXT: "true"
       ORGASK_TEMPORAL_TARGET: temporal:7233

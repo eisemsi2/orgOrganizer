@@ -31,10 +31,10 @@ values alone. Without them Compose stops and names the script.
 security or open another's database. The superuser has no password, so it can only connect from inside the Postgres
 container.
 
-**7. All of `.env` reaches OrgAsk.** The names of model keys and tool tokens are up to the customer (`env:NAME`), so Compose
-can't list them. For that reason `.env` must never hold anything stronger than what OrgAsk has anyway. The passwords of
-SpiceDB's and Temporal's databases are no stronger: OrgAsk already has full access to both services. The superuser's
-password would be, which is one more reason for point 6.
+**7. `.env` reaches OrgAsk, except the passwords of the others.** The names of model keys and tool tokens are up to the
+customer (`env:NAME`), so Compose can't list them. The passwords of SpiceDB's and Temporal's databases are blanked for
+OrgAsk: it's the only program with internet access, and with them it could change permissions and workflows directly in the
+database. A new password for another program must be blanked there too; the self-test checks these two.
 
 **8. We pin every version,** except the Java base images, which should get security fixes on every build. Temporal must be
 updated one minor version at a time, so before the first
@@ -50,6 +50,8 @@ release we need a rule for customers who skip versions.
 
 ## Consequences
 - The Postgres volume holds everything, waiting questions included. `docker compose down` keeps it, `down -v` deletes it.
+- Postgres sets itself up only once. If that first start is interrupted, it stays unhealthy until `docker compose down -v`,
+  which costs nothing at that point.
 - The passwords count at the first start. Changing one later means changing the database role too.
 - `NUM_HISTORY_SHARDS` is 512 and can't be changed after the first start. That is Temporal's advice for small installations.
 - CI starts all of it, asks a question, restarts everything while the question waits for a person, and answers it
