@@ -1,7 +1,7 @@
 package com.orgask.app;
 
 import com.orgask.channel.slack.BoltSlackApi;
-import com.orgask.channel.slack.OnlyCompany;
+import com.orgask.channel.slack.ServedCompany;
 import com.orgask.channel.slack.SlackApi;
 import com.orgask.channel.slack.SlackCaseResultNotifier;
 import com.orgask.channel.slack.SlackChannel;
@@ -80,11 +80,6 @@ class SlackConfiguration {
         return workspace.id();
     }
 
-    /** The company in the settings, else the only one in the database. */
-    static Supplier<Optional<TenantId>> company(SlackProperties properties, Supplier<Optional<TenantId>> only) {
-        return properties.tenantId() == null ? only : () -> Optional.of(new TenantId(properties.tenantId()));
-    }
-
     @Bean
     SlackTokens slackTokens(SlackProperties properties, SecretResolver secrets) {
         return tokens(properties, secrets);
@@ -101,13 +96,19 @@ class SlackConfiguration {
     }
 
     @Bean
+    ServedCompany slackCompany(SlackProperties properties, TenantTransactions transactions) {
+        return new ServedCompany(transactions, Optional.ofNullable(properties.tenantId()).map(TenantId::new));
+    }
+
+    @Bean
     SlackIdentities slackIdentities(TenantTransactions transactions, SlackApi slack, Workspace workspace) {
         return new SlackIdentities(transactions, slack, workspace.id());
     }
 
     @Bean
-    HumanTaskNotifier humanTaskNotifier(TenantTransactions transactions, SlackIdentities identities, SlackApi slack) {
-        return new SlackHumanTaskNotifier(transactions, identities, slack, new LoggingHumanTaskNotifier());
+    HumanTaskNotifier humanTaskNotifier(TenantTransactions transactions, SlackIdentities identities, SlackApi slack,
+            ServedCompany company) {
+        return new SlackHumanTaskNotifier(transactions, identities, slack, company, new LoggingHumanTaskNotifier());
     }
 
     @Bean
@@ -116,10 +117,10 @@ class SlackConfiguration {
     }
 
     @Bean
-    SlackInteractions slackInteractions(SlackProperties properties, Workspace workspace, SlackIdentities identities, SlackApi slack,
+    SlackInteractions slackInteractions(Workspace workspace, ServedCompany company, SlackIdentities identities, SlackApi slack,
             TenantTransactions transactions, CaseService cases, HumanTaskService humans) {
         return new SlackInteractions(
-                WorkspaceTenants.single(workspace.id(), company(properties, new OnlyCompany(transactions)::find)),
+                WorkspaceTenants.single(workspace.id(), company),
                 identities, slack, transactions, new OrgGraphQueries(),
                 new SlackInteractions.Asking() {
                     @Override
@@ -181,10 +182,9 @@ class SlackConfiguration {
     }
 
     @Bean
-    SlackLifecycle slackChannel(SlackTokens tokens, SlackInteractions interactions, SlackProperties properties,
-            TenantTransactions transactions) {
+    SlackLifecycle slackChannel(SlackTokens tokens, SlackInteractions interactions, ServedCompany company) {
         SlackChannel channel = new SlackChannel(tokens.app(), tokens.bot(), interactions);
-        return new SlackLifecycle(channel::start, channel::close, company(properties, new OnlyCompany(transactions)::find));
+        return new SlackLifecycle(channel::start, channel::close, company);
     }
 
     /** Connects once the context is ready (after the Temporal workers), disconnects first on shutdown. */

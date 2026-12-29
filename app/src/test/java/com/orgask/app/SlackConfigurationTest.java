@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.orgask.channel.slack.SlackException;
 import com.orgask.channel.slack.SlackWorkspace;
-import com.orgask.core.TenantId;
 import com.orgask.llm.EnvSecretResolver;
 import java.util.ArrayList;
 import java.util.List;
@@ -59,16 +58,6 @@ class SlackConfigurationTest {
         assertThatThrownBy(() -> SlackConfiguration.workspaceId(settings("", null), () -> {
             throw new SlackException(SlackException.Kind.PERMANENT, "slack auth.test: invalid_auth");
         })).hasMessage("orgask.slack.bot-token-ref: slack auth.test: invalid_auth");
-    }
-
-    @Test
-    void theCompanyIsTheOnlyOneUnlessItIsSet() {
-        TenantId only = TenantId.generate();
-
-        assertThat(SlackConfiguration.company(settings("", null), () -> Optional.of(only)).get()).contains(only);
-        assertThat(SlackConfiguration.company(settings("", TENANT), () -> {
-            throw new IllegalStateException("not asked");
-        }).get()).contains(new TenantId(TENANT));
     }
 
     @Test

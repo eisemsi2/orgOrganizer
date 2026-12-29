@@ -54,7 +54,7 @@ class SlackInteractionsIT {
 
     private record Answered(UserId user, UUID request, String text, boolean declined) {}
 
-    /** The company, as {@link OnlyCompany} finds it; empty until its org is loaded. */
+    /** The company, as {@link ServedCompany} finds it; empty until its org is loaded. */
     private Optional<TenantId> company = Optional.of(org.tenant);
 
     private final SlackInteractions slackUi = new SlackInteractions(

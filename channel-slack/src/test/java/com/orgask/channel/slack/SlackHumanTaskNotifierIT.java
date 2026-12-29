@@ -3,12 +3,15 @@ package com.orgask.channel.slack;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.orgask.core.TenantId;
 import com.orgask.orchestration.notify.HumanTaskNotice;
 import com.orgask.orchestration.notify.RequestClosed;
 import com.slack.api.util.json.GsonFactory;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 /** ADR-0020 AC10-11: questions arrive as DMs; failures fall back or retry, and retries don't double-post. */
@@ -17,8 +20,10 @@ class SlackHumanTaskNotifierIT {
     private final SlackFixture org = new SlackFixture();
     private final FakeSlackApi slack = new FakeSlackApi();
     private final List<HumanTaskNotice> fallback = new ArrayList<>();
+    private Supplier<Optional<TenantId>> company = () -> Optional.of(org.tenant);
     private final SlackHumanTaskNotifier notifier = new SlackHumanTaskNotifier(SlackFixture.TRANSACTIONS,
-            new SlackIdentities(SlackFixture.TRANSACTIONS, slack, org.workspace), slack, fallback::add);
+            new SlackIdentities(SlackFixture.TRANSACTIONS, slack, org.workspace), slack,
+            () -> company.get(), fallback::add);
 
     @Test
     void aLinkedRecipientGetsTheQuestionAsADmWithButtonsAndTheRequestRemembersIt() {
@@ -34,6 +39,20 @@ class SlackHumanTaskNotifierIT {
         assertThat(delivery[0]).isEqualTo("slack");
         assertThat(delivery[1]).contains("\"channel\": \"D-U1\"").contains("\"ts\": \"" + slack.posts.getFirst().ref().ts() + "\"");
         assertThat(fallback).isEmpty();
+    }
+
+    @Test
+    void anotherCompanysQuestionsNeverReachThisWorkspace() {   // the same person can work for both
+        slack.member(org.member("U1"));
+        company = () -> Optional.of(TenantId.generate());
+        notifier.notify(notice(false));
+        company = () -> {
+            throw new IllegalStateException("more than one company");
+        };
+        notifier.notify(notice(false));
+
+        assertThat(slack.calls).as("not even linked").isEmpty();
+        assertThat(fallback).as("they still find it in their inbox").hasSize(2);
     }
 
     @Test

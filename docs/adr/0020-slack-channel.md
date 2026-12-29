@@ -57,6 +57,10 @@ question Q15).
 - **Several companies:** startup stops and asks for `ORGASK_SLACK_TENANT_ID`, listing the companies with their ids in the log.
   If a second company appears while OrgAsk runs, Slack requests fail until the id is set. It's never guessed: the wrong
   company would mean the wrong people reading answers.
+- **An id in the settings has to exist.** One left over from a deleted database stops startup, instead of telling everyone
+  that they aren't set up.
+- **Only that company's questions are sent to the workspace.** Questions of any other company in the database go to the log and
+  the web inbox. Before, they were sent as DMs to people who work for both.
 - **Startup now needs Slack to answer one more call.** It already needed Slack before, to open the Socket Mode connection.
 
 Slack app permissions, from the manifest we ship (`slack/manifest.yaml`): `chat:write`, `commands`, `im:write`,
@@ -168,7 +172,8 @@ Setup and trust
    `workspace-id` that isn't the token's.
    - **Given** no `workspace-id` and no `tenant-id`, **then** Slack works with the token's workspace and the only company.
      **Given** no company yet, **then** `/orgask` says so, and works once the org is loaded, without a restart. **Given**
-     several companies, **then** startup stops and asks for the id.
+     several companies, **then** startup stops and asks for the id. **Given** a question from a company other than the
+     workspace's, **then** nothing is sent to Slack.
 3. **Given** a payload whose team id is not the installation's workspace, **then** it is ignored: no lookup, no case, no
    reply.
 4. **Given** a Slack user's first request, a full member whose email matches one active OrgAsk user, **then** a

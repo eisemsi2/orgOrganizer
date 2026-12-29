@@ -17,7 +17,7 @@ public interface WorkspaceTenants {
     /** Whether this installation serves the workspace. If not, its messages are ignored without a reply. */
     boolean serves(String teamId);
 
-    /** @param company the company, empty as long as there is none (see {@link OnlyCompany}) */
+    /** @param company the company, empty as long as there is none (see {@link ServedCompany}) */
     static WorkspaceTenants single(String workspaceId, Supplier<Optional<TenantId>> company) {
         Objects.requireNonNull(workspaceId, "workspaceId");
         Objects.requireNonNull(company, "company");
