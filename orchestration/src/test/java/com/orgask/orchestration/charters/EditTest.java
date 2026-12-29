@@ -76,6 +76,16 @@ class EditTest {
     }
 
     @Test
+    void commasThatComeWithTheWordsAreNotDoubled() {
+        assertThat(all(edit("", ", outages (App)"), edit("", "backups, "))).as("a model likes to add its own")
+                .hasValue("customer questions, returns, refunds, broken machines, outages (App), backups");
+        assertThat(all(edit("refunds", ", paid refunds,"))).hasValue("customer questions, returns, paid refunds, broken machines");
+        assertThat(all(edit(", refunds, ", ", paid refunds, "))).as("they belong to what goes")
+                .hasValue("customer questions, returns, paid refunds, broken machines");
+        assertThat(all(edit("", " , "))).as("nothing but a comma is no change").isEmpty();
+    }
+
+    @Test
     void severalEditsAllReferToTheOriginalText() {
         assertThat(all(edit("refunds", ""), edit("returns", ""), edit("", "outages"), edit("", "backups")))
                 .hasValue("customer questions, broken machines, outages, backups");

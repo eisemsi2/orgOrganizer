@@ -17,6 +17,12 @@ public record Edit(String title, Part part, String remove, String add) {
     /** The parts that decide where questions go. What a position knows is never changed (ADR-0029). */
     public enum Part { ANSWERS, LEAVES_TO_OTHERS }
 
+    /** The words come without the commas around them, unless those go as well. A model often adds its own. */
+    public Edit {
+        add = remove.startsWith(",") ? add : add.replaceFirst("^[\\s,]+", "");
+        add = remove.stripTrailing().endsWith(",") ? add : add.replaceFirst("[\\s,]+$", "");
+    }
+
     /** Where in the original text an edit takes something out. */
     private record Cut(int from, int to, String add) {}
 
