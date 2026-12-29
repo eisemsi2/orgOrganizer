@@ -129,7 +129,11 @@ looked complete.
   broad questions with 12 reports (3 runs each), it passed them on 10 times, always to exactly 8 reports, and mentioned the
   others only 2 times.
 - **Accepted cost:** if exactly 8 of 12 really were enough, the answer is partial without need.
-- **Not solved:** a chosen report that authorization refuses isn't in the gaps (Q20).
+- **A report that authorization refuses is hidden from the asker** *(decided by the user 2026-12-29, Q20)*. Routers see only
+  the reports a node may ask, so neither the routing reason, nor a model's wording, nor a gap can mention another one. The
+  audit log lists the refused ones (`task.routed`, `refused`). If a report is taken away while a model decides, routing
+  starts over, because the model's reason may be about that report. Until then the reason ended with "1 refused by
+  authorization", which the asker could read over REST. Cases routed before this change keep that text.
 
 ### 3c. Not built: asking further reports when the first ones can't answer (*measured 2026-12-29, #48, Proposed*)
 
@@ -287,5 +291,9 @@ Parts nobody was asked about (#48):
 Reports left out by the limit (#48):
 19. **Given** a node with more reports than the fan-out limit, **when** as many are chosen as the limit allows, **then**
     its answer is `partial` with one `not_covered` gap that says so. **Given** fewer are chosen, or the only reports left
-    are ones it may not ask, **then** there is no such gap. **Given** a chosen report is refused, **then** the text is the
-    same as without the refusal.
+    are ones it may not ask, **then** there is no such gap.
+
+Reports the node may not ask (Q20):
+20. **Given** a report the node may not ask, **when** the node routes, **then** neither the router nor the asker gets its
+    title, id or charter, the reason doesn't mention it, and the audit log names it. **Given** a report is taken away while
+    a model decides, **then** routing starts over without it.

@@ -21,7 +21,7 @@ class RoutingContextTest {
     void reachingTheLimitWithMoreReportsLeftIsSaid() {
         RoutingContext context = context(12, 8);
 
-        assertThat(context.leftOut(first(8, context), report -> true)).contains(SAID);
+        assertThat(context.leftOut(first(8, context))).contains(SAID);
     }
 
     @Test
@@ -30,22 +30,32 @@ class RoutingContextTest {
         RoutingContext eight = context(8, 8);
         RoutingContext three = context(3, 8);
 
-        assertThat(twelve.leftOut(first(2, twelve), report -> true)).isEmpty();
-        assertThat(eight.leftOut(first(8, eight), report -> true)).isEmpty();
-        assertThat(three.leftOut(first(3, three), report -> true)).isEmpty();
+        assertThat(twelve.leftOut(first(2, twelve))).isEmpty();
+        assertThat(eight.leftOut(first(8, eight))).isEmpty();
+        assertThat(three.leftOut(first(3, three))).isEmpty();
     }
 
     @Test
-    void nothingShowsThatAuthorizationRefusedAReport() {   // it would tell the asker that the report exists
+    void aReportTheNodeMayNotAskIsNotLeftOutByTheLimit() {   // it would tell the asker that the report exists
         RoutingContext nine = context(9, 8);
         UUID ninth = nine.candidates().getLast().id();
-        assertThat(nine.leftOut(first(8, nine), report -> !report.equals(ninth))).as("only the ninth is left, and refused")
-                .isEmpty();
 
-        RoutingContext twelve = context(12, 8);
-        UUID chosen = twelve.candidates().getFirst().id();
-        assertThat(twelve.leftOut(first(8, twelve), report -> !report.equals(chosen))).as("the same words as without a refusal")
-                .contains(SAID);
+        assertThat(nine.askable(report -> !report.equals(ninth)).leftOut(first(8, nine))).isEmpty();
+    }
+
+    @Test
+    void aReportTheNodeMayNotAskIsGoneWithItsCharter() {
+        GraphNode allowed = node();
+        GraphNode refused = node();
+        RoutingContext context = new RoutingContext("Q?", "Q?", node(), new NodeBinding(BindingKind.HUMAN, 0,
+                Optional.empty(), Optional.empty(), Optional.empty()), Optional.empty(), List.of(allowed, refused), 0, 4, 8,
+                UUID.randomUUID(), Map.of(allowed.id(), "Owns the API.", refused.id(), "Plans the reorganisation."));
+
+        RoutingContext askable = context.askable(report -> report.equals(allowed.id()));
+
+        assertThat(askable.candidates()).containsExactly(allowed);
+        assertThat(askable.charter(allowed.id())).contains("Owns the API.");
+        assertThat(askable.charter(refused.id())).isEmpty();
     }
 
     private static List<RoutingDecision.Target> first(int count, RoutingContext context) {

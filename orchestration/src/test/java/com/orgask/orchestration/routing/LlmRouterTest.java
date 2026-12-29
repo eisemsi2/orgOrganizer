@@ -244,7 +244,7 @@ class LlmRouterTest {
     void nodesThatCannotDelegateFollowTheRulesWithoutCallingTheModel() {
         FakeLlmClient model = FakeLlmClient.answering(choice("decline", List.of(), "r"));
 
-        Routed leaf = router(model).route(context("Q?", BindingKind.HUMAN, 0, 8).withoutCandidates());
+        Routed leaf = router(model).route(context("Q?", BindingKind.HUMAN, 0, 8).askable(report -> false));
         Routed atDepthLimit = router(model).route(context("Q?", BindingKind.HUMAN, 4, 8));
 
         assertThat(model.requests()).isEmpty();

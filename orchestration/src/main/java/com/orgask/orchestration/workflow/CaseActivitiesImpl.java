@@ -68,6 +68,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.ConcurrentModificationException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -136,39 +137,28 @@ public final class CaseActivitiesImpl implements CaseActivities {
             return transactions.inTenant(tenant, tx -> storedRoute(tx, prepared.task()));
         }
 
-        // 2. Decide, with no transaction open.
-        Router router = routers.forProvider(prepared.routerProvider());
-        Routed routed = router.route(prepared.context());
-        RoutingDecision decision = routed.decision();
-        Optional<String> leftOut = Optional.empty();
-        if (decision instanceof RoutingDecision.Delegate delegate) {
-            // Hop check (ADR-0008): a node only accepts tasks from nodes allowed to give it work. Whatever chose the
-            // targets (rules or a model), every one of them is authorized here.
-            Predicate<UUID> mayAsk = report -> authorizer.check(ObjectRef.of("node", report), "accept_task_from",
-                    SubjectRef.node(prepared.task().assigneeNode()), Consistency.fullyConsistent());
-            List<RoutingDecision.Target> accepted = delegate.targets().stream()
-                    .filter(target -> mayAsk.test(target.nodeId())).toList();
-            if (accepted.isEmpty()) {
-                RoutingDecision fallback = router.route(prepared.context().withoutCandidates()).decision();
-                decision = withReason(fallback, "no chosen report accepts tasks from this node; " + fallback.reason());
-            } else if (accepted.size() < delegate.targets().size()) {
-                decision = new RoutingDecision.Delegate(accepted, delegate.notAsked(), delegate.reason() + "; %d refused by authorization"
-                        .formatted(delegate.targets().size() - accepted.size()));
-            }
-            if (!accepted.isEmpty()) {
-                leftOut = prepared.context().leftOut(delegate.targets(), mayAsk);
-            }
+        // 2. Decide, with no transaction open. A node only accepts tasks from nodes allowed to give it work (ADR-0008), and a
+        // router sees only those that do: then no reason can tell the asker that another one exists.
+        Predicate<UUID> mayAsk = report -> authorizer.check(ObjectRef.of("node", report), "accept_task_from",
+                SubjectRef.node(prepared.task().assigneeNode()), Consistency.fullyConsistent());
+        RoutingContext context = prepared.context().askable(mayAsk);
+        Routed routed = routers.forProvider(prepared.routerProvider()).route(context);
+        if (!context.askable(mayAsk).candidates().equals(context.candidates())) {
+            // A model can take a minute, and its choice and its reason may be about a report that was just taken away.
+            throw new ConcurrentModificationException("the reports this node may ask changed while routing; Temporal retries");
         }
+        Optional<String> leftOut = routed.decision() instanceof RoutingDecision.Delegate delegate
+                ? context.leftOut(delegate.targets()) : Optional.empty();
+        List<UUID> refused = prepared.context().candidates().stream()
+                .filter(candidate -> !context.candidates().contains(candidate)).map(GraphNode::id).toList();
 
         // 3. Store, unless a retry of this activity got there first.
-        Optional<String> notReached = leftOut;
-        Routed chosen = new Routed(decision, routed.router(), routed.model(), routed.usage());
         return transactions.inTenant(tenant, tx -> {
             Task task = lockTask(tx, input.taskId());
             if (task.routed()) {
                 return storedRoute(tx, task);
             }
-            return storeRoute(tx, tenant, task, input, chosen, notReached);
+            return storeRoute(tx, tenant, task, input, routed, leftOut, refused);
         });
     }
 
@@ -190,18 +180,12 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 input.limits().maxFanOut(), task.asker(), charters);
     }
 
-    private static RoutingDecision withReason(RoutingDecision decision, String reason) {
-        return switch (decision) {
-            case RoutingDecision.Delegate d -> new RoutingDecision.Delegate(d.targets(), d.notAsked(), reason);
-            case RoutingDecision.AskHuman h -> new RoutingDecision.AskHuman(h.userId(), reason);
-            case RoutingDecision.AnswerWithAgent a -> new RoutingDecision.AnswerWithAgent(reason);
-            case RoutingDecision.Decline d -> new RoutingDecision.Decline(reason);
-        };
-    }
-
-    /** @param leftOut what the asker is told about reports the fan-out limit left out, if it did */
+    /**
+     * @param leftOut what the asker is told about reports the fan-out limit left out, if it did
+     * @param refused reports authorization didn't let this node ask; only the audit log says so (Q20)
+     */
     private RouteResult storeRoute(JdbcClient tx, TenantId tenant, Task task, TaskInput input, Routed routed,
-            Optional<String> leftOut) {
+            Optional<String> leftOut, List<UUID> refused) {
         RoutingDecision decision = routed.decision();
         long sla = 0;
         List<UUID> children = List.of();
@@ -267,8 +251,14 @@ public final class CaseActivitiesImpl implements CaseActivities {
                         routed.usage().inputTokens(), routed.usage().outputTokens(), routed.usage().reasoningTokens(),
                         state, task.id())
                 .update();
-        audit(tx, tenant, "system", null, task.assigneeNode(), "task.routed", "task", task.id(),
-                Map.of("action", action, "router", routed.router(), "reason", decision.reason()));
+        Map<String, String> details = new LinkedHashMap<>();
+        details.put("action", action);
+        details.put("router", routed.router());
+        details.put("reason", decision.reason());
+        if (!refused.isEmpty()) {
+            details.put("refused", refused.stream().map(UUID::toString).collect(Collectors.joining(",")));
+        }
+        audit(tx, tenant, "system", null, task.assigneeNode(), "task.routed", "task", task.id(), details);
         return new RouteResult(action, decision.reason(), task.assigneeNode(), children, requestId, sla, childDeadline);
     }
 
