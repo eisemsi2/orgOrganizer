@@ -49,6 +49,13 @@ class ArchitectureTest {
                     "..orgask.persistence..", "..orgask.app..");
 
     @ArchTest
+    static final ArchRule orgSetupDependsOnlyOnTheDatabase = noClasses()
+            .that().resideInAPackage("..orgask.setup..")
+            .should().dependOnClassesThat().resideInAnyPackage("..orgask.authz..", "..orgask.orchestration..",
+                    "..orgask.graph..", "..orgask.llm..", "..orgask.app..")
+            .because("an org file becomes rows; the outbox tells SpiceDB, and nothing has to run for it (ADR-0027)");
+
+    @ArchTest
     static final ArchRule onlyTheLlmModuleUsesTheOpenAiSdk = noClasses()
             .that().resideOutsideOfPackage("..orgask.llm..")
             .should().dependOnClassesThat().resideInAPackage("com.openai..")

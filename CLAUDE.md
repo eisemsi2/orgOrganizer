@@ -30,7 +30,7 @@ approval (declassification), open core (Apache-2.0 core, `ee/` commercial). Rati
 
 Gradle modules (`com.orgask.*`): `platform-core` (JDK only: typed ids, UUIDv7, labels) → `persistence`
 (`TenantTransactions`, RLS context) · `authz` (`Authorizer` API, SpiceDB client, outbox relay) · `graph` (org graph
-read model) · `orchestration` (Temporal workflows, router, aggregator, human tasks) · `test-support` → `app`
+read model) · `org-setup` (the org from one YAML file) · `orchestration` (Temporal workflows, router, aggregator, human tasks) · `test-support` → `app`
 (Spring Boot, REST API, wiring, `ArchitectureTest`). Boundaries are enforced by ArchUnit; see
 `.claude/rules/architecture.md`.
 

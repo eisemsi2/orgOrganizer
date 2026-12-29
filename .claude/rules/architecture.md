@@ -22,6 +22,7 @@ Boundaries:
 - Only `orchestration` (and wiring in `app`) uses Temporal. `orchestration.routing`, `.aggregation`, `.agents`,
   `.notify`, `.hold`, `.draft` are plain Java with no Temporal and no `orchestration.workflow` imports (testable without Temporal).
 - `graph` depends on no other OrgAsk module except `platform-core`.
+- `org-setup` depends only on `persistence` and `platform-core` (ADR-0027).
 - `persistence` does not depend on `authz`.
 - Only `app` uses Spring Boot. Library modules may use plain Spring JDBC at most.
 - Nothing outside `com.orgask.ee` depends on `ee` (ADR-0013/0014: core must build without it).

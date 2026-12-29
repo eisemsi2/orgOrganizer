@@ -19,6 +19,7 @@ include(
     "persistence",
     "authz",
     "graph",
+    "org-setup",
     "llm",
     "channel-slack",
     "tools-mcp",

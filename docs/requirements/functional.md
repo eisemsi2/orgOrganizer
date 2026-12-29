@@ -6,9 +6,9 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 
 | ID | Requirement | Pri |
 |---|---|---|
-| FR-A1 | An admin creates the root node and its direct reports, each with a charter. | P0 |
+| FR-A1 | An admin creates the root node and its direct reports, each with a charter. *First version:* with one YAML file and a command on the server ([ADR-0027](../adr/0027-org-from-one-file.md)). | P0 |
 | FR-A2 | Node owners are invited (via chat/email), claim their node, refine their charter and create their own child nodes. Graph construction is recursive and distributed. | P0 |
-| FR-A3 | Bootstrap the graph from CSV. | P0 |
+| FR-A3 | Bootstrap the graph from one YAML file with people, positions, charters and the model. The command shows every change before it applies it, and lists all mistakes with their lines ([ADR-0027](../adr/0027-org-from-one-file.md)). *Decided 2026-12-28: YAML instead of CSV; CSV can come later.* | P0 |
 | FR-A3b | Bootstrap from directory/HR systems (Google Workspace, Microsoft Entra, BambooHR, Rippling, HiBob). | P1 |
 | FR-A4 | **Charter assistant:** a chat interview (~5 min) drafts the charter, optionally using the owner's docs. | P0 |
 | FR-A5 | Charters are versioned and diffable (**charter-as-code**: YAML/JSON, optional Git sync). Parents can view and comment on children's charters; approval of changes is configurable. | P0 (versioning) / P1 (Git sync) |

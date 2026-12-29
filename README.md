@@ -69,12 +69,15 @@ For a machine that only has Docker ([ADR-0026](docs/adr/0026-docker-compose-inst
 ./deploy/init-env.sh               # once: writes random passwords into .env
 docker compose up -d --build       # the first build takes a few minutes
 docker compose ps                  # "orgask" is healthy when it's ready
+cp deploy/org.example.yaml org.yaml
+./deploy/org.sh org.yaml           # sets up your org: shows what will change, and asks first
 ```
+
+**Your org is one file** ([ADR-0027](docs/adr/0027-org-from-one-file.md)): people, positions, charters and the model. Change it and run `org.sh` again. Whoever is missing from the file is removed, and the preview names them. Try it: [guide](docs/try-it/org-file.md).
 
 Add your own keys to `.env` under any name, for example `MODEL_API_KEY=…`, and refer to them as `env:MODEL_API_KEY`. For Slack, add the settings [below](#running-the-app). After a change, run `docker compose up -d` again.
 
 - **No port is open**, and nobody can log in yet: people use Slack. To try the REST API on this machine, add `-f compose.yaml -f compose.dev.yaml` after `docker compose`. It trusts identity headers, so never use it for real data.
-- **Load your org** with SQL until there is a file for it (#42): `docker compose exec -T postgres psql -U orgask_app orgask < org.sql`.
 - **Stopping:** `docker compose down` keeps everything, also questions that wait for a person. `docker compose down -v` deletes everything.
 - **If Postgres stays unhealthy on the very first start**, that start was interrupted. Run `docker compose down -v` and start again.
 - **`.env` holds the passwords.** Keep a copy with your backups.
@@ -98,7 +101,7 @@ SpiceDB reports anonymous usage to authzed.com unless started with `--telemetry-
 
 **Slack** is off by default. To turn it on, create a Slack app from [`slack/manifest.yaml`](slack/manifest.yaml) (Socket Mode: OrgAsk connects out, so no public URL is needed), put its tokens in `SLACK_BOT_TOKEN` (`xoxb-…`) and `SLACK_APP_TOKEN` (`xapp-…`, scope `connections:write`), and set `ORGASK_SLACK_ENABLED=true`, `ORGASK_SLACK_WORKSPACE_ID=T…` and `ORGASK_SLACK_TENANT_ID=<tenant uuid>`. One installation serves one workspace and one tenant. Slack members are linked to OrgAsk users by email on first contact. Step-by-step: [Try it: OrgAsk in Slack](docs/try-it/slack.md).
 
-The database role must not be a superuser or have `BYPASSRLS` (row-level security). There is no graph editor yet: create users, nodes and holders with SQL (see `db/tests/` for examples).
+The database role must not be a superuser or have `BYPASSRLS` (row-level security). There is no graph editor yet: the org comes from a file. Without Docker, `java -jar app/build/libs/app.jar org preview < org.yaml` shows what would change, and `org apply <code>` applies it.
 
 ### API v0 (ask, answer, follow a case)
 

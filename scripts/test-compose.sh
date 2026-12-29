@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts OrgAsk with Docker Compose, asks a question, restarts everything while it waits for a person, and answers it.
+# Starts OrgAsk with Docker Compose, sets up an org from a file, asks a question, restarts everything while it waits for a person, and answers it.
 # Needs Docker only. Uses its own project, volume, image, .env and port, so an installation on this machine isn't touched.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -75,9 +75,28 @@ pass "Temporal has no way out"
 pass "keys from .env reach OrgAsk, which doesn't run as root"
 
 # 3. A question that waits for a person survives a restart of everything.
-T=01900000-0000-7000-8000-000000000001 CEO=01900000-0000-7000-8000-0000000000c1
-MAYA=01900000-0000-7000-8000-0000000000a1 SAM=01900000-0000-7000-8000-0000000000a2
-sql orgask_app orgask < scripts/test-compose-org.sql >/dev/null
+cat > "$WORK/org.yaml" <<'Y'
+company: Acme
+people:
+  maya: { name: Maya, email: maya@acme.test }
+  sam: { name: Sam, email: sam@acme.test }
+org:
+  title: CEO
+  held by: maya
+  answers: strategy
+  reports:
+    - title: VP Sales
+      held by: sam
+      answers: customers, launches
+Y
+org() { COMPOSE_PROJECT_NAME=orgask-selftest COMPOSE_ENV_FILES="$ORGASK_ENV_FILE" COMPOSE_FILE=compose.yaml:compose.dev.yaml \
+          ./deploy/org.sh "$WORK/org.yaml"; }
+echo y | org | grep -q "^Applied 5 changes to Acme" || fail "the org file isn't applied"
+case "$(org </dev/null)" in "Nothing to change"*) pass "an org file is applied, and the second time changes nothing" ;;
+  *) fail "applying the same org file again would change something" ;; esac
+id() { echo "select id from $1" | sql postgres orgask; }
+T="$(id tenants)" CEO="$(id "nodes where title = 'CEO'")" MAYA="$(id "users where email = 'maya@acme.test'")"
+SAM="$(id "users where email = 'sam@acme.test'")"
 api() { user="$1"; path="$2"; shift 2
   curl -fsS -H "X-OrgAsk-Tenant: $T" -H "X-OrgAsk-User: $user" -H "Content-Type: application/json" \
        "http://127.0.0.1:$ORGASK_DEV_PORT/api/v0/$path" "$@"; }

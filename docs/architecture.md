@@ -201,6 +201,7 @@ orgask/
 ├── persistence/         # TenantTransactions (RLS context); packages db/migration for Flyway
 ├── authz/               # Authorizer API, SpiceDB client, outbox relay  (+ schema.zed, validations/)
 ├── graph/               # read model of the org graph: nodes, holders, bindings, charters
+├── org-setup/           # the org from one YAML file: read, compare, apply (ADR-0027)
 ├── llm/                 # LlmClient, OpenAI-compatible Chat Completions client (openai-java), env: secret references
 ├── orchestration/       # case + task workflows (Temporal), router, aggregator, human tasks, agent seam
 ├── channel-slack/       # Slack over Socket Mode (Bolt): /orgask, answer DMs, answers to the asker (ADR-0020)
@@ -225,6 +226,7 @@ Boundaries enforced by ArchUnit (`app/src/test/.../ArchitectureTest.java`):
 - only `authz.spicedb` may use SpiceDB, gRPC or protobuf types
 - only `orchestration` (and the app's wiring) may use Temporal; routing, aggregation, agents and notifiers don't touch Temporal at all
 - `graph` depends on no other OrgAsk module except `platform-core`
+- `org-setup` depends on `persistence` and `platform-core` only
 - only `llm` may use the OpenAI SDK (`com.openai`), and `llm` depends on no other OrgAsk module
 - only `channel-slack` may use the Slack SDK (`com.slack.api`), and only `app` depends on channel modules
 - only `tools-mcp` may use the MCP SDK (`io.modelcontextprotocol`); it uses only orchestration's agent seam (no
