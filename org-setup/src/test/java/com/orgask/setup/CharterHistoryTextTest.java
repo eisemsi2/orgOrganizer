@@ -65,7 +65,7 @@ class CharterHistoryTextTest {
     void aPositionThatIsGoneIsSaid() {
         CharterHistory gone = history.withEdits(Map.of("Billing", prices), new Run(AT.plusDays(9), "Tom"));
 
-        assertThat(CharterHistoryText.of(gone, 5)).contains("     Sales is gone. It had:\n       - prices, refunds\n");
+        assertThat(CharterHistoryText.of(gone, 5)).contains("     Sales has no charter any more. It had:\n       - prices, refunds\n");
     }
 
     @Test
@@ -78,6 +78,13 @@ class CharterHistoryTextTest {
         assertThat(CharterHistoryText.of(both).lines().skip(1).findFirst().orElseThrow()).contains("one by one").endsWith("refunds: Sales answers; orders: Sales answers")
                 .doesNotContain("%");
         assertThat(CharterHistoryText.of(both, 5)).contains("Refunds: tested with 4 questions, ", "Orders: tested with 5 questions, ");
+    }
+
+    @Test
+    void aNameOnTwoLinesStaysInItsRow() {
+        CharterHistory odd = CharterHistory.EMPTY.withEdits(Map.of("Sales", prices), new Run(AT, "Maya\nBerg"));
+
+        assertThat(CharterHistoryText.of(odd)).contains("Maya / Berg   1 charter");
     }
 
     @Test

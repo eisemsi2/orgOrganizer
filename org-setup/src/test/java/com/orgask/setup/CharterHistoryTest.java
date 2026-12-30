@@ -49,6 +49,16 @@ class CharterHistoryTest {
     }
 
     @Test
+    void aPositionWhoseCharterWasTakenOutHasNoneAnyMore() {
+        CharterHistory first = CharterHistory.EMPTY.withEdits(charters("Sales", "prices", "Lab", "tests"), MONDAY);
+
+        CharterHistory second = first.withEdits(charters("Sales", "prices", "Lab", ""), TUESDAY);
+
+        assertThat(second.changes().getLast().charters()).isEqualTo(Map.of("Lab", Optional.empty()));
+        assertThat(second.restore(1, charters("Sales", "prices", "Lab", ""), TUESDAY).charters()).isEqualTo(charters("Lab", "tests"));
+    }
+
+    @Test
     void oneRunIsOneChange() {
         CharterHistory first = CharterHistory.EMPTY.withEdits(charters("Sales", "prices"), MONDAY);
 

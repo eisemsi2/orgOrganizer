@@ -64,7 +64,7 @@ public final class CharterHistoryText {
         after.forEach((title, charter) -> {
             Map<String, String> old = parts(Optional.ofNullable(before.get(title)));
             if (charter.isEmpty()) {
-                lines.add("     " + title + " is gone. It had:");
+                lines.add("     " + title + " has no charter any more. It had:");
                 old.forEach((part, text) -> lines.add("       - " + (part.equals("answers") ? "" : part + ": ") + text));
                 return;
             }

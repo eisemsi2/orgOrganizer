@@ -187,6 +187,8 @@ class ChartersCommandTest {
         assertThat(run(FILE, Map.of(), "charters", "apply", code, "all")).isZero();
         assertThat(printed).contains("answers: costs\n").contains("answers: refunds, vouchers\n");
         assertThat(messages).contains("Left out 2: it changes the same words as one before it.").doesNotContain("not together");
+        recorded("", FILE, "apply", code, "all");
+        assertThat(changes(history()).getLast().tests()).as("only of those that were taken").hasSize(2);
 
         assertThat(run(FILE, Map.of(), "charters", "apply", code, "1 2")).isEqualTo(1);
         assertThat(printed).isEmpty();
@@ -202,7 +204,10 @@ class ChartersCommandTest {
             assertThat(printed).isEmpty();
             assertThat(messages).startsWith("Pick  all  or numbers");
         }
-        assertThat(run(FILE, Map.of(), "charters", "apply", "nonsense!", "all")).isEqualTo(2);
+        for (String nonsense : List.of("nonsense!", base64("nonsense"), base64("{}"), base64("null"), base64("[]"))) {
+            assertThat(run(FILE, Map.of(), "charters", "apply", nonsense, "all")).as(nonsense).isEqualTo(2);
+            assertThat(printed).isEmpty();
+        }
     }
 
     @Test
@@ -516,8 +521,10 @@ class ChartersCommandTest {
         assertThat(changes(history()).getLast().tests()).containsExactly(tests("both", 8));
         recorded("", FILE, "apply", code, "1 3");
         assertThat(changes(history()).getLast().tests()).as("tested one by one").containsExactly(tests("one", 3), tests("one", 3));
-        recorded("", FILE, "apply", code, "3");
-        assertThat(changes(history()).getLast().tests()).containsExactly(tests("one", 3));
+        for (String one : List.of("1", "3")) {
+            recorded("", FILE, "apply", code, one);
+            assertThat(changes(history()).getLast().tests()).as(one).containsExactly(tests("one", 3));
+        }
         assertThat(changes(history()).getLast().why()).hasSize(1);
     }
 
@@ -550,6 +557,16 @@ class ChartersCommandTest {
         assertThat(printed).isEqualTo("There is no change 3. The newest is change 2.\n");
         assertThat(recorded(history, changed, "history", "two")).isEqualTo(2);
         assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void theEstimateSaysWhatWasEditedByHand() {
+        assertThat(recorded("", FILE, "estimate")).isZero();
+        assertThat(printed).as("there is no history yet").doesNotContain("by hand");
+
+        recorded("", FILE, "apply", code(List.of(change("Sales", "costs"))), "all");
+        assertThat(recorded(history(), FILE, "estimate")).isZero();
+        assertThat(printed).endsWith("\nEdited by hand since the last change: Sales. That becomes a change of its own in the history.\n");
     }
 
     @Test

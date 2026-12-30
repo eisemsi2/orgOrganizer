@@ -53,6 +53,17 @@ class HistoryFileTest {
     }
 
     @Test
+    void theLineOfTheNewestChangeGrows() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(Map.of("Lab", BILLING), RUN);
+        HistoryFile file = new HistoryFile(new HistoryFile("").with(history).lines());
+
+        String lines = file.with(history.withReview(new Tests("review", "small", 3, new Share(OptionalDouble.empty(), 1), new Share(OptionalDouble.empty(), 1),
+                Optional.empty(), Optional.empty()))).lines();
+
+        assertThat(lines).hasLineCount(1).contains("\"about\":\"review\"");
+    }
+
+    @Test
     void whatCannotBeReadIsNamedWithItsLine() {
         String good = new HistoryFile("").with(history()).lines();
         String first = good.lines().findFirst().orElseThrow();
