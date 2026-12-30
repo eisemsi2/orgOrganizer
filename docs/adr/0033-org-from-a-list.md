@@ -60,6 +60,8 @@ These lists were written for the test, and real ones are messier.
   their company.
 - It writes a new file only. An org that has changed is changed in its file. Pasting a new list over it would lose charters and wording.
 - Nobody becomes an admin. That's a right, so somebody has to write `admin: true` themselves.
+- "Not used" is about lines and sentences. One that names somebody who is in the org counts as used, so "Zoe helps Omar" can lose Zoe without a
+  note. The tree and its number of people are what the person has to check.
 - An address that isn't written as one, such as "tom at acme dot com", does go to the model.
 
 ## Alternatives

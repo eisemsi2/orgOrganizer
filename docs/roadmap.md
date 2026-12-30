@@ -21,6 +21,7 @@
 - [x] First charters: asks for one line per position and writes the charters from it ([ADR-0030](adr/0030-charters-from-one-line.md)); try it: [guide](try-it/first-charters.md)
 - [x] Facts for agents: asks for the answers that an agent's charter lacks ([ADR-0031](adr/0031-facts-for-agents.md))
 - [x] Who answers: asks when several positions get the same questions ([ADR-0032](adr/0032-who-answers.md))
+- [x] A new org file from a pasted list of people ([ADR-0033](adr/0033-org-from-a-list.md)); try it: [guide](try-it/org-from-list.md)
 - [ ] Spikes: Slack Bolt interactive approval (L1/L2 draft-and-approve)
 
 ## Phase 1: MVP (P0 requirements)
