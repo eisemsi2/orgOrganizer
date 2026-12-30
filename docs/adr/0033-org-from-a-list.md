@@ -1,6 +1,6 @@
 # ADR-0033: A pasted list becomes the org file
 
-- **Status:** Proposed. Decided by the user on 2026-12-28 (#47): someone pastes a list of people and positions, and the assistant writes the
+- **Status:** Accepted (2026-12-30). Decided by the user on 2026-12-28 (#47): someone pastes a list of people and positions, and the assistant writes the
   positions, who reports to whom and who holds what. Secrets stay with the setup check (#40).
 - **Date:** 2026-12-30
 
@@ -60,6 +60,8 @@ These lists were written for the test, and real ones are messier.
 ## Consequences
 - Whoever pastes the list sends their colleagues' names to the model provider, and whatever else is in it, such as phone numbers. The command says it, but it can't check whether that's allowed in
   their company.
+- A company that runs its own model keeps the list inside: `url` can be any OpenAI-compatible address, also in its own network. That's how it's
+  built, but nobody has tried it with such a model yet (#80).
 - It writes a new file only. An org that has changed is changed in its file. Pasting a new list over it would lose charters and wording.
 - Nobody becomes an admin. That's a right, so somebody has to write `admin: true` themselves.
 - "Not used" is about lines and sentences. One that names somebody who is in the org counts as used, so "Zoe helps Omar" can lose Zoe without a
