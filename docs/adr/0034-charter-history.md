@@ -1,6 +1,6 @@
 # ADR-0034: A history file next to the org file
 
-- **Status:** Proposed. Decided by the user on 2026-12-28 (#51): every charter change has a version, its test numbers and a way back. The history is
+- **Status:** Accepted (2026-12-30). Decided by the user on 2026-12-28 (#51): every charter change has a version, its test numbers and a way back. The history is
   a file next to the org file. Decided on 2026-12-30: a change carries the name that the person has set in Git.
 - **Date:** 2026-12-30
 
