@@ -13,6 +13,11 @@ import java.util.Set;
  */
 public record Problem(int number, String what, String topic, List<String> mayAnswer, Set<String> mayChange, List<Line> questions) {
 
+    /** Whether it's clear who answers. */
+    boolean settled() {
+        return !topic.isEmpty();
+    }
+
     /** A test question that went wrong. */
     public record Line(String question, String meantFor, String wentTo) {}
 }

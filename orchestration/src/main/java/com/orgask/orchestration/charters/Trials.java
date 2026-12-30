@@ -67,14 +67,15 @@ final class Trials {
     /** @param asked the review's questions, with where they went, or without if that was in another process */
     Suggestions suggest(List<Problem> problems, Collection<Asked> asked) {
         if (problems.isEmpty()) {
-            return new Suggestions(List.of(), Optional.empty(), List.of(), List.of(), List.of(), work.used());
+            return new Suggestions(List.of(), Optional.empty(), List.of(), List.of(), List.of(), List.of(), work.used());
         }
         progress.accept("Looking for changes that would fix %d of the findings".formatted(
                 problems.stream().map(Problem::number).distinct().count()));
         List<Suggestion> suggestions = work.attempt("What to change",
                 () -> work.suggester.suggestionsFor(problems, chart)).orElse(List.of());
         if (suggestions.isEmpty()) {
-            return new Suggestions(List.of(), Optional.empty(), List.of(), without(problems, suggestions), work.notChecked(), work.used());
+            return new Suggestions(List.of(), Optional.empty(), List.of(), without(problems, suggestions), withoutChange(problems, suggestions),
+                    work.notChecked(), work.used());
         }
         progress.accept("Testing %d change%s on new questions".formatted(suggestions.size(), suggestions.size() == 1 ? "" : "s"));
         Set<String> seen = new HashSet<>();
@@ -93,12 +94,21 @@ final class Trials {
         List<Suggestion> fitting = Suggestion.fitting(chart.top(), offered.stream().map(trial -> trial.suggestions().getFirst()).toList());
         List<Suggestion> conflicting = offered.stream().map(trial -> trial.suggestions().getFirst())
                 .filter(suggestion -> !fitting.contains(suggestion)).toList();
-        return new Suggestions(tried, together(offered, fitting), conflicting, without(problems, suggestions), work.notChecked(), work.used());
+        return new Suggestions(tried, together(offered, fitting), conflicting, without(problems, suggestions),
+                withoutChange(problems, suggestions), work.notChecked(), work.used());
     }
 
     private static List<Integer> without(List<Problem> problems, List<Suggestion> suggestions) {
-        return problems.stream().map(Problem::number).distinct()
+        return problems.stream().filter(problem -> !problem.settled()).map(Problem::number).distinct()
                 .filter(number -> suggestions.stream().noneMatch(suggestion -> suggestion.finding() == number)).toList();
+    }
+
+    /** By topic, because one finding can have several, and a person may have decided this one. */
+    private static List<Suggestions.Settled> withoutChange(List<Problem> problems, List<Suggestion> suggestions) {
+        return problems.stream().filter(Problem::settled)
+                .filter(problem -> suggestions.stream().noneMatch(suggestion -> suggestion.finding() == problem.number()
+                        && suggestion.topic().equals(problem.topic())))
+                .map(problem -> new Suggestions.Settled(problem.topic(), problem.mayAnswer().getFirst())).toList();
     }
 
     // ------------------------------------------------------------------ the questions

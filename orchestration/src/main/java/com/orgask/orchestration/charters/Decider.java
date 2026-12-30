@@ -39,6 +39,9 @@ final class Decider {
     /** What needs no decision, and what does. {@code more} is what doesn't fit into one run. */
     record Sorted(List<Problem> problems, List<Decision> decisions, int more) {}
 
+    /** @param settled who answers, if only one charter claims the topic */
+    private record Topic(Decision decision, Optional<String> settled) {}
+
     /** A question with everybody who got it. */
     private record Shared(int finding, Finding.Shared question, Set<String> got) {}
 
@@ -72,14 +75,9 @@ final class Decider {
         List<Decision> decisions = new ArrayList<>();
         Set<String> sorted = new LinkedHashSet<>();
         for (Object raw : work.attempt("Which topics several positions share", () -> ask(shared)).orElse(List.of())) {
-            read(raw, shared, sorted).ifPresent(decision -> {
-                decision.questions().forEach(line -> sorted.add(line.question()));
-                List<Candidate> named = decision.candidates().stream().filter(candidate -> !candidate.words().isEmpty()).toList();
-                if (named.size() == 1) {
-                    clear.add(decided(decision, named.getFirst().title(), chart));
-                } else {
-                    decisions.add(decision);
-                }
+            read(raw, shared, sorted).ifPresent(topic -> {
+                topic.decision().questions().forEach(line -> sorted.add(line.question()));
+                topic.settled().ifPresentOrElse(owner -> clear.add(decided(topic.decision(), owner, chart)), () -> decisions.add(topic.decision()));
             });
         }
         decisions.sort(Comparator.comparingInt(decision -> -decision.questions().size()));
@@ -118,7 +116,7 @@ final class Decider {
     }
 
     /** @param before the questions that already belong to a topic */
-    private Optional<Decision> read(Object raw, List<Shared> shared, Set<String> before) {
+    private Optional<Topic> read(Object raw, List<Shared> shared, Set<String> before) {
         if (!(raw instanceof Map<?, ?> map) || !(map.get("questions") instanceof List<?> numbers) || !(map.get("named") instanceof List<?> named)) {
             return Optional.empty();
         }
@@ -137,13 +135,24 @@ final class Decider {
         }
         Set<String> got = new TreeSet<>();
         questions.forEach(one -> got.addAll(one.got()));
-        List<Candidate> candidates = chart.all().stream().filter(position -> got.contains(position.title())).map(position ->
+        // Whoever has one of these below them got the question to pass it on, so a test couldn't tell the difference.
+        List<Candidate> all = chart.all().stream().filter(position -> got.contains(position.title())).map(position ->
                 new Candidate(position.title(), says(position, words.getOrDefault(position.title(), "")))).toList();
-        // Whoever has a candidate below them gets the question already, so a test couldn't tell the difference.
+        List<Candidate> candidates = lowest(all);
+        // "refunds (Billing)" in a manager's charter is Billing's claim. Without one below, it's the manager's own.
+        List<Candidate> claims = lowest(all.stream().filter(candidate -> !candidate.words().isEmpty()).toList());
+        Optional<String> settled = claims.size() == 1 && candidates.contains(claims.getFirst()) ? Optional.of(claims.getFirst().title())
+                : Optional.empty();
         List<String> anyoneElse = chart.all().stream().filter(position -> chart.reachable(position.title())
                 && got.stream().noneMatch(title -> chart.inBranch(title, position.title()))).map(Position::title).toList();
-        return Optional.of(new Decision(questions.getFirst().finding(), topic, candidates, anyoneElse,
-                questions.stream().map(one -> Suggester.line(one.question())).toList()));
+        return Optional.of(new Topic(new Decision(questions.getFirst().finding(), topic, candidates, anyoneElse,
+                questions.stream().map(one -> Suggester.line(one.question())).toList()), settled));
+    }
+
+    /** Those with none of the others below them. */
+    private List<Candidate> lowest(List<Candidate> candidates) {
+        return candidates.stream().filter(one -> candidates.stream()
+                .noneMatch(other -> other != one && chart.inBranch(other.title(), one.title()))).toList();
     }
 
     /** The words if the charter really has them where it says what the position answers or knows. */

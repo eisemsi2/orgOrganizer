@@ -95,8 +95,8 @@ how high was its number before?
 
 - Type `9`. It asks again, because there is no change 9.
 - Type `all`, or only the numbers you agree with.
-- Then it asks for facts that App's agent lacks ([ADR-0031](../adr/0031-facts-for-agents.md)). Press Enter each time, you add them in
-  step 4.
+- Then it asks for facts that the agents lack ([ADR-0031](../adr/0031-facts-for-agents.md)). Press Enter each time: in step 4 you add
+  some to the file yourself.
 
 ```bash
 diff coffee.yaml.2* coffee.yaml     # only the lines you picked

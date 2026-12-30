@@ -29,7 +29,7 @@ public final class SuggestionText {
         List<Tried> untested = those(suggestions, comparison -> comparison.verdict() != Verdict.WORSE && !comparison.tested());
         StringBuilder text = new StringBuilder();
         if (offered.isEmpty()) {
-            text.append(suggestions.tried().isEmpty() ? "No change to suggest: what is left to look at needs somebody who knows the company.\n"
+            text.append(suggestions.tried().isEmpty() && suggestions.withoutChange().isEmpty() ? "No change to suggest: what is left to look at needs somebody who knows the company.\n"
                     : "No change to suggest.\n");
         } else {
             text.append(ReviewText.count(offered.size(), "change")).append(" you can make. ")
@@ -59,6 +59,10 @@ public final class SuggestionText {
             text.append("\nNot tested, so not offered:\n");
             untested.forEach(tried -> text.append("\n   ").append(headline(tried)).append(changes(tried)));
         }
+        if (!suggestions.withoutChange().isEmpty()) {
+            text.append("\nIt found no change for these topics. Run this again, or write it into the charters yourself:\n");
+            suggestions.withoutChange().forEach(topic -> text.append("   ").append(whoAnswers(topic.topic(), topic.owner())).append('\n'));
+        }
         if (!suggestions.without().isEmpty()) {
             text.append("\nFor finding%s %s it has no suggestion.\n".formatted(suggestions.without().size() == 1 ? "" : "s",
                     ReviewText.listed(suggestions.without().stream().map(String::valueOf).toList(), "and")));
@@ -77,9 +81,11 @@ public final class SuggestionText {
     }
 
     private static String headline(Tried tried) {
-        String topic = tried.suggestion().topic();
-        return "%s: %s answers. For finding %d.\n".formatted(topic.substring(0, 1).toUpperCase() + topic.substring(1),
-                tried.suggestion().owner(), tried.suggestion().finding());
+        return "%s For finding %d.\n".formatted(whoAnswers(tried.suggestion().topic(), tried.suggestion().owner()), tried.suggestion().finding());
+    }
+
+    private static String whoAnswers(String topic, String owner) {
+        return "%s: %s answers.".formatted(topic.substring(0, 1).toUpperCase() + topic.substring(1), owner);
     }
 
     private static String verdict(Verdict verdict) {

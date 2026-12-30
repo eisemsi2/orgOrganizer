@@ -8,12 +8,15 @@ import com.orgask.llm.OutputSchema;
 import com.orgask.llm.ReasoningEffort;
 import com.orgask.orchestration.charters.Edit.Part;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Stream;
 
 /**
  * Asks a model for changes to the charters. What it returns is only a proposal: this class drops what breaks the rules of
@@ -76,7 +79,8 @@ final class Suggester {
     /**
      * The findings that are about words. For the others, a model would have to make something up.
      *
-     * @param sorted questions of an overlap that already belong to a topic, so they aren't needed here
+     * @param sorted questions that already belong to a topic. Another finding can have them too, such as the one about their manager.
+     *               A change for it could contradict the decision, so they are left out there as well.
      */
     static List<Problem> problems(Review review, Chart chart, Set<String> sorted) {
         List<Problem> problems = new ArrayList<>();
@@ -92,9 +96,9 @@ final class Suggester {
                     }
                 }
                 case Finding.Unnamed unnamed -> problems.addAll(forEachOwner(chart, number,
-                        "it got stuck, because the charter of " + unnamed.title() + " doesn't name it", unnamed.title(), unnamed.questions()));
+                        "it got stuck, because the charter of " + unnamed.title() + " doesn't name it", unnamed.title(), open(unnamed.questions(), sorted)));
                 case Finding.KeptByManager kept -> problems.addAll(forEachOwner(chart, number,
-                        kept.manager() + " keeps it, although a position below should answer", kept.manager(), kept.questions()));
+                        kept.manager() + " keeps it, although a position below should answer", kept.manager(), open(kept.questions(), sorted)));
                 case Finding.TooThin thin -> { }
                 case Finding.AgentCannotAnswer agent -> { }
                 case Finding.DifferentFacts facts -> { }
@@ -103,6 +107,10 @@ final class Suggester {
             }
         }
         return problems;
+    }
+
+    private static List<Finding.Missed> open(List<Finding.Missed> questions, Set<String> sorted) {
+        return questions.stream().filter(one -> !sorted.contains(one.question())).toList();
     }
 
     static Problem.Line line(Finding.Shared shared) {
@@ -123,7 +131,7 @@ final class Suggester {
         return all;
     }
 
-    /** At most {@link #MOST}, each of which can be applied to the org as it is. */
+    /** At most {@link #MOST}, each of which can be applied to the org as it is. Topics that are settled come first, once each. */
     List<Suggestion> suggestionsFor(List<Problem> problems, Chart chart) {
         Map<String, Object> text = Map.of("type", "string");
         List<String> titles = chart.all().stream().map(Position::title).toList();
@@ -135,11 +143,22 @@ final class Suggester {
         Object found = client.ask(new LlmRequest(model, ReasoningEffort.MEDIUM, SUGGEST, input(problems, chart),
                 new OutputSchema("charter_suggestions", strictObject(Map.of("suggestions", Map.of("type", "array", "items", suggestion)))),
                 32_000)).json().get("suggestions");
-        Set<Suggestion> suggestions = new LinkedHashSet<>();
+        Map<Problem, Suggestion> settled = new HashMap<>();
+        Set<Suggestion> others = new LinkedHashSet<>();
         for (Object raw : found instanceof List<?> list ? list : List.of()) {
-            read(raw, problems, chart).ifPresent(suggestions::add);
+            if (raw instanceof Map<?, ?> map && map.get("problem") instanceof Number number && number.intValue() >= 1
+                    && number.intValue() <= problems.size()) {
+                Problem problem = problems.get(number.intValue() - 1);
+                read(map, problem, chart).ifPresent(valid -> {
+                    if (problem.settled()) {
+                        settled.putIfAbsent(problem, valid);
+                    } else {
+                        others.add(valid);
+                    }
+                });
+            }
         }
-        return suggestions.stream().limit(MOST).toList();
+        return Stream.concat(problems.stream().map(settled::get).filter(Objects::nonNull), others.stream()).limit(MOST).toList();
     }
 
     private static String input(List<Problem> problems, Chart chart) {
@@ -169,14 +188,11 @@ final class Suggester {
     }
 
     /** @return empty if it breaks a rule */
-    private static Optional<Suggestion> read(Object raw, List<Problem> problems, Chart chart) {
-        if (!(raw instanceof Map<?, ?> map) || !(map.get("problem") instanceof Number number) || number.intValue() < 1
-                || number.intValue() > problems.size() || !(map.get("edits") instanceof List<?> list) || list.isEmpty()
-                || list.size() > MOST_EDITS) {
+    private static Optional<Suggestion> read(Map<?, ?> map, Problem problem, Chart chart) {
+        if (!(map.get("edits") instanceof List<?> list) || list.isEmpty() || list.size() > MOST_EDITS) {
             return Optional.empty();
         }
-        Problem problem = problems.get(number.intValue() - 1);
-        String topic = problem.topic().isEmpty() ? Reviewer.text(map.get("topic")) : problem.topic();   // as the person read it
+        String topic = problem.settled() ? problem.topic() : Reviewer.text(map.get("topic"));   // as the person read it
         String owner = Reviewer.text(map.get("owner"));
         List<Edit> edits = list.stream().map(edit -> edit(edit, problem, owner, chart)).flatMap(Optional::stream).toList();
         if (topic.isEmpty() || topic.length() > LONGEST_TOPIC || !problem.mayAnswer().contains(owner) || edits.size() < list.size()) {

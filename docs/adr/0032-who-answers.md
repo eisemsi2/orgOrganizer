@@ -28,14 +28,17 @@ A number picks one of them. The title of another position works too. Enter leave
 this topic.
 
 **2. It asks only if the charters leave it open.** If exactly one of the positions that got the question names the topic, it's settled:
-the others only need clearer words. If several name it, or none, a person decides.
+the others only need clearer words. If several name it, or none, a person decides. A manager's "refunds (Billing)" is Billing's claim, not
+a second one.
 
 **3. A model sorts, code decides what counts.** One call sorts all shared questions by topic, over all findings, and quotes the words of each charter.
 Everything else is code: the candidates are the positions that got the questions, and a quote counts only if it's really in
 "answers" or "knows" of that charter. If the call fails, everything goes on as in ADR-0029, and the output says so.
 
 **4. The decision binds the model.** For a decided topic, only suggestions with this owner and this topic are accepted. The wording is
-still tested on new questions, and still goes into the file only if the person picks it.
+still tested on new questions, and still goes into the file only if the person picks it. Decided and settled topics come before all other
+suggestions, and one without a usable change is named. A question that belongs to a topic is taken out of every other finding too.
+Otherwise a change for "Head keeps it" could give refunds to Support after the person said Billing.
 
 **5. At most five decisions per run,** those with the most questions first. The rest come up in the next run.
 

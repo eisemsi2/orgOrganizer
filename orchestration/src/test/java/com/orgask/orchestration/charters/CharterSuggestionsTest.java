@@ -424,6 +424,93 @@ class CharterSuggestionsTest {
     }
 
     @Test
+    void whatIsDecidedIsNoOtherProblemAnyMore() {
+        support = person("Support", "returns, machines");
+        billing = person("Billing", "invoices");
+        tech = person("Tech", "roadmap, backups, refunds");
+        topics.add(topic("refunds", List.of(1), "Support", "returns", "Tech", "refunds"));
+
+        Undecided open = (Undecided) step(ceo());
+
+        assertThat(reviews.getFirst().findings()).as("one question in two findings: Head keeps it, and Tech gets it too")
+                .hasAtLeastOneElementOfType(Finding.Overlap.class).hasAtLeastOneElementOfType(Finding.KeptByManager.class);
+        assertThat(open.decisions()).hasSize(1);
+        assertThat(open.others()).as("or a change could still give it to Support").isEmpty();
+        assertThat(decide(open, "").tried()).isEmpty();
+        assertThat(requests("charter_suggestions")).isEmpty();
+    }
+
+    /** Tech's vouchers and Cloud's refunds are one topic, and Billing gets both. Cloud is below Tech. */
+    private Step moneyFromTwoLevels(String... named) {
+        head = person("Head", "customers, invoices, refunds, returns, machines, vouchers");
+        support = support();
+        billing = person("Billing", "invoices, refunds, vouchers");
+        tech = person("Tech", "roadmap, backups, refunds (Cloud), vouchers");
+        cloud = person("Cloud", "outages, backups, refunds");
+        written.put("Tech", List.of("Do vouchers expire?"));
+        written.put("Cloud", List.of("Do refunds expire?"));
+        topics.clear();
+        topics.add(topic("money", List.of(1, 2), named));
+        return step(ceo());
+    }
+
+    @Test
+    void nobodyAboveAnotherCandidateIsOne() {
+        Undecided.Decision decision = ((Undecided) moneyFromTwoLevels("Billing", "refunds", "Cloud", "refunds", "Tech", "vouchers")).decisions().getFirst();
+
+        assertThat(decision.questions()).hasSize(2);
+        assertThat(decision.candidates()).extracting(Undecided.Candidate::title).containsExactly("Billing", "Cloud");
+        assertThat(decision.anyoneElse()).containsExactly("Support");
+    }
+
+    @Test
+    void aManagerWhoNamesItForTheOneBelowIsNoSecondClaim() {
+        assertThat(moneyFromTwoLevels("Cloud", "refunds", "Tech", "refunds (Cloud)")).isInstanceOf(Suggestions.class);
+        assertThat(requests("charter_suggestions")).singleElement()
+                .satisfies(request -> assertThat(request.input()).contains("It is settled that Cloud answers"));
+
+        assertThat(moneyFromTwoLevels("Billing", "refunds", "Tech", "vouchers")).as("but it is one if nobody below names it").isInstanceOf(Undecided.class);
+        assertThat(moneyFromTwoLevels("Tech", "vouchers")).as("and can't be settled for a position that can't be chosen").isInstanceOf(Undecided.class);
+    }
+
+    /** Refunds and returns are in both charters, and both are decided. */
+    private Undecided twoDecisions() {
+        billing = person("Billing", "invoices, refunds, returns");
+        written.put("Support", List.of(REFUND, "Who takes returns?"));
+        topics.add(topic("refunds", List.of(1), "Billing", "refunds", "Support", "refunds"));
+        topics.add(topic("returns", List.of(2), "Billing", "returns", "Support", "returns"));
+        return (Undecided) step(ceo());
+    }
+
+    @Test
+    void aDecisionWithoutAChangeIsReported() {
+        Undecided open = twoDecisions();
+        suggested.add(suggestion(1, "x", "Support", edit("Billing", "answers", "refunds, ", "")));
+
+        Suggestions suggestions = decide(open, "Support", "Billing");
+
+        assertThat(suggestions.tried()).extracting(tried -> tried.suggestion().topic()).containsExactly("refunds");
+        assertThat(suggestions.withoutChange()).containsExactly(new Suggestions.Settled("returns", "Billing"));
+        assertThat(suggestions.without()).as("the finding has a change").isEmpty();
+        suggested.clear();
+        assertThat(decide(open, "Support", "Billing").withoutChange()).hasSize(2);
+    }
+
+    @Test
+    void decisionsComeBeforeEverythingElseAndOnlyOnce() {
+        Undecided open = twoDecisions();
+        Undecided more = new Undecided(open.decisions(), 0, List.of(new Problem(2, "something else", "", List.of("Cloud"), Set.of("Cloud", "Tech"),
+                List.of())), open.questions(), open.used());
+        IntStream.range(0, 5).forEach(i -> suggested.add(suggestion(3, "other " + i, "Cloud", edit("Cloud", "answers", "", "other " + i))));
+        suggested.add(suggestion(2, "x", "Billing", edit("Support", "answers", "returns, ", "")));
+        suggested.add(suggestion(1, "x", "Support", edit("Billing", "answers", "refunds, ", "")));
+        suggested.add(suggestion(1, "x", "Support", edit("Billing", "leaves to others", "", "refunds (Support)")));
+
+        assertThat(decide(more, "Support", "Billing").tried()).extracting(tried -> tried.suggestion().topic())
+                .containsExactly("refunds", "returns", "other 0", "other 1", "other 2");
+    }
+
+    @Test
     void theRestIsForTheNextRun() {
         List<String> questions = IntStream.range(0, 6).mapToObj(i -> "Do refunds take long " + i + "?").toList();
         written.put("Support", questions.subList(0, 3));
