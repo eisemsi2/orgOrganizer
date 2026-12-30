@@ -22,7 +22,7 @@ Answers from the same day share the date. "Only in the lab" says nothing without
 two into one nice sentence would need a model, and then a check that it added nothing.
 
 **4. It's checked before it's saved.** The new charter gets the same question twice, with the review's own check. If one of the two
-says no, as for "ask Ben", the question is listed. The answer is offered anyway, because the person may know why they wrote it.
+says no, as for "it depends", the question is listed. The answer is offered anyway, because the person may know why they wrote it.
 
 **5. Nothing is written until the person says yes,** as in ADR-0030: the old file stays next to the new one, changes made to the file
 in the meantime aren't overwritten, and the answers survive a provider that fails.
@@ -45,6 +45,9 @@ result both times.
   each with new questions: 100% reached the right position and nobody else, in all eight reviews.
 - **New questions profit too.** The share of the agents' questions with an answer in the charter went from 50% to 88–100%. The ten
   answers were written with the clinic's usual questions in mind, so a real org will gain less.
+- **What says nothing is noticed.** "I don't know" and "it depends" never counted as an answer (0 of 48), "no idea" in 3 of 24. A
+  referral depends on the question: "ask Ben" counted in 4 of 24, mostly for "Can you help when a printer stops working?", and
+  "call the office" in 15 of 24.
 - **Cost:** less than 0.1 cents for two answers.
 
 This is one small org and one model.

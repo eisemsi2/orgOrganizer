@@ -82,7 +82,7 @@ Press Enter. The old file stays next to the new one, and the review starts by it
 from its charter.** You told IT about passwords, but not what to do with a broken printer.
 
 OrgAsk doesn't make that up, it asks you ([ADR-0031](../adr/0031-facts-for-agents.md)). The questions are new every time. Answer the
-one for Hygiene properly, such as `with the blue spray, twice a day`, and the one for IT with `ask Ben`.
+one for Hygiene properly, such as `with the blue spray, twice a day`, and the one for IT with `it depends`.
 
 *Prediction:* your answers are under "knows", each with its question. It asks both questions again, and only the first one can be
 answered now. *Why does it write down the question as well?* Press Enter to write both.

@@ -33,7 +33,7 @@ class FactsLiveIT {
         Position hygiene = new Position("Hygiene", new Charter("how to clean things", Optional.empty(), Optional.empty()),
                 BindingKind.AGENT, false, List.of());
         Position top = new Position("Director", new Charter("press", Optional.empty(), Optional.empty()), BindingKind.HUMAN, true, List.of(hygiene));
-        Told useless = new Told("Hygiene", "Where are the cleaning supplies?", "ask Ben");
+        Told useless = new Told("Hygiene", "Where are the cleaning supplies?", "it depends");
         Facts.Added added;
         try (OpenAiCompatibleLlmClient client = new OpenAiCompatibleLlmClient(new LlmEndpoint(url, new ApiKey(key)), Duration.ofMinutes(1), 4)) {
             added = new Facts(client, model, top).add(List.of(new Told("Hygiene", "Do I have to wear gloves while cleaning?", "Only in the lab"),
