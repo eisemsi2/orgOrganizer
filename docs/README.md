@@ -49,3 +49,4 @@ Decisions are recorded as ADRs in [adr/](adr/) using [the template](adr/0000-tem
 | [0028](adr/0028-charter-review.md) | The charter review asks the real router, and nobody else | Accepted |
 | [0029](adr/0029-charter-suggestions.md) | Suggested charter changes are tested before a person picks them | Accepted |
 | [0030](adr/0030-charters-from-one-line.md) | One line per position becomes its charter | Accepted |
+| [0031](adr/0031-facts-for-agents.md) | A person answers what an agent can't, once, in its charter | Proposed |
