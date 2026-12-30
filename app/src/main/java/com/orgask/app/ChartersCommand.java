@@ -47,7 +47,8 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /**
- * The charters of an org file, which comes on standard input: {@code draft} writes the missing ones from a person's words and
+ * The charters of an org file, which comes on standard input: {@code org} and {@code emails} write a new one from a list of people
+ * (ADR-0033), {@code draft} writes the missing ones from a person's words and
  * prints the file with them (ADR-0030), {@code review} finds what is unclear (ADR-0028), {@code suggest} also tests changes for
  * it, and stops if a person has to decide who answers (ADR-0032), {@code apply} prints the file with the changes a person picked (ADR-0029), and {@code know} prints it with the facts that
  * an agent lacked (ADR-0031). It needs only the file and the model's key: no database and no server.
@@ -55,7 +56,10 @@ import java.util.stream.IntStream;
 final class ChartersCommand {
 
     private static final String USAGE = """
-            Usage: charters missing | estimate | review | suggest < org.yaml
+            Usage: charters missing | estimate | review | suggest | emails < org.yaml
+                   charters org < a file with only the company and the model
+                   charters org <a list of people, and what is wrong with each result so far, in base64> < the same file
+                   charters emails <an address in base64 for each person on the list of  emails; empty if it's still missing> < org.yaml
                    charters suggest <state> <who answers, in base64, for each decision; empty to leave it> < org.yaml
                    charters draft <what people come for, in base64, for each position on the list of  missing> < org.yaml
                    charters apply <code> <all, or numbers such as "1 3"> < org.yaml
@@ -73,7 +77,7 @@ final class ChartersCommand {
 
     /**
      * @param out         the result
-     * @param messages    what {@code draft}, {@code apply} and {@code know} have to say, because their result is the file itself
+     * @param messages    what {@code org}, {@code emails}, {@code draft}, {@code apply} and {@code know} have to say, because their result is the file itself
      * @param environment where {@code env:NAME} is looked up
      * @param clients     makes the client for the file's model
      * @return the exit code: 0 done, 1 refused or stopped, 2 not understood
@@ -84,16 +88,19 @@ final class ChartersCommand {
         boolean draft = args.size() > 2 && args.get(1).equals("draft");
         boolean know = args.size() > 2 && args.size() % 3 == 2 && args.get(1).equals("know");
         boolean decided = args.size() > 3 && args.get(1).equals("suggest");
-        if (!apply && !draft && !know && !decided && !(args.size() == 2 && List.of("missing", "estimate", "review", "suggest").contains(args.get(1)))) {
+        boolean list = args.size() > 2 && args.get(1).equals("org");
+        boolean emails = args.size() > 2 && args.get(1).equals("emails");
+        boolean words = draft || know || decided || list || emails;
+        if (!apply && !words && !(args.size() == 2 && List.of("missing", "estimate", "review", "suggest", "org", "emails").contains(args.get(1)))) {
             out.println(USAGE);
             return 2;
         }
-        PrintStream problems = apply || draft || know ? messages : out;
+        PrintStream problems = apply || words && !decided ? messages : out;
         try {
             if (apply) {
                 return apply(args.get(2), args.get(3), text(file.readAllBytes(), FILE), out, messages);
             }
-            if (draft || know || decided) {
+            if (words) {
                 // Base64, because Java reads arguments in the terminal's character set, which can lose letters such as ü.
                 List<String> lines = new ArrayList<>();
                 Undecided open = null;
@@ -111,17 +118,27 @@ final class ChartersCommand {
                         out.println(USAGE);
                         return 2;
                     }
-                    decided(open, lines, OrgFileReader.read(new String(file.readAllBytes(), StandardCharsets.UTF_8)), out, environment, clients);
+                    decided(open, lines, OrgFileReader.readForCharters(new String(file.readAllBytes(), StandardCharsets.UTF_8)), out, environment, clients);
                     return 0;
                 }
                 String yaml = text(file.readAllBytes(), FILE);
+                if (list) {
+                    OrgFromList.org(lines, yaml, out, messages, environment, clients);
+                    return 0;
+                }
+                if (emails) {
+                    OrgFromList.emails(lines, yaml, out);
+                    return 0;
+                }
                 return draft ? draft(lines, yaml, out, messages, environment, clients) : know(lines, yaml, out, messages, environment, clients);
             }
             String yaml = new String(file.readAllBytes(), StandardCharsets.UTF_8);
             switch (args.get(1)) {
                 case "missing" -> missing(OrgFileReader.readUnfinished(yaml), out);
                 case "estimate" -> estimate(OrgFileReader.readUnfinished(yaml), out, environment);
-                default -> review(args.get(1), OrgFileReader.read(yaml), out, environment, clients);
+                case "org" -> OrgFromList.before(yaml, out, environment);
+                case "emails" -> OrgFromList.withoutEmail(yaml, out);
+                default -> review(args.get(1), OrgFileReader.readForCharters(yaml), out, environment, clients);
             }
             return 0;
         } catch (OrgFileException e) {
@@ -152,8 +169,8 @@ final class ChartersCommand {
         byTitle(org.top(), positions);
         for (Position position : Drafter.withoutCharter(position(org.top()))) {
             OrgFile.Position found = positions.get(position.title());
-            Optional<String> holder = found.holder().flatMap(email -> org.people().stream()
-                    .filter(person -> person.email().equals(email)).findFirst()).map(OrgFile.Person::name);
+            Optional<String> holder = found.holder().map(email -> org.people().stream()
+                    .filter(person -> person.email().equals(email)).findFirst().map(OrgFile.Person::name).orElse(email));
             String who = switch (found.answeredBy()) {
                 case PERSON -> holder.orElse("nobody yet");
                 case AGENT -> "agent";
@@ -203,7 +220,7 @@ final class ChartersCommand {
             messages.println("There is no answer to write down.");
             return 1;
         }
-        OrgFile org = OrgFileReader.read(yaml);
+        OrgFile org = OrgFileReader.readForCharters(yaml);
         OrgFile.Model model = model(org);
         String routing = model.routing().orElseThrow();
         Facts.Added added = new Facts(clients.apply(endpoint(model, environment)), routing, position(org.top()))
@@ -217,7 +234,11 @@ final class ChartersCommand {
     // ------------------------------------------------------------------ the review
 
     private static OrgFile.Model model(OrgFile org) {
-        return org.model().filter(model -> model.routing().isPresent()).orElseThrow(() -> new ReviewStopped(
+        return model(org.model());
+    }
+
+    static OrgFile.Model model(Optional<OrgFile.Model> found) {
+        return found.filter(model -> model.routing().isPresent()).orElseThrow(() -> new ReviewStopped(
                 "The file names no model that chooses whom to ask, so OrgAsk asks everyone and charters don't matter for that. "
                         + "Add  routing:  under  model:  first."));
     }
@@ -279,7 +300,7 @@ final class ChartersCommand {
         return titles.stream().map(ChartersCommand::oneLine).collect(Collectors.joining("\t"));
     }
 
-    private static String oneLine(String text) {
+    static String oneLine(String text) {
         return text.replaceAll("[\\p{Cntrl}\\s]+", " ");
     }
 
@@ -318,7 +339,7 @@ final class ChartersCommand {
             messages.println("Pick  all  or numbers from the list, such as  1 3");
             return 2;
         }
-        Position top = position(OrgFileReader.read(yaml).top());
+        Position top = position(OrgFileReader.readForCharters(yaml).top());
         List<Suggestion> chosen = numbers.stream().map(number -> offered.get(number - 1)).toList();
         List<Suggestion> fitting = Suggestion.fitting(top, chosen);
         if (fitting.isEmpty() || !all && fitting.size() < chosen.size()) {
@@ -341,7 +362,7 @@ final class ChartersCommand {
         return 0;
     }
 
-    private static LlmEndpoint endpoint(OrgFile.Model model, UnaryOperator<String> environment) {
+    static LlmEndpoint endpoint(OrgFile.Model model, UnaryOperator<String> environment) {
         try {
             return new LlmEndpoint(model.url(), new EnvSecretResolver(environment).resolve(model.key()));
         } catch (LlmException e) {
@@ -350,7 +371,7 @@ final class ChartersCommand {
         }
     }
 
-    private static Position position(OrgFile.Position position) {
+    static Position position(OrgFile.Position position) {
         return new Position(position.title(), position.charter(), switch (position.answeredBy()) {
             case PERSON -> BindingKind.HUMAN;
             case AGENT -> BindingKind.AGENT;

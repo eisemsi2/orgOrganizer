@@ -47,24 +47,41 @@ public final class OrgFileReader {
     private final Map<String, Person> people = new LinkedHashMap<>();
     private final Map<String, Integer> titles = new HashMap<>();
     private final Set<Node> positions = Collections.newSetFromMap(new IdentityHashMap<>());
-    private final boolean unfinished;
+    private final boolean withoutEmails;
+    private final boolean withoutCharters;
 
-    private OrgFileReader(boolean unfinished) {
-        this.unfinished = unfinished;
+    private OrgFileReader(boolean withoutEmails, boolean withoutCharters) {
+        this.withoutEmails = withoutEmails;
+        this.withoutCharters = withoutCharters;
     }
 
     /** @throws OrgFileException with every mistake in it */
     public static OrgFile read(String yaml) {
-        return read(yaml, false);
+        return read(yaml, new OrgFileReader(false, false));
     }
 
-    /** The same for a file that isn't finished: positions may still lack a charter, and then their {@code answers} are empty. */
+    /** The same, but people may still lack an address (ADR-0033): charters can be written and tested without them. */
+    public static OrgFile readForCharters(String yaml) {
+        return read(yaml, new OrgFileReader(true, false));
+    }
+
+    /** The same, and positions may still lack a charter: then their {@code answers} are empty. */
     public static OrgFile readUnfinished(String yaml) {
-        return read(yaml, true);
+        return read(yaml, new OrgFileReader(true, true));
     }
 
-    private static OrgFile read(String yaml, boolean unfinished) {
-        OrgFileReader reader = new OrgFileReader(unfinished);
+    /** Only the company and the model: everything else is still to come (ADR-0033). */
+    public static OrgFile.Start readStart(String yaml) {
+        OrgFileReader reader = new OrgFileReader(true, true);
+        Fields file = reader.fields(root(yaml), "the file", "company", "model");
+        OrgFile.Start start = new OrgFile.Start(file.text("company", 0), file.has("model") ? Optional.of(reader.model(file.get("model"))) : Optional.empty());
+        if (!reader.mistakes.isEmpty()) {
+            throw new OrgFileException(reader.mistakes);
+        }
+        return start;
+    }
+
+    private static OrgFile read(String yaml, OrgFileReader reader) {
         OrgFile file = reader.file(yaml);
         if (!reader.mistakes.isEmpty()) {
             throw new OrgFileException(reader.mistakes);
@@ -72,7 +89,7 @@ public final class OrgFileReader {
         return file;
     }
 
-    private OrgFile file(String yaml) {
+    private static Node root(String yaml) {
         Node root;
         try {
             root = new Yaml(new SafeConstructor(new LoaderOptions())).compose(new StringReader(yaml));
@@ -86,7 +103,11 @@ public final class OrgFileReader {
         if (root == null) {
             throw new OrgFileException(List.of(new Mistake(0, "the file is empty")));
         }
-        Fields file = fields(root, "the file", "company", "people", "model", "org");
+        return root;
+    }
+
+    private OrgFile file(String yaml) {
+        Fields file = fields(root(yaml), "the file", "company", "people", "model", "org");
         String company = file.text("company", 0);
         if (file.has("people")) {
             readPeople(file.get("people"));
@@ -113,13 +134,14 @@ public final class OrgFileReader {
                 continue;
             }
             Fields fields = fields(tuple.getValueNode(), handle, "name", "email", "admin", "formerly");
-            Person person = new Person(fields.text("name", line), email(fields, "email", fields.text("email", line)),
+            String email = withoutEmails && !fields.has("email") ? "" : email(fields, "email", fields.text("email", line));
+            Person person = new Person(fields.text("name", line), email,
                     fields.yes("admin"), Optional.ofNullable(email(fields, "formerly", fields.optional("formerly"))), line);
             if (people.putIfAbsent(handle, person) != null) {
                 mistake(line, "'" + handle + "' is there twice");
             }
-            if (person.email() != null && emails.putIfAbsent(person.email(), line) != null) {
-                mistake(line, person.email() + " is used twice");
+            if (email != null && !email.isEmpty() && emails.putIfAbsent(person.email(), line) != null) {
+                mistake(line, email + " is used twice");
             }
         }
     }
@@ -180,7 +202,7 @@ public final class OrgFileReader {
         if (!fields.has("held by") && answeredBy != null && answeredBy != AnsweredBy.AGENT) {
             mistake(line, "nobody answers for " + name + ": add 'held by', or 'answered by: agent'");
         }
-        if (!fields.has("answers") && !unfinished) {
+        if (!fields.has("answers") && !withoutCharters) {
             mistake(line, name + " has no charter: say what it answers");
         }
         Charter charter = new Charter(Optional.ofNullable(fields.optional("answers")).orElse(""), Optional.ofNullable(fields.optional("leaves to others")),
@@ -216,7 +238,7 @@ public final class OrgFileReader {
         if (!people.containsKey(handle)) {
             mistake(line(fields.get("held by")), handle + " isn't one of the people");
         }
-        return Optional.ofNullable(people.get(handle)).map(Person::email);
+        return Optional.ofNullable(people.get(handle)).map(person -> "".equals(person.email()) ? person.name() : person.email());
     }
 
     /** The values of a mapping by their words. Unknown words, and words that are there twice, are mistakes. */

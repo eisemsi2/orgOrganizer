@@ -121,7 +121,7 @@ class OrgFileReaderTest {
     }
 
     @Test
-    void anUnfinishedFileMayLackChartersAndNothingElse() {
+    void anUnfinishedFileMayLackChartersAndAddressesAndNothingElse() {
         String unfinished = SMALL.replace("      answers: customers\n", "      answers:\n      knows: The shop opens at 9.\n");
 
         assertThat(mistakes(unfinished)).containsExactly("line 14: Sales has no charter: say what it answers");
@@ -132,6 +132,31 @@ class OrgFileReaderTest {
                 .isEqualTo(new Charter("", Optional.empty(), Optional.of("The shop opens at 9.")));
         assertThatThrownBy(() -> OrgFileReader.readUnfinished(unfinished.replace("title: Sales", "titel: Sales")))
                 .isInstanceOf(OrgFileException.class).hasMessageContaining("Did you mean 'title'?").hasMessageNotContaining("charter");
+    }
+
+    @Test
+    void chartersCanBeReviewedWithoutAddresses() {
+        String unfinished = SMALL.replace("name: Sam, email: sam@acme.test", "name: Sam, email: ").replace("name: Maya, email: maya@acme.test", "name: Maya");
+
+        assertThat(mistakes(unfinished)).containsExactly("line 3: maya has no 'email'", "line 4: sam has no 'email'");
+        OrgFile file = OrgFileReader.readForCharters(unfinished);
+        assertThat(file.people()).extracting(OrgFile.Person::email).containsExactly("", "");
+        assertThat(file.top().reports().getFirst().holder()).as("the name, until there is an address").contains("Sam");
+        assertThatThrownBy(() -> OrgFileReader.readForCharters(unfinished.replace("      answers: customers\n", "")))
+                .hasMessageContaining("Sales has no charter").hasMessageNotContaining("email");
+        assertThatThrownBy(() -> OrgFileReader.readForCharters(unfinished.replace("name: Maya", "name: Maya, email: maya")))
+                .hasMessageContaining("'maya' isn't an email address");
+    }
+
+    @Test
+    void aFileStartsWithTheCompanyAndTheModel() {
+        OrgFile.Start start = OrgFileReader.readStart(SMALL.substring(0, SMALL.indexOf("org:")).replaceAll("(?s)people:.*model:", "model:"));
+
+        assertThat(start.company()).isEqualTo("Acme");
+        assertThat(start.model()).map(OrgFile.Model::key).contains("env:MODEL_API_KEY");
+        assertThatThrownBy(() -> OrgFileReader.readStart(SMALL)).hasMessageContaining("unknown word 'org'");
+        assertThatThrownBy(() -> OrgFileReader.readStart("company:\nmodel: { url: x, key: sk-1 }")).hasMessageContaining("no 'company'")
+                .hasMessageContaining("'key' must name your key in .env").hasMessageNotContaining("sk-1");
     }
 
     @Test

@@ -127,9 +127,13 @@ public final class ReviewText {
         return "     \"" + question + "\"\n";
     }
 
+    static boolean isPriced(String model) {
+        return model.equals(PRICED_MODEL);
+    }
+
     static String usage(long calls, TokenUsage tokens, String model) {
         double cents = (tokens.inputTokens() * CENTS_IN + tokens.outputTokens() * CENTS_OUT) / 1_000_000;
-        String price = !model.equals(PRICED_MODEL) ? "" : cents < 0.1 ? ", less than 0.1 cents"
+        String price = !isPriced(model) ? "" : cents < 0.1 ? ", less than 0.1 cents"
                 : String.format(Locale.ROOT, ", about %.1f cents", cents);
         return String.format(Locale.ROOT, "%,d call%s to %s: %,d tokens in and %,d out", calls, calls == 1 ? "" : "s", model,
                 rounded(tokens.inputTokens()), rounded(tokens.outputTokens())) + price;
