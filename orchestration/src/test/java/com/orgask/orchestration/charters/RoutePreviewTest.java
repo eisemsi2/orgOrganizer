@@ -98,9 +98,10 @@ class RoutePreviewTest {
 
     @Test
     void theReasonsAreFromARunThatWentTheUsualWay() {
-        for (int i = 0; i < 20; i++) {   // which of the five runs gets which answer is chance
+        Choice usual = to("Head of Customers");
+        for (int i = 0; i < 20; i++) {   // which of the five runs gets which answer is partly chance
             asked.clear();
-            choices.put("CEO", List.of(to("IT"), to("IT"), to("Head of Customers")));
+            choices.put("CEO", i % 2 == 0 ? List.of(to("IT"), to("IT"), usual) : List.of(usual, usual, usual, to("IT")));
 
             assertThat(preview().stops()).filteredOn(stop -> stop.reason().isPresent()).extracting(Preview.Stop::title)
                     .containsExactly("CEO", "Head of Customers");
