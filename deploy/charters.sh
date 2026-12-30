@@ -15,9 +15,7 @@
 set -eu
 file="${1:?which file? For example: ./deploy/charters.sh org.yaml}"
 from="$file" question="" look=""
-history="${file%.yaml}"
-history="${history%.yml}.history.jsonl"
-at="$(date +%Y-%m-%dT%H:%M:%S%z | sed 's/..$/:&/')" who=""
+. "$(dirname "$0")/history.sh"
 case "${2:-}" in
   where)
     shift 2
@@ -36,11 +34,8 @@ orgask() {
   else docker compose run --rm --no-deps -T orgask "$@"; fi
 }
 charters() { orgask charters "$@" < "$from"; }
-# The same with the history. It comes before the file, on the way in and, if the command changes the file, on the way out.
-recorded() {
-  if [ -e "$history" ]; then cat "$history" "$file"; else cat "$file"; fi \
-    | orgask charters --history "$(if [ -e "$history" ]; then wc -c < "$history" | tr -d ' '; else echo 0; fi)" "$at" "$(encoded "$who")" "$@"
-}
+# The same with the history. If the command changes the file, the history also comes out before it.
+recorded() { history_and_file | orgask charters --history "$(history_size)" "$at" "$(encoded "$who")" "$@"; }
 result="$(mktemp)" seen="$(mktemp)" new="$(mktemp)" changed=""
 trap 'rm -f "$result" "$seen" "$new" "$history.new"; [ -z "${pasting:-}" ] || drop_rest' EXIT
 # What is left of a paste when this stops would go to your shell, which would run it line by line.
@@ -58,12 +53,6 @@ write() {   # puts the result into the file and the history, and the old file ne
   mv -f "$history.new" "$history"
   changed=yes
 }
-# Prepares the history next to the old one, so that a full disk can't destroy that. Whoever can't read the file can't read this either.
-next_history() {
-  if [ -e "$history" ]; then cp -p "$history" "$history.new"; else cp -p "$file" "$history.new"; fi
-  cat > "$history.new"
-}
-encoded() { printf '%s' "$1" | base64 | tr -d '\n'; }   # so that ü arrives as ü in any terminal
 
 if [ -n "$question" ]; then
   charters where "$(encoded "$question")"
@@ -81,13 +70,6 @@ fi
 [ -z "${2:-}" ] || [ -n "$look" ] || [ -r "$2" ] || { echo "Can't read $2" >&2; exit 1; }
 [ -w "$(dirname "$file")" ] || { echo "Can't put a copy of the old file into $(dirname "$file")" >&2; exit 1; }
 
-# The name that the history shows. Whoever can read the file sees it.
-name_yourself() {
-  who="$(git -C "$(dirname "$file")" config user.name 2>/dev/null)" || who=""
-  [ -z "$who" ] || return 0
-  printf 'Your name, for the history of changes in %s > ' "$history"
-  read -r who || who=""
-}
 if [ "$look" = restore ]; then
   name_yourself
   echo
