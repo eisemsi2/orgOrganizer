@@ -6,8 +6,8 @@
 
 ## Context
 Every company has a list of its people: a table from the HR system, an outline in a document, or a few sentences in somebody's head.
-Until now, whoever set up OrgAsk had to turn it into YAML by hand: short names, indentation, `held by`. With 20 people that's half an
-hour of typing before anything works.
+Until now, whoever set up OrgAsk had to turn it into YAML by hand: short names, indentation, `held by`. That's a lot of
+typing before anything works.
 
 ## Decision
 
