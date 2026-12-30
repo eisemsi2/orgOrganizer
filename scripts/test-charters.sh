@@ -15,7 +15,8 @@ file="$(cat)"
 command="$1"; shift
 { printf '%s' "$command"
   for word in "$@"; do
-    [ "$command" != draft ] || word="$(printf '%s' "$word" | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))')"
+    case "$command" in draft|know) ;; *) printf ' [%s]' "$word"; continue ;; esac
+    word="$(printf '%s' "$word" | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))')"
     printf ' [%s]' "$word"
   done; echo; } >> "$CALLS"
 case "$command" in
@@ -26,7 +27,12 @@ case "$command" in
          # Somebody changes the file while the person reads
          if [ -e "$FAIL.edit" ]; then rm "$FAIL.edit"; echo "empty, edited" > "$EDITED"; fi
          case " $* " in *'  '*) echo "$file, half empty" ;; *) echo "finished from $file" | tr a-z A-Z ;; esac ;;
-  suggest) echo "a review"; [ -z "${CODE:-}" ] || echo "Code: $CODE" ;;
+  suggest) echo "a review"; [ -z "${CODE:-}" ] || echo "Code: $CODE"
+           [ -z "${ASK:-}" ] || printf 'Ask: IT desk\tWhat if "it" is *?\nAsk: Bot\tHow \\n long?\n' ;;
+  know) echo "the facts" >&2
+        if [ -e "$FAIL" ]; then rm "$FAIL"; echo "no network" >&2; exit 1; fi
+        if [ -e "$FAIL.edit" ]; then rm "$FAIL.edit"; echo "edited" > "$EDITED"; fi
+        echo "$file with facts" ;;
   apply) [ "$2" = 1 ] || { echo "Pick again" >&2; exit 2; }; echo "picked" ;;
 esac
 J
@@ -111,5 +117,47 @@ apply [abc] [9]
 apply [abc] [1]" "$calls"
 is "and the picked change is written" "picked 1 complete" "$(cat "$file") $copies $(cat "$file".*)"
 case "$shown" in *"Code:"*) echo "FAIL the code is shown"; failed=1 ;; *) echo "PASS nobody sees the code" ;; esac
+
+unset CODE
+
+export ASK=yes
+run complete 'y\nTurn it "off" & on \\n *\n  ü \n\n'
+is "answers arrive as they were typed, with their question" 'estimate
+suggest
+know [IT desk] [What if "it" is *?] [Turn it "off" & on \n *] [Bot] [How \n long?] [ü]' "$calls"
+is "and are written after a yes" "complete with facts 1 complete" "$(cat "$file") $copies $(cat "$file".*)"
+says "it shows who was asked" 'IT desk: What if "it" is *?'
+says "and how to load it" "./deploy/org.sh $file"
+case "$shown" in *"Ask:"*) echo "FAIL the list for the script is shown"; failed=1 ;; *) echo "PASS nobody sees the list for the script" ;; esac
+
+run complete 'y\n\nyes\n\n'
+is "Enter leaves a question open" "know [IT desk] [What if \"it\" is *?] [] [Bot] [How \\n long?] [yes]" "$(grep '^know' "$CALLS")"
+
+run complete 'y\n\n \n'
+is "without an answer nothing happens" "estimate
+suggest complete 0 0" "$calls $(cat "$file") $copies $code"
+
+run complete 'y\non\noff\nn\n'
+is "a no keeps the file" "complete 0 0" "$(cat "$file") $copies $code"
+run complete 'y\non\noff\n'
+is "leaving isn't a yes here either" "complete 0 0" "$(cat "$file") $copies $code"
+
+touch "$FAIL"
+run complete 'y\non\noff\ny\n\n'
+is "after a failure the answers are still there" "2 complete with facts 0" "$(grep -c '\[on\].*\[off\]$' "$CALLS") $(cat "$file") $code"
+
+touch "$FAIL.edit"
+run complete 'y\non\noff\n\n\n'
+is "a change made in the meantime isn't lost here either" "edited with facts 1" "$(cat "$file") $copies"
+
+export CODE=abc
+run complete 'y\n1\non\noff\n\n'
+is "changes first, then the facts" "picked with facts 0" "$(cat "$file") $code"
+is "with a copy of each step" "complete picked" "$(cat "$file".* | sort | tr '\n' ' ' | sed 's/ $//')"
+run complete 'y\n\non\noff\n\n'
+is "no change picked, but facts given" "complete with facts 0" "$(cat "$file") $code"
+run complete 'y\n1\n\n\n'
+is "a change picked, but no facts given" "picked 0" "$(cat "$file") $code"
+says "it still says how to load the change" "./deploy/org.sh $file"
 
 exit $failed

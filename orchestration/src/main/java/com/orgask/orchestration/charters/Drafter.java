@@ -11,7 +11,6 @@ import com.orgask.llm.ReasoningEffort;
 import com.orgask.orchestration.charters.Suggestions.Change;
 import java.time.Duration;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -40,7 +39,6 @@ public final class Drafter {
     private static final int TRIES = 2;
     /** What separates two topics in a line. */
     private static final Pattern PART = Pattern.compile("[,;.!?/&+]|\\b(and|or|und|oder|et|ou|y)\\b", Pattern.CASE_INSENSITIVE);
-    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMMM uuuu", Locale.ENGLISH);
 
     static final String SORT = """
             You help write the charters of a company's org chart. You get one position, and what a person said when they were \
@@ -173,7 +171,7 @@ public final class Drafter {
         List<String> facts = said.stream().flatMap(some -> some.facts().stream()).filter(fact -> !contains(before.knows(), fact)).toList();
         return new Charter(below.isEmpty() ? own : Edit.added(own, below.stream().map(Named::toString).collect(Collectors.joining(", "))),
                 also(before.leavesToOthers(), ", ", others),
-                also(before.knows(), "\n", facts.isEmpty() ? "" : "As of %s:\n%s".formatted(DAY.format(today), String.join("\n", facts))));
+                Facts.dated(before.knows(), facts, today));
     }
 
     private static boolean contains(Optional<String> text, String words) {

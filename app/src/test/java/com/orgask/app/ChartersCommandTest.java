@@ -302,6 +302,55 @@ class ChartersCommandTest {
         assertThat(requests).isEmpty();
     }
 
+    @Test
+    void suggestEndsWithTheQuestionsThatNoAgentCouldAnswer() {
+        run(FILE, Map.of("MODEL_API_KEY", "k"), "charters", "suggest");
+        assertThat(printed.lines().filter(line -> line.startsWith("Ask: "))).as("a tab separates the two")
+                .containsExactly("Ask: Support\tHow long does a refund take?");
+
+        run(FILE.replace("answered by: agent", "held by: sam"), Map.of("MODEL_API_KEY", "k"), "charters", "suggest");
+        assertThat(printed).as("a person knows more than their charter").doesNotContain("Ask: ");
+    }
+
+    @Test
+    void knowPrintsTheFileWithTheAnswers() {
+        assertThat(run(FILE, Map.of("MODEL_API_KEY", "k"), "charters", "know", base64("Support"), base64("How fast?"), base64("für Händler: 3 days"),
+                base64("Support"), base64("Who decides?"), "")).isZero();
+
+        String today = java.time.format.DateTimeFormatter.ofPattern("d MMMM uuuu", java.util.Locale.ENGLISH).format(java.time.LocalDate.now());
+        assertThat(printed).isEqualTo(FILE.replace("knows: Refunds take 14 days.\n", """
+                knows: |
+                        Refunds take 14 days.
+                        As of %s:
+                        How fast? für Händler: 3 days
+                """.formatted(today)));
+        assertThat(messages).startsWith("From your words:\n").contains("Support, knows", "0 of 1 question can be answered",
+                "Support: \"How fast?\"", "Used 1 call to small-model");
+    }
+
+    @Test
+    void knowPrintsNoFileWithoutAnAnswerOrWhenItCannot() {
+        assertThat(run(FILE, Map.of("MODEL_API_KEY", "k"), "charters", "know", base64("Support"), base64("How fast?"), base64(" "))).isEqualTo(1);
+        assertThat(printed).isEmpty();
+        assertThat(requests).isEmpty();
+
+        assertThat(run(FILE, Map.of("MODEL_API_KEY", "k"), "charters", "know", base64("Lab"), base64("How fast?"), base64("very"))).isEqualTo(1);
+        assertThat(printed).isEmpty();
+        assertThat(messages).contains("Lab");
+
+        for (List<String> wrong : List.of(List.<String>of(), List.of(base64("Support"), base64("How fast?")), List.of("not base64!", "", ""))) {
+            List<String> args = new ArrayList<>(List.of("charters", "know"));
+            args.addAll(wrong);
+            assertThat(run(FILE, Map.of("MODEL_API_KEY", "k"), args.toArray(String[]::new))).as("%s", wrong).isEqualTo(2);
+            assertThat(printed).startsWith("Usage:").contains("charters know");
+        }
+
+        assertThat(run(FILE.getBytes(StandardCharsets.ISO_8859_1), Map.of("MODEL_API_KEY", "k"), "charters", "know", base64("Support"),
+                base64("How fast?"), base64("very"))).isEqualTo(1);
+        assertThat(printed).isEmpty();
+        assertThat(messages).contains("isn't in UTF-8");
+    }
+
     private static String base64(String line) {
         return java.util.Base64.getEncoder().encodeToString(line.getBytes(StandardCharsets.UTF_8));
     }

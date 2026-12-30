@@ -10,6 +10,8 @@ import com.orgask.orchestration.charters.CharterReview;
 import com.orgask.orchestration.charters.Draft;
 import com.orgask.orchestration.charters.DraftText;
 import com.orgask.orchestration.charters.Drafter;
+import com.orgask.orchestration.charters.Facts;
+import com.orgask.orchestration.charters.FactsText;
 import com.orgask.orchestration.charters.Position;
 import com.orgask.orchestration.charters.ReviewStopped;
 import com.orgask.orchestration.charters.ReviewText;
@@ -44,8 +46,8 @@ import java.util.stream.IntStream;
 /**
  * The charters of an org file, which comes on standard input: {@code draft} writes the missing ones from a person's words and
  * prints the file with them (ADR-0030), {@code review} finds what is unclear (ADR-0028), {@code suggest} also tests changes for
- * it, and {@code apply} prints the file with the changes a person picked (ADR-0029). It needs only the file and the model's key:
- * no database and no server.
+ * it, {@code apply} prints the file with the changes a person picked (ADR-0029), and {@code know} prints it with the facts that
+ * an agent lacked (ADR-0031). It needs only the file and the model's key: no database and no server.
  */
 final class ChartersCommand {
 
@@ -53,6 +55,7 @@ final class ChartersCommand {
             Usage: charters missing | estimate | review | suggest < org.yaml
                    charters draft <what people come for, in base64, for each position on the list of  missing> < org.yaml
                    charters apply <code> <all, or numbers such as "1 3"> < org.yaml
+                   charters know <position, question and answer, each in base64, as often as needed> < org.yaml
             ./deploy/charters.sh does all of it.""";
 
     private static final String FILE = "The file isn't in UTF-8, so changing it could damage other text in it. Save it as UTF-8 first.";
@@ -66,7 +69,7 @@ final class ChartersCommand {
 
     /**
      * @param out         the result
-     * @param messages    what {@code draft} and {@code apply} have to say, because their result is the file itself
+     * @param messages    what {@code draft}, {@code apply} and {@code know} have to say, because their result is the file itself
      * @param environment where {@code env:NAME} is looked up
      * @param clients     makes the client for the file's model
      * @return the exit code: 0 done, 1 refused or stopped, 2 not understood
@@ -75,16 +78,17 @@ final class ChartersCommand {
             Function<LlmEndpoint, LlmClient> clients) {
         boolean apply = args.size() == 4 && args.get(1).equals("apply");
         boolean draft = args.size() > 2 && args.get(1).equals("draft");
-        if (!apply && !draft && !(args.size() == 2 && List.of("missing", "estimate", "review", "suggest").contains(args.get(1)))) {
+        boolean know = args.size() > 2 && args.size() % 3 == 2 && args.get(1).equals("know");
+        if (!apply && !draft && !know && !(args.size() == 2 && List.of("missing", "estimate", "review", "suggest").contains(args.get(1)))) {
             out.println(USAGE);
             return 2;
         }
-        PrintStream problems = apply || draft ? messages : out;
+        PrintStream problems = apply || draft || know ? messages : out;
         try {
             if (apply) {
                 return apply(args.get(2), args.get(3), text(file.readAllBytes(), FILE), out, messages);
             }
-            if (draft) {
+            if (draft || know) {
                 // Base64, because Java reads arguments in the terminal's character set, which can lose letters such as ü.
                 List<String> lines = new ArrayList<>();
                 for (String line : args.subList(2, args.size())) {
@@ -95,7 +99,8 @@ final class ChartersCommand {
                         return 2;
                     }
                 }
-                return draft(lines, text(file.readAllBytes(), FILE), out, messages, environment, clients);
+                String yaml = text(file.readAllBytes(), FILE);
+                return draft ? draft(lines, yaml, out, messages, environment, clients) : know(lines, yaml, out, messages, environment, clients);
             }
             String yaml = new String(file.readAllBytes(), StandardCharsets.UTF_8);
             switch (args.get(1)) {
@@ -173,6 +178,27 @@ final class ChartersCommand {
         return 0;
     }
 
+    // ------------------------------------------------------------------ facts that an agent lacks
+
+    private static int know(List<String> words, String yaml, PrintStream out, PrintStream messages, UnaryOperator<String> environment,
+            Function<LlmEndpoint, LlmClient> clients) {
+        List<Facts.Told> told = IntStream.range(0, words.size() / 3)
+                .mapToObj(i -> new Facts.Told(words.get(3 * i), words.get(3 * i + 1), words.get(3 * i + 2))).toList();
+        if (told.stream().allMatch(one -> one.answer().isEmpty())) {
+            messages.println("There is no answer to write down.");
+            return 1;
+        }
+        OrgFile org = OrgFileReader.read(yaml);
+        OrgFile.Model model = model(org);
+        String routing = model.routing().orElseThrow();
+        Facts.Added added = new Facts(clients.apply(endpoint(model, environment)), routing, position(org.top()))
+                .add(told, LocalDate.now(), step -> messages.println(step + " ...\n"));
+        messages.println(FactsText.of(added, routing));
+        out.print(OrgFileEditor.withCharters(yaml, added.charters()));
+        out.flush();
+        return 0;
+    }
+
     // ------------------------------------------------------------------ the review
 
     private static OrgFile.Model model(OrgFile org) {
@@ -207,12 +233,17 @@ final class ChartersCommand {
             out.println("\n" + ReviewText.of(review.run(progress), routing));
             return;
         }
-        Suggestions suggestions = review.suggest(progress, done -> out.println("\n" + ReviewText.of(done, routing) + "\n"));
+        List<Facts.Told> missing = new ArrayList<>();
+        Suggestions suggestions = review.suggest(progress, done -> {
+            out.println("\n" + ReviewText.of(done, routing) + "\n");
+            missing.addAll(Facts.missing(done));
+        });
         out.println("\n" + SuggestionText.of(suggestions, routing));
         List<Suggestion> offered = SuggestionText.offered(suggestions);
         if (!offered.isEmpty()) {
             out.println("Code: " + SuggestionCode.of(offered));
         }
+        missing.forEach(one -> out.println("Ask: " + one.title() + "\t" + one.question()));
     }
 
     private static int apply(String code, String picked, String yaml, PrintStream out, PrintStream messages) {

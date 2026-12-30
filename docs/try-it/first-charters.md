@@ -1,6 +1,6 @@
 # Try it: charters from one line each
 
-Hands-on check of [ADR-0030](../adr/0030-charters-from-one-line.md). You have an org chart and no charters. You say one line about
+Hands-on check of [ADR-0030](../adr/0030-charters-from-one-line.md) and [ADR-0031](../adr/0031-facts-for-agents.md). You have an org chart and no charters. You say one line about
 each position, OrgAsk writes the charters, and a review tests them. Nobody else is asked. About 10 minutes and 5 cents.
 
 ## 0. What you need
@@ -79,11 +79,16 @@ Look for something that's wrong or missing. You can still change it in the file.
 Press Enter. The old file stays next to the new one, and the review starts by itself.
 
 *Prediction:* nearly all questions reach the right position and nobody else. What it finds is mostly this: **an agent can't answer
-from its charter.** You told IT about passwords, but not what to do with a broken printer. OrgAsk doesn't make that up. Add it to
-`knows` yourself.
+from its charter.** You told IT about passwords, but not what to do with a broken printer.
+
+OrgAsk doesn't make that up, it asks you ([ADR-0031](../adr/0031-facts-for-agents.md)). The questions are new every time. Answer the
+one for Hygiene properly, such as `with the blue spray, twice a day`, and the one for IT with `it depends`.
+
+*Prediction:* your answers are under "knows", each with its question. It asks both questions again, and only the first one can be
+answered now. *Why does it write down the question as well?* Press Enter to write both.
 
 ```bash
-diff clinic.yaml.2* clinic.yaml      # only charters were added
+diff "$(ls clinic.yaml.2* | head -1)" clinic.yaml      # only charters were added
 ```
 
 ## 3. A new position later
@@ -96,7 +101,7 @@ Add this under `reports:` of the practice manager, and run the command again:
 ```
 
 It asks only about the front desk. Say `appointments, patients who are late`. *Prediction:* two charters change. Which is the other
-one, and why?
+one, and why? At the end, leave the agents' questions open with Enter.
 
 ## 4. What it does with trouble
 
@@ -110,6 +115,7 @@ one, and why?
 - `orchestration/.../charters/Drafter.java`: `SORT` is all that the model is asked, `read` checks that it only used your words, and
   `topicsBelow` writes the managers' part
 - `org-setup/.../setup/OrgFileEditor.java`: how a first charter gets into the file while your comments stay
+- `orchestration/.../charters/Facts.java`: how an answer gets into an agent's charter, and how it's checked
 - `deploy/charters.sh` and `scripts/test-charters.sh`: the questions, and how a script is tested without a model
 
 *Two questions to think about:* the measurements in the ADR say that sorting doesn't change where questions go. Why is there a

@@ -51,6 +51,30 @@ class OrgFileEditorTest {
     }
 
     @Test
+    void aCommentStaysWhenOneLineBecomesSeveral() {
+        String block = "knows: |\n        Returns within 14 days.\n        \"Broken\" means: it doesn't start.\n";
+        Map<String, String> firstLines = Map.of(
+                "knows: Returns within 14 days.  # ask Tom", "knows: |  # ask Tom",
+                "knows: 'Returns within 14 days.' # ask Tom", "knows: | # ask Tom",
+                "knows:  # todo", "knows: |  # todo",
+                "knows: \"Returns\n          within 14 days.\"  # two lines", "knows: |  # two lines",
+                "knows: Returns within 14 days.", "knows: |");
+        firstLines.forEach((before, after) -> assertThat(change(FILE.replace(block, before + "\n"), "Support", charter -> new Charter(
+                charter.answers(), charter.leavesToOthers(), Optional.of("Returns within 14 days.\nAsk Tom.")))).as(before)
+                .isEqualTo(FILE.replace(block, after + "\n        Returns within 14 days.\n        Ask Tom.\n")));
+    }
+
+    @Test
+    void aCommentBelowTheValueDoesNotBecomePartOfIt() {
+        String block = "|\n        Returns within 14 days.\n        \"Broken\" means: it doesn't start.\n";
+        String file = FILE.replace(block, "Returns within 14 days.\n\n          # Tom knows more\n");
+
+        assertThat(change(file, "Support", charter -> new Charter(charter.answers(), charter.leavesToOthers(),
+                Optional.of("Returns within 14 days.\nAsk Tom."))))
+                .isEqualTo(file.replace("knows: Returns within 14 days.\n", "knows: \"Returns within 14 days.\\nAsk Tom.\"\n"));
+    }
+
+    @Test
     void addsWhatIsLeftToOthersBelowTheAnswers() {
         assertThat(change(FILE, "Support", charter -> new Charter(charter.answers(), Optional.of("refunds (Billing)"), charter.knows())))
                 .isEqualTo(FILE.replace("broken machines\n", "broken machines\n      leaves to others: refunds (Billing)\n"));

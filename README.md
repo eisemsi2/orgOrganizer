@@ -80,6 +80,8 @@ cp deploy/org.example.yaml org.yaml
 
 **Charters decide who gets a question.** `charters.sh` ([ADR-0028](docs/adr/0028-charter-review.md)) writes test questions from your charters, sends them through the real router, and shows which positions overlap, which topics get stuck, and which facts contradict each other. It then suggests small changes, tests each one on new questions ([ADR-0029](docs/adr/0029-charter-suggestions.md)), and writes the ones you pick into your file. The old file stays next to it. It asks nobody else in your company, and says what it costs first. Try it: [guide](docs/try-it/charter-review.md).
 
+**An agent knows only its charter.** If a test question reaches an agent that has no answer, `charters.sh` asks you, and writes your answer below `knows` ([ADR-0031](docs/adr/0031-facts-for-agents.md)).
+
 Add your own keys to `.env` under any name, for example `MODEL_API_KEY=…`, and refer to them as `env:MODEL_API_KEY`. For Slack, add the settings [below](#running-the-app). After a change, run `docker compose up -d` again.
 
 - **No port is open**, and nobody can log in yet: people use Slack. To try the REST API on this machine, add `-f compose.yaml -f compose.dev.yaml` after `docker compose`. It trusts identity headers, so never use it for real data.

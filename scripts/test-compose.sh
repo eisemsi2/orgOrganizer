@@ -134,6 +134,8 @@ OPEN="$(sed '/^  answers: strategy/d; /answers: customers/d' deploy/org.example.
 VP Sales (Sam)" ] && pass "positions without a charter are listed" || fail "charters missing"
 SAID="$(echo "$OPEN" | dev run --rm --no-deps -T -e MODEL_API_KEY=none orgask charters draft "" "IA==" 2>&1 >/dev/null || true)"
 case "$SAID" in *"nobody said what they answer: CEO and VP Sales.") pass "every line arrives, also an empty one" ;; *) fail "charters draft said: $SAID" ;; esac
+SAID="$(dev run --rm --no-deps -T -e MODEL_API_KEY=none orgask charters know Ym90 aG93Pw== "IA==" < deploy/org.example.yaml 2>&1 >/dev/null || true)"
+case "$SAID" in *"There is no answer to write down.") pass "answers arrive as well" ;; *) fail "charters know said: $SAID" ;; esac
 [ -z "$(dev ps -q)" ] || fail "the charter review started or left something behind"
 dev up -d --wait --wait-timeout 300
 REQUEST="$(wait_for "Sam's question after the restart" "$SAM" inbox 'd[0]["requestId"] if d else None')"

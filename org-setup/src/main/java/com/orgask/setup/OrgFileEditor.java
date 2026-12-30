@@ -106,7 +106,24 @@ public final class OrgFileEditor {
         int from = offset(field.getValueNode().getStartMark());
         int to = end(field);
         String space = from == to ? " " : "";   // "answers:" with nothing behind it
-        replacements.add(new Replacement(from, to, space + written(text, field.getKeyNode().getStartMark().getColumn(), isOneLine(node))));
+        int indent = field.getKeyNode().getStartMark().getColumn();
+        String written = written(text, indent, isOneLine(node));
+        if (written.startsWith("|")) {   // over several lines
+            if (goesOnFurtherIn(endOfLine(to), indent)) {
+                written = quoted(text);
+            } else {   // a comment behind the old text would become part of the new one, except behind the "|"
+                int end = endOfLine(to);
+                written = "|" + yaml.substring(to, end) + written.substring(1);
+                to = end;
+            }
+        }
+        replacements.add(new Replacement(from, to, space + written));
+    }
+
+    /** Whether the next line that isn't empty is indented further: below a text over several lines, it would be part of it. */
+    private boolean goesOnFurtherIn(int endOfLine, int indent) {
+        return yaml.substring(endOfLine).lines().filter(line -> !line.isBlank()).findFirst()
+                .filter(line -> line.length() > indent && line.substring(0, indent + 1).isBlank()).isPresent();
     }
 
     private void add(MappingNode node, String word, String text, NodeTuple above) {
