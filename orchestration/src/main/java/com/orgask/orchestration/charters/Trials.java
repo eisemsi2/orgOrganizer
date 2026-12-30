@@ -64,14 +64,13 @@ final class Trials {
         }
     }
 
-    /** @param asked the review's questions, with where they went */
-    Suggestions suggest(Review review, Collection<Asked> asked) {
-        List<Suggester.Problem> problems = Suggester.problems(review, chart);
+    /** @param asked the review's questions, with where they went, or without if that was in another process */
+    Suggestions suggest(List<Problem> problems, Collection<Asked> asked) {
         if (problems.isEmpty()) {
             return new Suggestions(List.of(), Optional.empty(), List.of(), List.of(), List.of(), work.used());
         }
         progress.accept("Looking for changes that would fix %d of the findings".formatted(
-                problems.stream().map(Suggester.Problem::number).distinct().count()));
+                problems.stream().map(Problem::number).distinct().count()));
         List<Suggestion> suggestions = work.attempt("What to change",
                 () -> work.suggester.suggestionsFor(problems, chart)).orElse(List.of());
         if (suggestions.isEmpty()) {
@@ -81,6 +80,7 @@ final class Trials {
         Set<String> seen = new HashSet<>();
         problems.forEach(problem -> problem.questions().forEach(line -> seen.add(line.question())));
         List<Asked> others = asked.stream().filter(one -> !seen.contains(one.question())).toList();
+        work.follow(chart, others.stream().filter(one -> one.runs().isEmpty()).toList(), 0, RUNS);
         List<Trial> trials = trials(suggestions, seen, others);
         List<Comparison> comparisons = run(trials);
 
@@ -96,8 +96,8 @@ final class Trials {
         return new Suggestions(tried, together(offered, fitting), conflicting, without(problems, suggestions), work.notChecked(), work.used());
     }
 
-    private static List<Integer> without(List<Suggester.Problem> problems, List<Suggestion> suggestions) {
-        return problems.stream().map(Suggester.Problem::number).distinct()
+    private static List<Integer> without(List<Problem> problems, List<Suggestion> suggestions) {
+        return problems.stream().map(Problem::number).distinct()
                 .filter(number -> suggestions.stream().noneMatch(suggestion -> suggestion.finding() == number)).toList();
     }
 

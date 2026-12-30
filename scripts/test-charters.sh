@@ -15,7 +15,7 @@ file="$(cat)"
 command="$1"; shift
 { printf '%s' "$command"
   for word in "$@"; do
-    case "$command" in draft|know) ;; *) printf ' [%s]' "$word"; continue ;; esac
+    case "$command $word" in "suggest STATE") printf ' STATE'; continue ;; suggest*|draft*|know*) ;; *) printf ' [%s]' "$word"; continue ;; esac
     word="$(printf '%s' "$word" | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))')"
     printf ' [%s]' "$word"
   done; echo; } >> "$CALLS"
@@ -27,7 +27,16 @@ case "$command" in
          # Somebody changes the file while the person reads
          if [ -e "$FAIL.edit" ]; then rm "$FAIL.edit"; echo "empty, edited" > "$EDITED"; fi
          case " $* " in *'  '*) echo "$file, half empty" ;; *) echo "finished from $file" | tr a-z A-Z ;; esac ;;
-  suggest) echo "a review"; [ -z "${CODE:-}" ] || echo "Code: $CODE"
+  suggest) if [ "$#" -gt 0 ]; then
+             if [ -e "$FAIL" ]; then rm "$FAIL"; echo "no network"; exit 1; fi
+             echo "the changes"; [ -z "${CODE:-}" ] || echo "Code: $CODE"
+             exit 0
+           fi
+           echo "a review"
+           if [ -n "${DECIDE:-}" ]; then
+             printf 'Decide: Who answers *refunds*?\nDecide:   1  Sales \\n team\nOthers: IT desk\tLab\nChoose: Sales \\n team\tSupport\n'
+             printf 'Decide: Who answers news?\nOthers: \nChoose: A\tB\nDecide: 3 more.\nState: STATE\n'
+           elif [ -n "${CODE:-}" ]; then echo "Code: $CODE"; fi
            [ -z "${ASK:-}" ] || printf 'Ask: IT desk\tWhat if "it" is *?\nAsk: Bot\tHow \\n long?\n' ;;
   know) echo "the facts" >&2
         if [ -e "$FAIL" ]; then rm "$FAIL"; echo "no network" >&2; exit 1; fi
@@ -159,5 +168,37 @@ is "no change picked, but facts given" "complete with facts 0" "$(cat "$file") $
 run complete 'y\n1\n\n\n'
 is "a change picked, but no facts given" "picked 0" "$(cat "$file") $code"
 says "it still says how to load the change" "./deploy/org.sh $file"
+
+unset CODE ASK
+
+export DECIDE=yes
+run complete 'y\n1\n2\n'
+is "a number picks who answers" 'estimate
+suggest
+suggest STATE [Sales \n team] [B]' "$calls"
+says "it shows what is to decide" "Who answers *refunds*?"
+says "and what comes later" "3 more."
+says "then it goes on" "the changes"
+case "$shown" in *Decide:*|*Others:*|*Choose:*|*State:*) echo "FAIL the words for the script are shown"; failed=1 ;; *) echo "PASS nobody sees the words for the script" ;; esac
+
+run complete 'y\nit DESK\n\n'
+is "or a title, and Enter leaves it" "suggest STATE [IT desk] []" "$(tail -1 "$CALLS")"
+run complete 'y\n0\n3\n99999999999999999999\nLegal\nIT\n.*\n-e\n 2 \n  \n'
+is "anything else is asked again" "suggest STATE [Support] []" "$(tail -1 "$CALLS")"
+is "each time" "7" "$(printf '%s\n' "$shown" | grep -c 'Type a number from the list')"
+
+run complete 'y\n1\n'
+is "whoever leaves decides nothing more" "suggest STATE [Sales \\n team] []" "$(tail -1 "$CALLS")"
+
+touch "$FAIL"
+run complete 'y\n1\n2\ny\n'
+is "after a failure the decisions are still there" "2 0" "$(grep -c 'STATE \[Sales' "$CALLS") $code"
+touch "$FAIL"
+run complete 'y\n1\n2\nn\n'
+is "or it stops" "1 1 complete 0" "$(grep -c 'STATE \[Sales' "$CALLS") $code $(cat "$file") $copies"
+
+export CODE=abc ASK=yes
+run complete 'y\n1\n2\n1\non\noff\n\n'
+is "decisions, then changes, then facts" "picked with facts 0" "$(cat "$file") $code"
 
 exit $failed

@@ -1,8 +1,8 @@
 # Try it: are my charters clear?
 
-Hands-on check of [ADR-0028](../adr/0028-charter-review.md) and [ADR-0029](../adr/0029-charter-suggestions.md). You review an org with
-five planted problems, let OrgAsk suggest and test changes, pick some, and fix the rest yourself. Nobody else is asked. About 15
-minutes and 35 cents.
+Hands-on check of [ADR-0028](../adr/0028-charter-review.md), [ADR-0029](../adr/0029-charter-suggestions.md) and
+[ADR-0032](../adr/0032-who-answers.md). You review an org with five planted problems, decide who answers, let OrgAsk suggest and
+test changes, pick some, and fix the rest yourself. Nobody else is asked. About 15 minutes and 35 cents.
 
 ## 0. What you need
 
@@ -76,9 +76,17 @@ Answer `y`. *Prediction for the first part, after about a minute:*
 
 The questions are new every time, so yours differ, and there can be up to three more findings.
 
-## 2. Pick from the changes
+## 2. Decide who answers
 
-It goes on by itself, and needs one to three more minutes. *Prediction:* two to five changes, for the first two problems and perhaps for
+*Prediction:* it asks **"Who should answer questions about refunds?"**, with Support and Billing below, because both charters say
+"refunds". It may also ask about the time to return a machine. It doesn't ask about outages: only App's charter names them.
+
+- Type `9`, then `Head of Customers`. It asks again both times. Why can't the head of both be chosen?
+- Type `Billing`, or its number. For another topic, press Enter.
+
+## 3. Pick from the changes
+
+It needs one to three more minutes. *Prediction:* one is called something like "Refunds: Billing answers", as you decided. In all, two to five changes, for the first two problems and perhaps for
 broken machines. Each one names a topic, who answers it, the words that change, and how new questions about it went before and
 after.
 
@@ -86,8 +94,9 @@ after.
 how high was its number before?
 
 - Type `9`. It asks again, because there is no change 9.
-- Type `all`, or only the numbers you agree with. **You decide who answers a topic.** If it says "Refunds: Support answers" and you
-  want Billing, leave it out and change the file yourself.
+- Type `all`, or only the numbers you agree with.
+- Then it asks for facts that App's agent lacks ([ADR-0031](../adr/0031-facts-for-agents.md)). Press Enter each time, you add them in
+  step 4.
 
 ```bash
 diff coffee.yaml.2* coffee.yaml     # only the lines you picked
@@ -95,15 +104,15 @@ diff coffee.yaml.2* coffee.yaml     # only the lines you picked
 
 To go back, copy the old file over the new one. OrgAsk itself still knows nothing of this, until you run `org.sh`.
 
-## 3. What only you can fix
+## 4. What only you can fix
 
 A model would have to make these up, so it doesn't suggest anything. In `coffee.yaml`:
 
-- **Billing:** delete the sentence with "within 30 days"
+- **Support and Billing:** decide between 14 and 30 days, and delete the other sentence
 - **App:** add `knows: Version 4.2 comes out on 12 January. The cloud service is up. The last outage was on 3 December.`
 - **Special projects:** delete the position
 
-Run `./deploy/charters.sh coffee.yaml` again, and press Enter when it asks what to pick. *Prediction:* most of the five are gone, and
+Run `./deploy/charters.sh coffee.yaml` again, and press Enter whenever it asks something. *Prediction:* most of the five are gone, and
 more questions reach the right position and nobody else. One to four other points remain, and they differ from run to run:
 
 - **"Can you help a customer with a question?"** goes to several, because "customer questions" is a vague topic.
@@ -113,7 +122,7 @@ more questions reach the right position and nobody else. One to four other point
 You don't have to get to zero. If two positions get a question, the asker still gets an answer. Fix what would go wrong often, or
 where the wrong position would answer.
 
-## 4. What it refuses
+## 5. What it refuses
 
 - `held by: tim` under Support: the mistake is listed with its line, and nothing is sent.
 - Delete the line with `routing:`. Without a routing model OrgAsk asks everyone, so there's nothing to review.
@@ -122,6 +131,7 @@ where the wrong position would answer.
 
 - `orchestration/.../charters/Chart.java`: the way down the org with the product's `LlmRouter`
 - `orchestration/.../charters/CharterReview.java`: what becomes a finding, and what doesn't
+- `orchestration/.../charters/Decider.java`: when a person has to decide, and when the charters already settle it
 - `orchestration/.../charters/Trials.java` and `Comparison.java`: how a change is tested, and when it's better or worse
 - `org-setup/.../setup/OrgFileEditor.java`: how a change gets into the file while your comments stay
 - `ArchitectureTest.theCharterReviewCannotAskAnyone`: why it can't write to anybody

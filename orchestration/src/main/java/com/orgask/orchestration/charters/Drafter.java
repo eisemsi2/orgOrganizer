@@ -307,7 +307,7 @@ public final class Drafter {
     }
 
     /** Where whole words are in a text, in upper or lower case, or -1. */
-    private static int find(String text, String words, int from) {
+    static int find(String text, String words, int from) {
         for (int at = from; at + words.length() <= text.length(); at++) {
             if (text.regionMatches(true, at, words, 0, words.length()) && !Edit.insideAWord(text, at)
                     && !Edit.insideAWord(text, at + words.length())) {

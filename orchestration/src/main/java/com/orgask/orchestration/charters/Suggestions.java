@@ -14,7 +14,7 @@ import java.util.Optional;
  * @param used       what the review and the suggestions took
  */
 public record Suggestions(List<Tried> tried, Optional<Together> together, List<Suggestion> conflicting,
-        List<Integer> without, List<String> notChecked, Usage used) {
+        List<Integer> without, List<String> notChecked, Usage used) implements Step {
 
     /** @param moved questions that go to the topic's new owner now, as the suggestion says; they don't count */
     public record Tried(Suggestion suggestion, List<Change> changes, Comparison comparison, List<String> moved) {}

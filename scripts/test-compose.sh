@@ -136,6 +136,10 @@ SAID="$(echo "$OPEN" | dev run --rm --no-deps -T -e MODEL_API_KEY=none orgask ch
 case "$SAID" in *"nobody said what they answer: CEO and VP Sales.") pass "every line arrives, also an empty one" ;; *) fail "charters draft said: $SAID" ;; esac
 SAID="$(dev run --rm --no-deps -T -e MODEL_API_KEY=none orgask charters know Ym90 aG93Pw== "IA==" < deploy/org.example.yaml 2>&1 >/dev/null || true)"
 case "$SAID" in *"There is no answer to write down.") pass "answers arrive as well" ;; *) fail "charters know said: $SAID" ;; esac
+# A decision goes on in another container. Nobody is chosen here, so no model is asked.
+STATE="$(printf '%s' '{"decisions":[{"finding":1,"topic":"prices","candidates":[{"title":"CEO","words":""}],"anyoneElse":[],"questions":[{"question":"Q?","meantFor":"CEO","wentTo":"CEO"}]}],"more":0,"others":[],"questions":[],"used":{"calls":1,"tokens":{"inputTokens":1,"outputTokens":1,"reasoningTokens":0}}}' | base64 | tr -d '=\n' | tr '+/' '-_')"
+SAID="$(dev run --rm --no-deps -T -e MODEL_API_KEY=none orgask charters suggest "$STATE" "" < deploy/org.example.yaml 2>&1 || true)"
+case "$SAID" in *"No change to suggest."*) pass "a decision to leave it as it is arrives" ;; *) fail "charters suggest with a decision said: $SAID" ;; esac
 [ -z "$(dev ps -q)" ] || fail "the charter review started or left something behind"
 dev up -d --wait --wait-timeout 300
 REQUEST="$(wait_for "Sam's question after the restart" "$SAM" inbox 'd[0]["requestId"] if d else None')"

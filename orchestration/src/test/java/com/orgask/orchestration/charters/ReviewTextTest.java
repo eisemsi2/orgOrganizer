@@ -118,6 +118,7 @@ class ReviewTextTest {
                 4 positions, about 12 test questions. Nobody in your company is asked.
                 Your charters go to your model provider, api.meta.ai.
                 About 100 calls to muse-ember-1.1: 81,000 tokens in and 29,000 out, about 1.6 cents.
+                If several positions get the same questions, you may be asked who should answer them.
                 If other words can fix something, it suggests at most 5 changes and tests them. Each adds about 90 calls to muse-ember-1.1: 60,000 tokens in and 40,000 out, about 1.8 cents.
                 It stops at 1,638 calls. Takes about a minute, and a minute more with changes.""");
     }

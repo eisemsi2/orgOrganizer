@@ -1,7 +1,8 @@
 #!/bin/sh
 # Writes the charters that are missing in an org file, from one line that you say about each position (ADR-0030). Then it finds
-# overlapping, vague and contradicting ones before anyone asks a question (ADR-0028). It suggests changes and tests each of
-# them, and you pick which ones go into the file (ADR-0029). For questions that an agent can't answer from its charter, it asks
+# overlapping, vague and contradicting ones before anyone asks a question (ADR-0028). If several positions get the same
+# questions, you decide who answers (ADR-0032). It suggests changes and tests each of them, and you pick which ones go into the
+# file (ADR-0029). For questions that an agent can't answer from its charter, it asks
 # you for the answer (ADR-0031). It asks nobody else.
 # It needs Docker and the model's key in .env; OrgAsk doesn't have to run.
 #   ./deploy/charters.sh org.yaml
@@ -83,11 +84,57 @@ LIST
   fi ;;
 esac
 
-# A pipe hides whether the first command failed, so that is written down.
-{ charters suggest || echo "Failed: "; } | tee "$result" | sed -e '/^Code: /d' -e '/^Ask: /d' -e '/^Failed: $/d'
-if grep -q '^Failed: $' "$result"; then exit 1; fi
-code="$(sed -n 's/^Code: //p' "$result")"
+# suggest <words>: shows what comes out, except for the lines that are for this script. A pipe hides whether the first command
+# failed, so that is written down, and $failed says it.
+suggest() {
+  { charters suggest "$@" || echo "Failed: "; } | tee "$result" \
+    | sed -e '/^Code: /d' -e '/^Ask: /d' -e '/^Decide: /d' -e '/^Others: /d' -e '/^Choose: /d' -e '/^State: /d' -e '/^Failed: $/d'
+  failed=0
+  if grep -q '^Failed: $' "$result"; then failed=1; fi
+}
+# choose <titles>: asks who answers. $owner is empty to leave it as it is.
+choose() {
+  owner=""
+  while :; do
+    printf '\n  > '
+    read -r answer || answer=""
+    case "$answer" in
+      "") return 0 ;;
+      *[!0-9]*) owner="$(printf '%s\t%s' "$1" "$others" | tr '\t' '\n' | grep -ixF -e "$answer" | head -n 1)" ;;
+      *) owner="$(printf '%s\n' "$1" | cut -f "$answer" 2>/dev/null)" || owner="" ;;
+    esac
+    [ -z "$owner" ] || return 0
+    echo "  Type a number from the list, the title of another position, or just press Enter."
+    echo "  Whoever is above one of these gets the question first anyway, so they can't be chosen."
+  done
+}
+
+suggest
+[ "$failed" = 0 ] || exit 1
 asks="$(sed -n 's/^Ask: //p' "$result")"
+state="$(sed -n 's/^State: //p' "$result")"
+if [ -n "$state" ]; then
+  printf '\nOnly you can decide this. Type a number, the title of another position, or just press Enter to leave it as it is.\n'
+  sed -n -e '/^Decide: /p' -e '/^Others: /p' -e '/^Choose: /p' "$result" > "$seen"
+  others=""
+  set --
+  while IFS= read -r line <&3; do
+    case "$line" in
+      "Decide: "*) printf '\n%s' "${line#Decide: }" ;;
+      "Others: "*) others="${line#Others: }" ;;
+      "Choose: "*) choose "${line#Choose: }"; set -- "$@" "$(encoded "$owner")" ;;
+    esac
+  done 3< "$seen"
+  printf '\n\n'
+  suggest "$state" "$@"
+  while [ "$failed" = 1 ]; do
+    printf '\nTry again with the same decisions? [Y/n] '
+    read -r answer || answer=n
+    case "$answer" in ""|y|Y|yes) echo ;; *) exit 1 ;; esac
+    suggest "$state" "$@"
+  done
+fi
+code="$(sed -n 's/^Code: //p' "$result")"
 
 while [ -n "$code" ]; do
   printf '\nWhich of these should go into %s? [all, numbers such as 1 3, or Enter for none] ' "$file"
