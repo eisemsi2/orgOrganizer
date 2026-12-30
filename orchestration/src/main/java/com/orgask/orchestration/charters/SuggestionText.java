@@ -61,7 +61,7 @@ public final class SuggestionText {
         }
         if (!suggestions.withoutChange().isEmpty()) {
             text.append("\nIt found no change for these topics. Run this again, or write it into the charters yourself:\n");
-            suggestions.withoutChange().forEach(topic -> text.append("   ").append(whoAnswers(topic.topic(), topic.owner())).append('\n'));
+            suggestions.withoutChange().forEach(topic -> text.append("   ").append(whoAnswers(topic.topic(), topic.owner())).append(".\n"));
         }
         if (!suggestions.without().isEmpty()) {
             text.append("\nFor finding%s %s it has no suggestion.\n".formatted(suggestions.without().size() == 1 ? "" : "s",
@@ -81,11 +81,16 @@ public final class SuggestionText {
     }
 
     private static String headline(Tried tried) {
-        return "%s For finding %d.\n".formatted(whoAnswers(tried.suggestion().topic(), tried.suggestion().owner()), tried.suggestion().finding());
+        return "%s. For finding %d.\n".formatted(whoAnswers(tried.suggestion().topic(), tried.suggestion().owner()), tried.suggestion().finding());
+    }
+
+    /** What a person decides with it, such as "Refunds: Billing answers". */
+    public static String decision(Suggestion suggestion) {
+        return whoAnswers(suggestion.topic(), suggestion.owner());
     }
 
     private static String whoAnswers(String topic, String owner) {
-        return "%s: %s answers.".formatted(topic.substring(0, 1).toUpperCase() + topic.substring(1), owner);
+        return "%s: %s answers".formatted(topic.substring(0, 1).toUpperCase() + topic.substring(1), owner);
     }
 
     private static String verdict(Verdict verdict) {

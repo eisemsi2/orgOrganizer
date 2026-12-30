@@ -3,40 +3,65 @@
 # one line that you say about each position (ADR-0030). Then it finds overlapping, vague and contradicting ones before anyone asks
 # a question (ADR-0028). If several positions get the same questions, you decide who answers (ADR-0032). It suggests changes and
 # tests each of them, and you pick which ones go into the file (ADR-0029). For questions that an agent can't answer from its
-# charter, it asks you for the answer (ADR-0031). It asks nobody else.
+# charter, it asks you for the answer (ADR-0031). It asks nobody else. What it changes is kept in org.history.jsonl next to the file,
+# with your name from Git, the reason and the test results, so that you can go back (ADR-0034).
 # It needs Docker and the model's key in .env; OrgAsk doesn't have to run.
 #   ./deploy/charters.sh org.yaml              a new file, or one that you have
 #   ./deploy/charters.sh org.yaml list.txt     a new file, with the list from a file instead of pasted
 #   ./deploy/charters.sh org.yaml where "Who approves a refund?"     only shows where this question would go
+#   ./deploy/charters.sh org.yaml history      what has changed, and history 3 shows everything about change 3
+#   ./deploy/charters.sh org.yaml restore 2    brings back the charters as they were after change 2
 # Without Docker: ORGASK_JAR=app/build/libs/app.jar and the key in the environment.
 set -eu
 file="${1:?which file? For example: ./deploy/charters.sh org.yaml}"
-from="$file" question=""
-if [ "${2:-}" = where ]; then
-  shift 2
-  question="$*"
-  [ -n "$question" ] || { echo "Which question? For example: $0 $file where \"Who approves a refund?\"" >&2; exit 1; }
-  [ -r "$file" ] || { echo "Can't read $file" >&2; exit 1; }
-fi
+from="$file" question="" look=""
+history="${file%.yaml}"
+history="${history%.yml}.history.jsonl"
+at="$(date +%Y-%m-%dT%H:%M:%S%z | sed 's/..$/:&/')" who=""
+case "${2:-}" in
+  where)
+    shift 2
+    question="$*"
+    [ -n "$question" ] || { echo "Which question? For example: $0 $file where \"Who approves a refund?\"" >&2; exit 1; } ;;
+  history|restore)
+    look="$2" number="${3:-}"
+    case "$look $number" in
+      "restore "|*" "*[!0-9]*) echo "Which change? For example: $0 $file $look 2" >&2; exit 1 ;;
+    esac ;;
+esac
+[ -z "$question$look" ] || [ -r "$file" ] || { echo "Can't read $file" >&2; exit 1; }
 export COMPOSE_PROGRESS=quiet   # no lines about containers between the results
-charters() {
-  if [ -n "${ORGASK_JAR:-}" ]; then java -jar "$ORGASK_JAR" charters "$@" < "$from"
-  else docker compose run --rm --no-deps -T orgask charters "$@" < "$from"; fi
+orgask() {
+  if [ -n "${ORGASK_JAR:-}" ]; then java -jar "$ORGASK_JAR" "$@"
+  else docker compose run --rm --no-deps -T orgask "$@"; fi
+}
+charters() { orgask charters "$@" < "$from"; }
+# The same with the history. It comes before the file, on the way in and, if the command changes the file, on the way out.
+recorded() {
+  if [ -e "$history" ]; then cat "$history" "$file"; else cat "$file"; fi \
+    | orgask charters --history "$(if [ -e "$history" ]; then wc -c < "$history" | tr -d ' '; else echo 0; fi)" "$at" "$(encoded "$who")" "$@"
 }
 result="$(mktemp)" seen="$(mktemp)" new="$(mktemp)" changed=""
-trap 'rm -f "$result" "$seen" "$new"; [ -z "${pasting:-}" ] || drop_rest' EXIT
+trap 'rm -f "$result" "$seen" "$new" "$history.new"; [ -z "${pasting:-}" ] || drop_rest' EXIT
 # What is left of a paste when this stops would go to your shell, which would run it line by line.
 drop_rest() {
   [ -t 0 ] || return 0
   terminal="$(stty -g)" && stty -icanon -echo min 0 time 3 && cat > /dev/null
   stty "$terminal"
 }
-write() {   # puts the result into the file, and the old file next to it
+write() {   # puts the result into the file and the history, and the old file next to it. The first empty line is between them.
   old="$file.$(date +%Y%m%d-%H%M%S)"
   while [ -e "$old" ]; do old="$old+"; done
   cp -p "$file" "$old"
-  cat "$result" > "$file"   # keeps the file's owner and rights
+  awk '$0 == "" { exit } { print }' "$result" | next_history
+  awk 'found { print } $0 == "" { found = 1 }' "$result" > "$file"   # keeps the file's owner and rights
+  mv -f "$history.new" "$history"
   changed=yes
+}
+# Prepares the history next to the old one, so that a full disk can't destroy that. Whoever can't read the file can't read this either.
+next_history() {
+  if [ -e "$history" ]; then cp -p "$history" "$history.new"; else cp -p "$file" "$history.new"; fi
+  cat > "$history.new"
 }
 encoded() { printf '%s' "$1" | base64 | tr -d '\n'; }   # so that ü arrives as ü in any terminal
 
@@ -44,19 +69,48 @@ if [ -n "$question" ]; then
   charters where "$(encoded "$question")"
   exit
 fi
+if [ "$look" = history ]; then
+  recorded history ${number:+"$number"}
+  exit
+fi
 
 # Before it costs anything: can the file be changed, and a copy put next to it?
 [ ! -e "$file" ] || { [ -r "$file" ] && [ -w "$file" ]; } || { echo "Can't read and change $file" >&2; exit 1; }
-[ ! -e "$file" ] || [ -z "${2:-}" ] || { echo "$file is there already. A list is only for a new file, because it would replace your charters." >&2; exit 1; }
-[ -z "${2:-}" ] || [ -r "$2" ] || { echo "Can't read $2" >&2; exit 1; }
+[ ! -e "$history" ] || { [ -r "$history" ] && [ -w "$history" ]; } || { echo "Can't read and change $history" >&2; exit 1; }
+[ ! -e "$file" ] || [ -z "${2:-}" ] || [ -n "$look" ] || { echo "$file is there already. A list is only for a new file, because it would replace your charters." >&2; exit 1; }
+[ -z "${2:-}" ] || [ -n "$look" ] || [ -r "$2" ] || { echo "Can't read $2" >&2; exit 1; }
 [ -w "$(dirname "$file")" ] || { echo "Can't put a copy of the old file into $(dirname "$file")" >&2; exit 1; }
+
+# The name that the history shows. Whoever can read the file sees it.
+name_yourself() {
+  who="$(git -C "$(dirname "$file")" config user.name 2>/dev/null)" || who=""
+  [ -z "$who" ] || return 0
+  printf 'Your name, for the history of changes in %s > ' "$history"
+  read -r who || who=""
+}
+if [ "$look" = restore ]; then
+  name_yourself
+  echo
+  while :; do
+    cp "$file" "$seen"
+    recorded restore "$number" > "$result" || exit 1
+    printf '\nWrite this into %s? [y/N] ' "$file"
+    read -r answer || answer=""
+    case "$answer" in y|Y|yes) ;; *) echo "Nothing was changed."; exit 0 ;; esac
+    if cmp -s "$file" "$seen"; then break; fi
+    printf '\nSomebody has changed %s in the meantime, so nothing was written. Once more with that file:\n\n' "$file"
+  done
+  write
+  printf 'The file from before is %s\n\nLoad the new file with ./deploy/org.sh %s\n' "$old" "$file"
+  exit 0
+fi
 
 # propose <command> <words>: shows what comes out and writes it after a yes. Otherwise $wrote is empty and $failed says why.
 propose() {
   wrote="" failed=0
   while :; do
     cp "$file" "$seen"
-    until charters "$@" > "$result"; do
+    until recorded "$@" > "$result"; do
       printf '\nTry again with the same lines? [Y/n] '
       read -r answer || answer=n
       case "$answer" in ""|y|Y|yes) echo ;; *) failed=1; return 0 ;; esac
@@ -166,11 +220,11 @@ LIST
 }
 [ -e "$file" ] || start "${2:-}"
 
-shown="$(charters estimate)" || { echo "$shown"; exit 1; }
+shown="$(recorded estimate)" || { echo "$shown"; exit 1; }
 printf '%s\n\nGo on? [y/N] ' "$shown"
 read -r answer || answer=""
 case "$answer" in
-  y|Y|yes) echo ;;
+  y|Y|yes) name_yourself; echo ;;
   *) [ -n "$changed" ] && echo "Your file is written, but its charters weren't tested. Run this again when you want to." || echo "Nothing was sent."; exit 0 ;;
 esac
 
@@ -208,10 +262,14 @@ esac
 # suggest <words>: shows what comes out, except for the lines that are for this script. A pipe hides whether the first command
 # failed, so that is written down, and $failed says it.
 suggest() {
-  { charters suggest "$@" || echo "Failed: "; } | tee "$result" \
-    | sed -e '/^Code: /d' -e '/^Ask: /d' -e '/^Decide: /d' -e '/^Others: /d' -e '/^Choose: /d' -e '/^State: /d' -e '/^Failed: $/d'
+  { recorded suggest "$@" || echo "Failed: "; } | tee "$result" \
+    | sed -e '/^History: /d' -e '/^Code: /d' -e '/^Ask: /d' -e '/^Decide: /d' -e '/^Others: /d' -e '/^Choose: /d' -e '/^State: /d' -e '/^Failed: $/d'
   failed=0
   if grep -q '^Failed: $' "$result"; then failed=1; fi
+  if grep -q '^History: ' "$result"; then   # what the review has measured
+    sed -n 's/^History: //p' "$result" | next_history
+    mv -f "$history.new" "$history"
+  fi
 }
 # choose <titles>: asks who answers. $owner is empty to leave it as it is.
 choose() {
@@ -261,7 +319,7 @@ while [ -n "$code" ]; do
   printf '\nWhich of these should go into %s? [all, numbers such as 1 3, or Enter for none] ' "$file"
   read -r picked || picked=""
   [ -n "$picked" ] || { echo "Nothing was changed."; break; }
-  if charters apply "$code" "$picked" > "$result"; then
+  if recorded apply "$code" "$picked" > "$result"; then
     write
     echo "The file from before is $old"
     break

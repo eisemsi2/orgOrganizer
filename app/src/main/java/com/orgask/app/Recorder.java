@@ -1,0 +1,143 @@
+package com.orgask.app;
+
+import com.orgask.core.Charter;
+import com.orgask.orchestration.charters.ReviewStopped;
+import com.orgask.setup.CharterChange.Tests;
+import com.orgask.setup.CharterHistory;
+import com.orgask.setup.CharterHistory.Run;
+import com.orgask.setup.CharterHistoryText;
+import com.orgask.setup.OrgFile;
+import com.orgask.setup.OrgFileEditor;
+import com.orgask.setup.OrgFileReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.time.DateTimeException;
+import java.time.OffsetDateTime;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Stream;
+
+/**
+ * Keeps the history of an org file while a command works on it (ADR-0034). A container sees no files, so the history comes before the
+ * org file on the way in, and before the changed one on the way out.
+ */
+final class Recorder {
+
+    private static final String NOT_UTF8 = "The history isn't in UTF-8, so changing it could damage it. Save it as UTF-8 first.";
+
+    private final HistoryFile file;
+    private final Run run;
+
+    private Recorder(HistoryFile file, Run run) {
+        this.file = file;
+        this.run = run;
+    }
+
+    /**
+     * @param about how many bytes of the input are the history, when this run started, and who runs it, in base64
+     * @throws IllegalArgumentException if that isn't what it is
+     * @throws ReviewStopped            if the history can't be read
+     */
+    static Recorder read(List<String> about, InputStream input) throws IOException {
+        int bytes = Integer.parseInt(about.get(0));
+        OffsetDateTime at;
+        try {
+            at = OffsetDateTime.parse(about.get(1));
+        } catch (DateTimeException e) {
+            throw new IllegalArgumentException(e);
+        }
+        String who = new String(Base64.getDecoder().decode(about.get(2)), StandardCharsets.UTF_8).replaceAll("[\\s\\p{Cntrl}]+", " ").strip();
+        byte[] lines = input.readNBytes(bytes);
+        return new Recorder(new HistoryFile(ChartersCommand.text(lines, NOT_UTF8)), new Run(at, who.isEmpty() ? "unknown" : who));
+    }
+
+    // ------------------------------------------------------------------ recording
+
+    /** Prints the history with this change, an empty line, and the changed file. */
+    void changed(String before, String after, List<String> why, List<Tests> tests, PrintStream out) {
+        print(file.history().withEdits(charters(before), run).withAssistant(charters(after), run, why, tests), after, out);
+    }
+
+    /** Prints the history with what a review has measured. Its lines are marked, because the review itself is for a person. */
+    void reviewed(String yaml, Optional<Tests> review, PrintStream out) {
+        CharterHistory now = file.history().withEdits(charters(yaml), run);
+        file.with(review.map(now::withReview).orElse(now)).lines().lines().forEach(line -> out.println("History: " + line));
+    }
+
+    private void print(CharterHistory history, String yaml, PrintStream out) {
+        out.print(file.with(history).lines() + "\n" + yaml);
+        out.flush();
+    }
+
+    // ------------------------------------------------------------------ showing and going back
+
+    /** @param number of one change; empty for all of them */
+    void show(Optional<Integer> number, String yaml, PrintStream out) {
+        CharterHistory history = file.history();
+        if (number.isPresent()) {
+            out.println(CharterHistoryText.of(history, existing(number.get())));
+            return;
+        }
+        if (history.changes().isEmpty()) {
+            out.println("There are no changes yet. The next run starts the history with the charters as they are now.");
+            return;
+        }
+        out.println(CharterHistoryText.of(history));
+        byHand(yaml).ifPresent(titles -> out.println("\nEdited by hand since then: " + titles + ". The next run makes that a change of its own."));
+    }
+
+    private int existing(int number) {
+        if (!file.history().has(number)) {
+            int last = file.history().changes().size();
+            throw new ReviewStopped(last == 0 ? "There are no changes yet." : "There is no change %d. The newest is change %d.".formatted(number, last));
+        }
+        return number;
+    }
+
+    /** Which charters differ from the history, unless there is none yet. */
+    Optional<String> byHand(String yaml) {
+        CharterHistory now = file.history().withEdits(charters(yaml), run);
+        return file.history().changes().isEmpty() || now.equals(file.history()) ? Optional.empty()
+                : Optional.of(String.join(", ", now.changes().getLast().charters().keySet()));
+    }
+
+    /** Prints like {@link #changed}, and says to a person what that changes. */
+    int restore(int number, String yaml, PrintStream out, PrintStream messages) {
+        CharterHistory.Restored restored = file.history().restore(existing(number), charters(yaml), run);
+        List<String> others = Stream.concat(restored.stay().stream().map(title -> title + " had no charter then, so it keeps the one it has."),
+                restored.gone().stream().map(title -> title + " isn't in the file any more. Only charters are brought back, not positions.")).toList();
+        if (restored.charters().isEmpty()) {
+            others.forEach(messages::println);
+            messages.println((others.isEmpty() ? "The" : "All other") + " charters are already as they were after change " + number + ".");
+            return 1;
+        }
+        int last = restored.history().changes().size();
+        if (byHand(yaml).isPresent()) {
+            messages.println("The file has edits that are in no change yet. They become change %d, so that you can bring them back, too.\n".formatted(last - 1));
+        }
+        messages.println("Change %d brings back the charters as they were after change %d:\n\n%s".formatted(last, number, CharterHistoryText.difference(
+                charters(yaml), restored.history().changes().getLast().charters())));
+        if (!others.isEmpty()) {
+            messages.println();
+            others.forEach(messages::println);
+        }
+        print(restored.history(), OrgFileEditor.withCharters(yaml, restored.charters()), out);
+        return 0;
+    }
+
+    private static Map<String, Charter> charters(String yaml) {
+        Map<String, Charter> charters = new LinkedHashMap<>();
+        collect(OrgFileReader.readUnfinished(yaml).top(), charters);
+        return charters;
+    }
+
+    private static void collect(OrgFile.Position position, Map<String, Charter> charters) {
+        charters.put(position.title(), position.charter());
+        position.reports().forEach(report -> collect(report, charters));
+    }
+}
