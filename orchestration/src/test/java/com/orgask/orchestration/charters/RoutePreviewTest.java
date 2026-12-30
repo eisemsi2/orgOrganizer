@@ -97,6 +97,17 @@ class RoutePreviewTest {
     }
 
     @Test
+    void theReasonsAreFromARunThatWentTheUsualWay() {
+        for (int i = 0; i < 20; i++) {   // which of the five runs gets which answer is chance
+            asked.clear();
+            choices.put("CEO", List.of(to("IT"), to("IT"), to("Head of Customers")));
+
+            assertThat(preview().stops()).filteredOn(stop -> stop.reason().isPresent()).extracting(Preview.Stop::title)
+                    .containsExactly("CEO", "Head of Customers");
+        }
+    }
+
+    @Test
     void aManagerCanAnswerInsteadOfPassingItOn() {
         choices.put("Head of Customers", List.of(new Choice("ask_holder", List.of(), List.of()), to("Billing")));
 
