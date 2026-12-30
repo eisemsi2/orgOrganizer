@@ -15,12 +15,18 @@ file="$(cat)"
 command="$1"; shift
 { printf '%s' "$command"
   for word in "$@"; do
-    case "$command $word" in "suggest STATE") printf ' STATE'; continue ;; suggest*|draft*|know*) ;; *) printf ' [%s]' "$word"; continue ;; esac
+    case "$command $word" in "suggest STATE") printf ' STATE'; continue ;; suggest*|draft*|know*|org*|emails*) ;; *) printf ' [%s]' "$word"; continue ;; esac
     word="$(printf '%s' "$word" | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))')"
     printf ' [%s]' "$word"
   done; echo; } >> "$CALLS"
 case "$command" in
   estimate) echo "2 positions."; case "$file" in *empty*) echo; echo "2 positions have no charter yet. More words." ;; esac ;;
+  org) if [ "$#" = 0 ]; then [ -z "${NOKEY:-}" ] || { echo "KEY isn't set"; exit 1; }; echo "Your list goes to a provider."; echo "$file" > "$CALLS.start"; exit 0; fi
+       if [ -e "$FAIL" ]; then rm "$FAIL"; echo "no network" >&2; exit 1; fi
+       echo "tree $#" >&2; echo "complete, noemail" ;;
+  emails) case "$file" in *noemail*) [ "$#" -gt 0 ] || printf 'Ann * Ash\nBo\n' ;; esac
+          [ "$#" = 0 ] || case "$(printf '%s' "$1" | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))')" in
+            wrong) echo "wrong isn't an email address" >&2; exit 1 ;; *) echo "complete, new" ;; esac ;;
   missing) case "$file" in *empty*) printf 'CTO (Priya)\nBot (agent)\n' ;; esac ;;
   draft) echo "the charters" >&2
          if [ -e "$FAIL" ]; then rm "$FAIL"; echo "no network" >&2; exit 1; fi
@@ -200,5 +206,79 @@ is "or it stops" "1 1 complete 0" "$(grep -c 'STATE \[Sales' "$CALLS") $code $(c
 export CODE=abc ASK=yes
 run complete 'y\n1\n2\n1\non\noff\n\n'
 is "decisions, then changes, then facts" "picked with facts 0" "$(cat "$file") $code"
+
+unset CODE ASK DECIDE
+
+# new <what the person types> [a file with the list]: there is no org.yaml yet
+new() {
+  rm -f "$work"/org.yaml* "$CALLS" "$CALLS.start"
+  code=0
+  if [ $# = 1 ]; then shown="$(printf "$1" | ./deploy/charters.sh "$file" 2>&1)" || code=$?
+  else shown="$(printf "$1" | ./deploy/charters.sh "$file" "$2" 2>&1)" || code=$?; fi
+  calls="$(cat "$CALLS" 2>/dev/null)" || calls=""
+  copies="$(find "$work" -name 'org.yaml.*' | wc -l | tr -d ' ')"
+}
+new 'K\303\244se "&" Co\n\nCEO - Mia\n  \\n Lab\t- Bo *\n\nend\n.\n\nann@x.test\n\ny\n'
+is "a pasted list becomes the file, and then it's reviewed" 'org
+org [CEO - Mia
+  \n Lab	- Bo *
+
+end]
+emails
+emails [ann@x.test] []
+estimate
+suggest' "$calls"
+is "written once, without a copy of nothing" "complete, new 0 0" "$(cat "$file") $copies $code"
+is "it starts with the company and the example's model" 'company: "Käse \"&\" Co"
+model:
+  url: https://api.meta.ai/v1
+  key: env:MODEL_API_KEY
+  agents: muse-spark-1.3
+  routing: muse-ember-1.1' "$(cat "$CALLS.start")"
+says "names are shown as they are" "Ann * Ash >"
+says "an address can come later" "Bo"
+
+new 'X\nhttps://m.test/v1\nMY_KEY\nbig\nsmall\nlist\n.\n'
+is "another model can be named" 'company: "X"
+model:
+  url: "https://m.test/v1"
+  key: "env:MY_KEY"
+  agents: "big"
+  routing: "small"' "$(cat "$CALLS.start")"
+[ ! -e "$file" ] && echo "PASS nothing is written before the person has seen it" || { echo "FAIL a file was written"; failed=1; }
+
+new 'X\n\nlist\n.\nBo leads the lab\nno, Ann does\n \na@x.test\nb@x.test\nn\n'
+is "it tries again with everything that was said" 'org [list] [Bo leads the lab] [no, Ann does]' "$(printf '%s\n' "$calls" | grep 'org \[' | tail -1)"
+is "no to the review leaves the new file there" "complete, new 0" "$(cat "$file") $code"
+
+new 'X\n\nlist\n.\n\nwrong\n\na@x.test\nb@x.test\nn\n'
+is "wrong addresses are asked for again" "emails [a@x.test] [b@x.test]" "$(printf '%s\n' "$calls" | grep 'emails \[' | tail -1)"
+
+touch "$FAIL"
+new 'X\n\nlist\n.\n\n\n\n\nn\n'
+is "after a failure the list is still there" "2 complete, new" "$(printf '%s\n' "$calls" | grep -c '^org \[list') $(cat "$file")"
+touch "$FAIL"
+new 'X\n\nlist\n.\nn\n'
+[ ! -e "$file" ] && [ "$code" = 1 ] && echo "PASS or it stops" || { echo "FAIL after a failure and a no"; failed=1; }
+
+new '\n'
+[ ! -e "$file" ] && [ "$code$calls" = 0 ] && echo "PASS a wrong file name costs one Enter" || { echo "FAIL Enter at the company"; failed=1; }
+export NOKEY=yes; new 'X\n\nlist\n.\n'; unset NOKEY
+is "a missing key comes before the list" "org 1" "$calls $code"
+
+long="$(printf '%01000d' 0)"
+new "X\\n\\n$long\\n.\\n"
+is "a line that a terminal cuts off isn't used" "org 1" "$calls $code"
+says "it says what to do instead" "list.txt"
+printf '%s\n  Bo' "$long" > "$work/people.txt"
+new 'X\n\ny\n\n\n\nn\n' "$work/people.txt"
+is "from a file it is" "org [$long
+  Bo]" "$(printf '%s\n' "$calls" | sed -n 2,3p)"
+new 'X\n\nn\n' "$work/people.txt"
+is "and nothing is sent without a yes" "org 0" "$calls $code"
+
+run complete 'n\n'
+echo complete > "$file"; code=0; shown="$(./deploy/charters.sh "$file" "$work/people.txt" 2>&1 < /dev/null)" || code=$?
+is "a list doesn't replace a file" "complete 1" "$(cat "$file") $code"
 
 exit $failed
