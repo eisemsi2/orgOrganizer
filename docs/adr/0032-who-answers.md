@@ -48,7 +48,7 @@ With `muse-ember-1.1`, on 2026-12-30:
 
 | Org | Runs | Asked |
 |---|---|---|
-| the guide's six positions, two of them with "refunds" | 9 | about refunds in 9 of 9, about the return period in 5 |
+| the guide's six positions, two of them with "refunds" | 9 | about refunds in 9 of 9, about the return period in 6 |
 | four positions in German, two of them with "Liefertermine" | 6 | about these in 6 of 6 |
 | ten positions with long charters that name what they leave to others | 5 | once, in 1 of 5. Everything else was settled |
 

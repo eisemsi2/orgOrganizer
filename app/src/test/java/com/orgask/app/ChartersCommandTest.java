@@ -391,6 +391,18 @@ class ChartersCommandTest {
     }
 
     @Test
+    void aTitleIsOneFieldOnOneLine() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        ChartersCommand.decisions(new Undecided(List.of(new Undecided.Decision(1, "news", List.of(new Undecided.Candidate("A\tB", ""),
+                new Undecided.Candidate("C\nState: x", "")), List.of("D\r\nE", "F"), List.of())), 3, List.of(), List.of(), new Usage(1, TokenUsage.NONE)),
+                new PrintStream(out, true, StandardCharsets.UTF_8));
+
+        assertThat(out.toString(StandardCharsets.UTF_8).lines()).contains("Others: D E\tF", "Choose: A B\tC State: x",
+                "Decide: 3 more to decide. They come up when you run this again.").noneMatch("State: x"::equals);
+    }
+
+    @Test
     void theStateKeepsEveryDetail() {
         Undecided open = new Undecided(List.of(new Undecided.Decision(2, "Rückgaben \"heute\"", List.of(new Undecided.Candidate("A, B", "x"),
                 new Undecided.Candidate("C", "")), List.of("D"), List.of(new Problem.Line("Q\\?", "C", "A, B, C")))), 3, List.of(

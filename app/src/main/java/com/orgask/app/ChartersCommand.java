@@ -261,7 +261,7 @@ final class ChartersCommand {
     }
 
     /** The words after "Decide: " are for the person, everything else is for the script that asks them. */
-    private static void decisions(Undecided open, PrintStream out) {
+    static void decisions(Undecided open, PrintStream out) {
         int all = open.decisions().size();
         for (int i = 0; i < all; i++) {
             Undecided.Decision decision = open.decisions().get(i);

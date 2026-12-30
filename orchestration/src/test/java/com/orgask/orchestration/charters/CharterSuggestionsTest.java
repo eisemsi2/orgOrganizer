@@ -384,7 +384,7 @@ class CharterSuggestionsTest {
         tech = person("Tech", "roadmap, backups, invoices");
         written.put("Billing", List.of("Where are my invoices?", "Who pays invoices?", "Do refunds need a form?"));
         topics.add(topic("money", List.of(1, 2, 3, 4, 4, 9), "Billing", "refunds", "Support", "refunds"));
-        topics.add(topic("late", List.of(2), "Billing", "invoices", "Cloud", "invoices"));
+        topics.add(topic("late", List.of(2), "Billing", "refunds", "Support", "refunds"));
 
         Undecided open = (Undecided) step(ceo());
 
@@ -421,6 +421,22 @@ class CharterSuggestionsTest {
 
         assertThat(open.decisions()).extracting(Undecided.Decision::topic).containsExactly("t5", "t1", "t2", "t3", "t4");
         assertThat(open.more()).isZero();
+    }
+
+    @Test
+    void theRestIsForTheNextRun() {
+        List<String> questions = IntStream.range(0, 6).mapToObj(i -> "Do refunds take long " + i + "?").toList();
+        written.put("Support", questions.subList(0, 3));
+        written.put("Billing", questions.subList(3, 6));
+        for (int i = 1; i <= 6; i++) {
+            topics.add(topic("t" + i, List.of(i), "Billing", "refunds", "Support", "refunds"));
+        }
+
+        Undecided open = (Undecided) step(ceo());
+
+        assertThat(open.decisions()).hasSize(5);
+        assertThat(open.more()).isEqualTo(1);
+        assertThat(open.others()).as("nor does the model decide it").isEmpty();
     }
 
     @Test

@@ -140,7 +140,7 @@ final class Decider {
         List<Candidate> candidates = chart.all().stream().filter(position -> got.contains(position.title())).map(position ->
                 new Candidate(position.title(), says(position, words.getOrDefault(position.title(), "")))).toList();
         // Whoever has a candidate below them gets the question already, so a test couldn't tell the difference.
-        List<String> anyoneElse = chart.all().stream().filter(position -> position != chart.top() && chart.reachable(position.title())
+        List<String> anyoneElse = chart.all().stream().filter(position -> chart.reachable(position.title())
                 && got.stream().noneMatch(title -> chart.inBranch(title, position.title()))).map(Position::title).toList();
         return Optional.of(new Decision(questions.getFirst().finding(), topic, candidates, anyoneElse,
                 questions.stream().map(one -> Suggester.line(one.question())).toList()));
