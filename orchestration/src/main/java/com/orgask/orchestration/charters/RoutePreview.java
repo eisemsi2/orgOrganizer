@@ -3,6 +3,7 @@ package com.orgask.orchestration.charters;
 import com.orgask.graph.BindingKind;
 import com.orgask.llm.LlmClient;
 import com.orgask.orchestration.charters.Preview.Does;
+import com.orgask.orchestration.charters.Preview.Gap;
 import com.orgask.orchestration.charters.Preview.Outcome;
 import com.orgask.orchestration.charters.Preview.Stop;
 import com.orgask.orchestration.routing.RoutingDecision;
@@ -11,11 +12,12 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
-import java.util.stream.Stream;
 
 /**
  * Where one question would go (FR-B11), with the router that real questions get. It takes several runs, because the same question
@@ -42,7 +44,7 @@ public final class RoutePreview {
         this.pause = pause;
     }
 
-    /** @throws ReviewStopped if there is no question, or the provider can't be used */
+    /** @throws ReviewStopped if there is no question or nowhere to go, or the provider can't be used */
     public Preview run(String typed, Consumer<String> progress) {
         String question = typed.strip();
         if (question.isEmpty()) {
@@ -51,6 +53,9 @@ public final class RoutePreview {
         if (question.length() > RoutingDecision.MAX_QUESTION_LENGTH) {
             throw new ReviewStopped("A question can have %,d characters at most.".formatted(RoutingDecision.MAX_QUESTION_LENGTH));
         }
+        if (chart.top().reports().isEmpty()) {
+            throw new ReviewStopped("There is only one position, so a question can't go anywhere else.");
+        }
         int managers = (int) chart.all().stream().filter(position -> !position.reports().isEmpty()).count();
         progress.accept("Following your question through the org, %d times".formatted(RUNS));
         return Work.with(client, model, RUNS * managers, RUNS, pause, progress, work -> {
@@ -58,7 +63,7 @@ public final class RoutePreview {
             work.follow(chart, List.of(asked), 0, RUNS);
             List<Chart.Trip> trips = List.copyOf(asked.runs());
             List<Outcome> outcomes = outcomes(trips);
-            return new Preview(question, trips.size(), stops(trips, outcomes.getFirst()), outcomes, notAsked(trips), work.used());
+            return new Preview(question, trips.size(), stops(trips, outcomes.getFirst()), outcomes, gaps(trips), work.used());
         });
     }
 
@@ -73,9 +78,10 @@ public final class RoutePreview {
                         .thenComparing(outcome -> outcome.asked().toString())).toList();
     }
 
-    /** In the order of the org. */
+    /** Whoever would really be asked, in the order of the org. */
     private List<String> asked(Chart.Trip trip) {
-        return chart.all().stream().map(Position::title).filter(trip.ends()::contains).toList();
+        return chart.all().stream().filter(position -> trip.ends().contains(position.title()))
+                .filter(position -> !does(position, trip).equals(Optional.of(Does.NOBODY_THERE))).map(Position::title).toList();
     }
 
     private List<Stop> stops(List<Chart.Trip> trips, Outcome most) {
@@ -104,11 +110,18 @@ public final class RoutePreview {
         };
     }
 
-    private static Map<String, Integer> notAsked(List<Chart.Trip> trips) {
-        Map<String, Integer> times = new LinkedHashMap<>();
-        trips.forEach(trip -> trip.decisions().values().stream()
-                .flatMap(decision -> decision instanceof RoutingDecision.Delegate delegate ? delegate.notAsked().stream() : Stream.of())
-                .distinct().forEach(part -> times.merge(part.strip(), 1, Integer::sum)));
+    private static Map<Gap, Integer> gaps(List<Chart.Trip> trips) {
+        Map<Gap, Integer> times = new LinkedHashMap<>();
+        for (Chart.Trip trip : trips) {
+            Set<Gap> gaps = new LinkedHashSet<>();
+            trip.decisions().forEach((title, decision) -> {
+                if (decision instanceof RoutingDecision.Delegate delegate) {
+                    delegate.notAsked().forEach(part -> gaps.add(new Gap(title, false, part.strip())));
+                }
+            });
+            trip.limited().forEach((title, told) -> gaps.add(new Gap(title, true, told)));
+            gaps.forEach(gap -> times.merge(gap, 1, Integer::sum));
+        }
         return times;
     }
 }

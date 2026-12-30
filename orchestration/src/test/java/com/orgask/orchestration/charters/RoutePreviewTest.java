@@ -119,20 +119,38 @@ class RoutePreviewTest {
     }
 
     @Test
-    void partsThatNobodyWouldGetAreShown() {
+    void partsThatWereNotPassedOnAreShownWithThePositionThatDropsThem() {
         choices.put("CEO", List.of(new Choice("delegate", List.of("Head of Customers"), List.of("who approves it")), to("Head of Customers")));
 
         Preview preview = preview();
 
-        assertThat(preview.notAsked()).containsExactly(Map.entry("who approves it", 1));
-        assertThat(PreviewText.of(preview, "x")).contains("\nNobody would get this part:\n     \"who approves it\" (1 of 5)\n");
+        // Another branch may still get it, so it doesn't say "nobody"
+        assertThat(PreviewText.of(preview, "x")).contains("\nLeft out on the way:\n     CEO doesn't pass on \"who approves it\" (1 of 5)\n");
     }
 
     @Test
     void aPartThatTheRouterDidNotQuoteStillCounts() {
         choices.put("CEO", List.of(new Choice("delegate", List.of("Head of Customers"), List.of("the approval process"))));
 
-        assertThat(PreviewText.of(preview(), "x")).contains("\nNobody would get this part:\n     one that the router didn't quote (5 of 5)\n");
+        assertThat(PreviewText.of(preview(), "x")).contains("\nLeft out on the way:\n     CEO doesn't pass on a part that the router didn't quote (5 of 5)\n");
+    }
+
+    @Test
+    void reportsThatTheLimitLeavesOutAreMentioned() {
+        choices.put("Head of Customers", List.of(to("Billing", "Support")));
+
+        Preview preview = new RoutePreview(model, "m", ceo, 4, 2, Duration.ZERO).run(QUESTION, progress -> {});
+
+        assertThat(PreviewText.of(preview, "x")).as("in the words of a real answer, ADR-0024").contains("\nLeft out on the way:\n"
+                + "     Head of Customers has more reports than the 2 that one question may go to, so some were not asked (5 of 5)\n");
+        asked.clear();
+        assertThat(PreviewText.of(new RoutePreview(model, "m", ceo, 4, 3, Duration.ZERO).run(QUESTION, progress -> {}), "x")).doesNotContain("Left out");
+    }
+
+    @Test
+    void oneAloneCannotBeAsked() {
+        assertThatThrownBy(() -> new RoutePreview(model, "m", it, 4, 8, Duration.ZERO).run(QUESTION, progress -> {}))
+                .isInstanceOf(ReviewStopped.class).hasMessage("There is only one position, so a question can't go anywhere else.");
     }
 
     @Test
@@ -142,7 +160,11 @@ class RoutePreviewTest {
 
         choices.put("CEO", List.of(to("Head of Customers")));
         choices.put("Head of Customers", List.of(to("Rental")));
-        assertThat(PreviewText.of(preview(), "x")).contains("Rental             5 of 5   nobody holds it, so nobody answers\n");
+        assertThat(PreviewText.of(preview(), "x")).contains("Rental             5 of 5   nobody holds it, so nobody answers\n",
+                "Nobody would be asked, so the question stays without an answer.");
+
+        choices.put("Head of Customers", List.of(to("Rental", "Support")));
+        assertThat(PreviewText.of(preview(), "x")).contains("nobody holds it, so nobody answers\n", "Always the same: Support.");
     }
 
     @Test
@@ -162,7 +184,7 @@ class RoutePreviewTest {
             throw new LlmException(LlmException.Kind.INVALID_OUTPUT, "no JSON");
         });
 
-        assertThat(PreviewText.of(preview(), "x")).contains("Always the same: Billing, Support, Rental and IT.")
+        assertThat(PreviewText.of(preview(), "x")).contains("Always the same: Billing, Support and IT.")
                 .contains("CEO: LLM router unavailable (invalid_output); rule-based routing: asks all 2 direct reports");
     }
 

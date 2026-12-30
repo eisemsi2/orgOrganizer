@@ -10,9 +10,9 @@ import java.util.Optional;
  * @param runs       how often it was followed
  * @param stops      everybody it was passed to in some run, in the order of the org
  * @param outcomes   who would be asked to answer, the most frequent first
- * @param notAsked   parts of the question that nobody would get, and in how many runs; blank if the router couldn't quote it
+ * @param gaps       what wasn't passed on, and in how many runs
  */
-public record Preview(String question, int runs, List<Stop> stops, List<Outcome> outcomes, Map<String, Integer> notAsked,
+public record Preview(String question, int runs, List<Stop> stops, List<Outcome> outcomes, Map<Gap, Integer> gaps,
         Usage used) {
 
     /** What happens at a position, apart from passing the question on. */
@@ -26,6 +26,14 @@ public record Preview(String question, int runs, List<Stop> stops, List<Outcome>
      */
     public record Stop(String title, int level, int seen, Map<Does, Integer> does, Optional<String> reason) {}
 
-    /** @param asked empty if nobody would be */
+    /** @param asked without positions that nobody holds; empty if nobody would be asked */
     public record Outcome(List<String> asked, int times) {}
+
+    /**
+     * Another branch may still get what is missing here, so this is about one position only.
+     *
+     * @param limit whether the fan-out limit left reports out; {@code text} is what the asker would be told then
+     * @param text  otherwise the part of the question, blank if the router couldn't quote it
+     */
+    public record Gap(String title, boolean limit, String text) {}
 }

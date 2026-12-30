@@ -1,6 +1,7 @@
 package com.orgask.orchestration.charters;
 
 import com.orgask.orchestration.charters.Preview.Does;
+import com.orgask.orchestration.charters.Preview.Gap;
 import com.orgask.orchestration.charters.Preview.Outcome;
 import com.orgask.orchestration.charters.Preview.Stop;
 import java.util.ArrayList;
@@ -23,10 +24,9 @@ public final class PreviewText {
         } else {
             parts.add(most.asked().isEmpty() ? "Nobody would be asked, so the question stays without an answer." : "Always the same: " + who(most) + ".");
         }
-        if (!preview.notAsked().isEmpty()) {
-            parts.add((preview.notAsked().size() == 1 ? "Nobody would get this part:\n" : "Nobody would get these parts:\n") + preview.notAsked().entrySet().stream()
-                    .map(part -> "     %s (%d of %d)".formatted(part.getKey().isEmpty() ? "one that the router didn't quote" : "\"" + part.getKey() + "\"",
-                            part.getValue(), preview.runs())).collect(Collectors.joining("\n")));
+        if (!preview.gaps().isEmpty()) {
+            parts.add("Left out on the way:\n" + preview.gaps().entrySet().stream().map(gap -> "     %s %s (%d of %d)".formatted(gap.getKey().title(),
+                    words(gap.getKey()), gap.getValue(), preview.runs())).collect(Collectors.joining("\n")));
         }
         parts.add((preview.outcomes().size() == 1 ? "Why" : "Why it went to " + who(most)) + ", in the router's words:\n" + preview.stops().stream()
                 .filter(stop -> stop.reason().isPresent()).map(stop -> "     " + stop.title() + ": " + Reviewer.clean(stop.reason().orElseThrow()).replaceFirst("^LLM router: ", ""))
@@ -57,6 +57,10 @@ public final class PreviewText {
             case NOBODY_THERE -> "nobody holds it, so nobody answers";
             case TURNS_IT_DOWN -> "turns it down";
         };
+    }
+
+    private static String words(Gap gap) {
+        return gap.limit() ? gap.text() : "doesn't pass on " + (gap.text().isEmpty() ? "a part that the router didn't quote" : "\"" + gap.text() + "\"");
     }
 
     private static String who(Outcome outcome) {
