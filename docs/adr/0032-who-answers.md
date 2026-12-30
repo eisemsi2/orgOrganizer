@@ -1,6 +1,6 @@
 # ADR-0032: When two positions get the same question, a person decides who answers
 
-- **Status:** Proposed. Decided by the user on 2026-12-28 (#47): people decide who should answer, instead of approving wording.
+- **Status:** Accepted (2026-12-30). Decided by the user on 2026-12-28 (#47): people decide who should answer, instead of approving wording.
 - **Date:** 2026-12-30
 
 ## Context

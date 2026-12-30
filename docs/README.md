@@ -50,4 +50,4 @@ Decisions are recorded as ADRs in [adr/](adr/) using [the template](adr/0000-tem
 | [0029](adr/0029-charter-suggestions.md) | Suggested charter changes are tested before a person picks them | Accepted |
 | [0030](adr/0030-charters-from-one-line.md) | One line per position becomes its charter | Accepted |
 | [0031](adr/0031-facts-for-agents.md) | A person answers what an agent can't, once, in its charter | Accepted |
-| [0032](adr/0032-who-answers.md) | When two positions get the same question, a person decides who answers | Proposed |
+| [0032](adr/0032-who-answers.md) | When two positions get the same question, a person decides who answers | Accepted |
