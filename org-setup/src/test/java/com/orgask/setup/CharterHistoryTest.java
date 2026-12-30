@@ -1,0 +1,152 @@
+package com.orgask.setup;
+
+import static com.orgask.setup.CharterChange.How.ASSISTANT;
+import static com.orgask.setup.CharterChange.How.HAND;
+import static com.orgask.setup.CharterChange.How.RESTORE;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.orgask.core.Charter;
+import com.orgask.setup.CharterChange.Share;
+import com.orgask.setup.CharterChange.Tests;
+import com.orgask.setup.CharterHistory.Run;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalDouble;
+import org.junit.jupiter.api.Test;
+
+/** ADR-0034: what becomes a change, and how to get back. */
+class CharterHistoryTest {
+
+    private static final Run MONDAY = new Run(OffsetDateTime.parse("2026-12-28T10:00:00+01:00"), "Maya");
+    private static final Run TUESDAY = new Run(OffsetDateTime.parse("2026-12-29T10:00:00+01:00"), "Tom");
+    private static final Tests REVIEW = new Tests("review", "small", 12, new Share(OptionalDouble.empty(), 0.9), new Share(OptionalDouble.empty(), 0.7),
+            Optional.empty(), Optional.empty());
+
+    @Test
+    void aFileWithoutAHistoryStartsWithItsFirstVersion() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Sales", "prices", "Lab", ""), MONDAY);
+
+        assertThat(history.changes()).containsExactly(new CharterChange(1, MONDAY.at(), "Maya", HAND, List.of("first version"),
+                Map.of("Sales", Optional.of(charter("prices"))), List.of()));
+        assertThat(CharterHistory.EMPTY.withEdits(charters("Sales", ""), MONDAY)).as("there is no charter yet").isEqualTo(CharterHistory.EMPTY);
+    }
+
+    @Test
+    void whatWasEditedByHandIsAChangeOfItsOwn() {
+        CharterHistory first = CharterHistory.EMPTY.withEdits(charters("Sales", "prices", "Lab", "tests", "Office", "mail"), MONDAY);
+
+        CharterHistory second = first.withEdits(charters("Sales", "prices", "Lab", "tests, repairs", "Desk", "visitors"), TUESDAY);
+
+        assertThat(second.changes()).hasSize(2);
+        assertThat(second.changes().getLast()).isEqualTo(new CharterChange(2, TUESDAY.at(), "Tom", HAND, List.of("edited by hand"),
+                Map.of("Lab", Optional.of(charter("tests, repairs")), "Desk", Optional.of(charter("visitors")), "Office", Optional.empty()), List.of()));
+        assertThat(second.latest()).isEqualTo(charters("Sales", "prices", "Lab", "tests, repairs", "Desk", "visitors"));
+        assertThat(second.after(1)).isEqualTo(charters("Sales", "prices", "Lab", "tests", "Office", "mail"));
+        assertThat(second.withEdits(second.latest(), MONDAY)).as("nothing has changed").isEqualTo(second);
+    }
+
+    @Test
+    void oneRunIsOneChange() {
+        CharterHistory first = CharterHistory.EMPTY.withEdits(charters("Sales", "prices"), MONDAY);
+
+        CharterHistory drafted = first.withAssistant(charters("Sales", "prices", "Lab", "tests"), TUESDAY, List.of("first charters: Lab"), List.of(REVIEW));
+        CharterHistory edited = drafted.withAssistant(charters("Sales", "prices, orders", "Lab", "tests"), TUESDAY, List.of("orders: Sales answers"), List.of());
+
+        assertThat(edited.changes()).hasSize(2);
+        assertThat(edited.changes().getLast()).isEqualTo(new CharterChange(2, TUESDAY.at(), "Tom", ASSISTANT,
+                List.of("first charters: Lab", "orders: Sales answers"),
+                Map.of("Sales", Optional.of(charter("prices, orders")), "Lab", Optional.of(charter("tests"))), List.of(REVIEW)));
+
+        Run later = new Run(TUESDAY.at().plusMinutes(5), "Tom");
+        assertThat(edited.withAssistant(charters("Sales", "x", "Lab", "tests"), later, List.of("y"), List.of()).changes()).as("another run").hasSize(3);
+    }
+
+    @Test
+    void editsByHandAreKeptApartFromWhatTheAssistantDoesInTheSameRun() {
+        CharterHistory first = CharterHistory.EMPTY.withEdits(charters("Sales", "prices"), MONDAY);
+
+        CharterHistory both = first.withEdits(charters("Sales", "prices, orders"), TUESDAY)
+                .withAssistant(charters("Sales", "prices, orders, refunds"), TUESDAY, List.of("refunds: Sales answers"), List.of());
+
+        assertThat(both.changes()).extracting(CharterChange::how).containsExactly(HAND, HAND, ASSISTANT);
+        assertThat(both.after(2)).isEqualTo(charters("Sales", "prices, orders"));
+    }
+
+    @Test
+    void whatTheReviewMeasuredBelongsToTheNewestChange() {
+        CharterHistory first = CharterHistory.EMPTY.withEdits(charters("Sales", "prices"), MONDAY);
+
+        CharterHistory tested = first.withReview(REVIEW);
+
+        assertThat(tested.changes().getLast().tests()).containsExactly(REVIEW);
+        assertThat(tested.withReview(new Tests("review", "small", 9, new Share(OptionalDouble.empty(), 0.1), new Share(OptionalDouble.empty(), 0.1), Optional.empty(),
+                Optional.empty()))).as("a later review of the same charters asks other questions, so it doesn't replace the first").isEqualTo(tested);
+        assertThat(CharterHistory.EMPTY.withReview(REVIEW)).isEqualTo(CharterHistory.EMPTY);
+    }
+
+    @Test
+    void restoringBringsBackChartersAsANewChange() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Sales", "prices", "Office", "mail"), MONDAY)
+                .withEdits(charters("Sales", "everything", "Office", "mail", "Lab", "tests"), TUESDAY)
+                .withEdits(charters("Sales", "everything", "Lab", "tests"), new Run(TUESDAY.at().plusHours(1), "Tom"));
+
+        CharterHistory.Restored restored = history.restore(1, history.latest(), new Run(TUESDAY.at().plusHours(2), "Maya"));
+
+        assertThat(restored.charters()).as("only what has to change in the file").isEqualTo(charters("Sales", "prices"));
+        assertThat(restored.stay()).as("came later").containsExactly("Lab");
+        assertThat(restored.gone()).containsExactly("Office");
+        assertThat(restored.history().changes()).hasSize(4);
+        assertThat(restored.history().changes().getLast()).isEqualTo(new CharterChange(4, TUESDAY.at().plusHours(2), "Maya", RESTORE,
+                List.of("back to change 1"), Map.of("Sales", Optional.of(charter("prices"))), List.of()));
+        assertThat(restored.history().latest()).isEqualTo(charters("Sales", "prices", "Lab", "tests"));
+    }
+
+    @Test
+    void editsThatNoChangeHasYetAreRecordedBeforeRestoring() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Sales", "prices"), MONDAY);
+
+        CharterHistory after = history.restore(1, charters("Sales", "prices, orders"), TUESDAY).history();
+
+        assertThat(after.changes()).extracting(CharterChange::how).containsExactly(HAND, HAND, RESTORE);
+        assertThat(after.after(2)).as("they can be brought back, too").isEqualTo(charters("Sales", "prices, orders"));
+        assertThat(after.latest()).isEqualTo(charters("Sales", "prices"));
+    }
+
+    @Test
+    void restoringWhatIsThereAlreadyChangesNothing() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Sales", "prices"), MONDAY);
+
+        CharterHistory.Restored restored = history.restore(1, history.latest(), TUESDAY);
+
+        assertThat(restored.charters()).isEmpty();
+        assertThat(restored.history()).isEqualTo(history);
+        for (int number : List.of(0, 2, -1)) {
+            assertThatThrownBy(() -> history.restore(number, history.latest(), TUESDAY)).isInstanceOf(OrgFileException.class)
+                    .hasMessageContaining("There is no change " + number);
+        }
+    }
+
+    @Test
+    void changesAreNumberedWithoutGaps() {
+        CharterChange first = CharterHistory.EMPTY.withEdits(charters("Sales", "prices"), MONDAY).changes().getFirst();
+
+        assertThatThrownBy(() -> new CharterHistory(List.of(first, first))).isInstanceOf(OrgFileException.class)
+                .hasMessageContaining("line 2: change 2 is expected here, but it says 1");
+    }
+
+    private static Charter charter(String answers) {
+        return new Charter(answers, Optional.empty(), Optional.empty());
+    }
+
+    /** Title, answers, title, answers, ... */
+    private static Map<String, Charter> charters(String... all) {
+        Map<String, Charter> charters = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < all.length; i += 2) {
+            charters.put(all[i], charter(all[i + 1]));
+        }
+        return charters;
+    }
+}

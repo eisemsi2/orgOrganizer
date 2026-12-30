@@ -1,0 +1,124 @@
+package com.orgask.setup;
+
+import com.orgask.core.Charter;
+import com.orgask.setup.CharterChange.How;
+import com.orgask.setup.CharterChange.Tests;
+import com.orgask.setup.OrgFileException.Mistake;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Stream;
+
+/** Every change to the charters of an org file, the oldest first (ADR-0034). */
+public record CharterHistory(List<CharterChange> changes) {
+
+    public static final CharterHistory EMPTY = new CharterHistory(List.of());
+
+    /** One start of the command. Everything that the assistant does in it is one change. */
+    public record Run(OffsetDateTime at, String who) {}
+
+    /**
+     * @param charters what has to change in the file
+     * @param stay     positions that came later, so they keep their charter
+     * @param gone     positions that had a charter then and aren't in the file any more
+     */
+    public record Restored(CharterHistory history, Map<String, Charter> charters, List<String> stay, List<String> gone) {}
+
+    /** @throws OrgFileException if the numbers aren't 1, 2, 3, ... */
+    public CharterHistory {
+        changes = List.copyOf(changes);
+        for (int i = 0; i < changes.size(); i++) {
+            if (changes.get(i).number() != i + 1) {
+                throw new OrgFileException(List.of(new Mistake(i + 1, "change %d is expected here, but it says %d".formatted(i + 1, changes.get(i).number()))));
+            }
+        }
+    }
+
+    public Map<String, Charter> latest() {
+        return after(changes.size());
+    }
+
+    /** All charters as they were after this change. */
+    public Map<String, Charter> after(int number) {
+        Map<String, Charter> charters = new LinkedHashMap<>();
+        for (CharterChange change : changes.subList(0, number)) {
+            change.charters().forEach((title, charter) -> charter.ifPresentOrElse(some -> charters.put(title, some), () -> charters.remove(title)));
+        }
+        return charters;
+    }
+
+    /** @param now the charters in the file; what the history doesn't know yet was edited by hand */
+    public CharterHistory withEdits(Map<String, Charter> now, Run run) {
+        Map<String, Optional<Charter>> different = different(latest(), now);
+        return different.isEmpty() ? this : and(new CharterChange(changes.size() + 1, run.at(), run.who(), How.HAND,
+                List.of(changes.isEmpty() ? "first version" : "edited by hand"), different, List.of()));
+    }
+
+    /** @param now the charters after the assistant has changed some */
+    public CharterHistory withAssistant(Map<String, Charter> now, Run run, List<String> why, List<Tests> tests) {
+        CharterChange last = changes.isEmpty() ? null : changes.getLast();
+        if (last == null || last.how() != How.ASSISTANT || !last.at().isEqual(run.at())) {
+            return and(new CharterChange(changes.size() + 1, run.at(), run.who(), How.ASSISTANT, why, different(latest(), now), tests));
+        }
+        // The run goes on, so it's still the same change
+        CharterHistory before = new CharterHistory(changes.subList(0, changes.size() - 1));
+        return before.and(new CharterChange(last.number(), last.at(), last.who(), How.ASSISTANT, Stream.concat(last.why().stream(), why.stream()).toList(),
+                different(before.latest(), now), Stream.concat(last.tests().stream(), tests.stream()).toList()));
+    }
+
+    /** A review measures the charters as they are, so it belongs to the change that made them. The first one counts. */
+    public CharterHistory withReview(Tests review) {
+        if (changes.isEmpty() || !changes.getLast().tests().isEmpty()) {
+            return this;
+        }
+        CharterChange last = changes.getLast();
+        return new CharterHistory(changes.subList(0, changes.size() - 1)).and(new CharterChange(last.number(), last.at(), last.who(), last.how(), last.why(),
+                last.charters(), List.of(review)));
+    }
+
+    /**
+     * Brings back the charters as they were after a change, but no positions. What was edited by hand since is recorded first.
+     *
+     * @param now the charters in the file, also the empty ones
+     */
+    public Restored restore(int number, Map<String, Charter> now, Run run) {
+        if (number < 1 || number > changes.size()) {
+            throw new OrgFileException(List.of(new Mistake(0, "There is no change " + number + ". The history says which ones there are.")));
+        }
+        CharterHistory known = withEdits(now, run);
+        Map<String, Charter> then = after(number);
+        Map<String, Charter> target = new LinkedHashMap<>(now);
+        target.replaceAll((title, charter) -> then.getOrDefault(title, charter));
+        Map<String, Charter> back = new LinkedHashMap<>();
+        different(known.latest(), target).forEach((title, charter) -> back.put(title, charter.orElseThrow()));
+        CharterHistory after = back.isEmpty() ? known : known.and(new CharterChange(known.changes().size() + 1, run.at(), run.who(), How.RESTORE,
+                List.of("back to change " + number), different(known.latest(), target), List.of()));
+        return new Restored(after, back, now.keySet().stream().filter(title -> hasCharter(now.get(title)) && !then.containsKey(title)).toList(),
+                then.keySet().stream().filter(title -> !now.containsKey(title)).toList());
+    }
+
+    private CharterHistory and(CharterChange change) {
+        return new CharterHistory(Stream.concat(changes.stream(), Stream.of(change)).toList());
+    }
+
+    /** New and changed ones as they are now, in the order of the file, and then those that are gone. */
+    private static Map<String, Optional<Charter>> different(Map<String, Charter> before, Map<String, Charter> now) {
+        Map<String, Optional<Charter>> different = new LinkedHashMap<>();
+        now.forEach((title, charter) -> {
+            if (hasCharter(charter) && !charter.equals(before.get(title))) {
+                different.put(title, Optional.of(charter));
+            }
+        });
+        List<String> gone = new ArrayList<>(before.keySet());
+        gone.removeIf(title -> now.containsKey(title) && hasCharter(now.get(title)));
+        gone.forEach(title -> different.put(title, Optional.empty()));
+        return different;
+    }
+
+    private static boolean hasCharter(Charter charter) {
+        return !charter.answers().isEmpty();
+    }
+}
