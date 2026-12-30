@@ -42,6 +42,7 @@ nothing about a private graph can show up in the company's history (FR-D2). `org
 - Changes that were never loaded aren't in the database: whoever goes from change 2 to change 5 finds 5 there, and 3 and 4 only in the file.
 - Versions from before this have no change. Neither do charters that were stored without `org.sh`.
 - `org.sh` asks for a name if Git has none, but only if there is an edit to record.
+- A history that can't be read, after a conflict in Git for example, stops `org.sh` before anything is changed. It names the line.
 - The name now also stands in the database, where everyone who runs the server can read it.
 - An agent reads its charter a moment after its position was routed. If a new one is loaded in between, the decision says the older one.
 - It shows itself only in the preview of `org.sh`, the audit log and with SQL. Pointing out a change that goes wrong is the next part of #51.

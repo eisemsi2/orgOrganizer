@@ -24,8 +24,8 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.transaction.TransactionException;
 
 /**
- * {@code org preview} and {@code org apply <code>}, with the org file on standard input (ADR-0027 §2), after its history if there is one. It uses the app's
- * database settings and starts nothing else: no server, no workers, no Slack.
+ * {@code org preview} and {@code org apply <code>}, with the org file on standard input (ADR-0027 §2), and its history before
+ * it if there is one (ADR-0035). It uses the app's database settings and starts nothing else: no server, no workers, no Slack.
  */
 final class OrgCommand {
 
@@ -44,9 +44,11 @@ final class OrgCommand {
         return args.length > 0 && args[0].equals("org");
     }
 
-    /** @param args     may begin with the size of the history, which then comes before the file (ADR-0035)
-     *  @param settings Spring settings such as {@code --spring.datasource.url=…}, on top of the usual ones
-     *  @return the exit code: 0 done, 1 refused, 2 not understood */
+    /**
+     * @param args     may begin with the size of the history, which then comes before the file
+     * @param settings Spring settings such as {@code --spring.datasource.url=…}, on top of the usual ones
+     * @return the exit code: 0 done, 1 refused, 2 not understood
+     */
     static int run(List<String> args, InputStream file, PrintStream out, String... settings) {
         if (args.size() < 4 || !args.get(1).equals("--history")) {
             return run(args, Optional.empty(), file, out, settings);
