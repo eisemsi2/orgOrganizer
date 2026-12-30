@@ -60,6 +60,15 @@ class PeopleListTest {
     }
 
     @Test
+    void anAddressThatWasNeverThereIsStillMissing() {
+        answers.add(List.of(position(1, "Founder", "Mia", "EMAIL-2", 0), position(2, "Sales", "Tom", "EMAIL-0", 1),
+                position(3, "Lab", "Kim", "EMAIL-99999999999", 1), position(4, "Office", "Lea", "lea@made.up", 1)));
+
+        assertThat(read("Mia, Founder, mia@x.test. Tom, Sales. Kim, Lab. Lea, Office").people()).extracting(Person::email)
+                .containsOnly(Optional.empty());
+    }
+
+    @Test
     void whatIsWrittenByOthersIsData() {
         answers.add(List.of(position(1, "Founder", "Mia", "", 0)));
 
@@ -79,6 +88,9 @@ class PeopleListTest {
         assertThat(top.reports().getFirst().guessed()).isTrue();
         assertThat(top.reports().getFirst().reports().getFirst().guessed()).isFalse();
         assertThat(top.title()).as("a title starts with a capital letter").isEqualTo("Founder");
+
+        answers.set(0, List.of(guessed(1, "founder", "Mia", 0)));
+        assertThat(read("Mia, founder").top().guessed()).as("the top reports to nobody, so there is nothing to guess").isFalse();
     }
 
     @Test
