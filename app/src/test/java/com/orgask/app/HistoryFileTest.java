@@ -73,6 +73,12 @@ class HistoryFileTest {
             assertThatThrownBy(() -> new HistoryFile(first + "\n" + bad + "\n")).as(bad).isInstanceOf(ReviewStopped.class)
                     .hasMessageStartingWith("The history can't be read.\n  line 2: ");
         }
+        String second = good.lines().skip(1).findFirst().orElseThrow();
+        for (String bad : List.of(second.replace("\"after\":0.75", "\"after\":\"much\""), second.replace("\"before\":0.5", "\"before\":true"),
+                second.replace("\"questions\":9", "\"questions\":\"9\""), second.replace("\"model\":\"small\"", "\"model\":7"))) {
+            assertThat(bad).isNotEqualTo(second);
+            assertThatThrownBy(() -> new HistoryFile(first + "\n" + bad + "\n")).as(bad).isInstanceOf(ReviewStopped.class).hasMessageContaining("line 2: ");
+        }
         assertThatThrownBy(() -> new HistoryFile(first + "\n" + first + "\n")).isInstanceOf(ReviewStopped.class).hasMessageContaining("line 2: change 2 is expected here, but it says 1");
     }
 
