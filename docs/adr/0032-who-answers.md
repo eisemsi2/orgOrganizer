@@ -8,9 +8,13 @@ The most frequent finding between two charters is an overlap: "Billing or Suppor
 suggests changes also picked the position (ADR-0029). It picks the one whose charter fits best, but both charters say "refunds", so
 that's a guess about how the company works. Whoever wanted the other position had to say no and change the file by hand.
 
+This is about writing charters, before anybody asks a real question. Once OrgAsk runs, an overlap stops nothing: both positions are
+asked, their manager's position merges the answers, and its holder reviews them if they contradict each other (ADR-0022).
+
 ## Decision
 
-**1. The same command asks, after the review and before any change is written.** It shows the topic, the test questions with where
+**1. The same command asks, after the review and before any change is written.** Whoever runs it decides, and nobody else in the
+company is asked. It shows the topic, the test questions with where
 they went, and who could answer:
 
 ```
