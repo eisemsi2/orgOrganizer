@@ -41,13 +41,21 @@ public record CharterHistory(List<CharterChange> changes) {
         return after(changes.size());
     }
 
-    /** All charters as they were after this change. */
+    /**
+     * All charters as they were after this change.
+     *
+     * @throws IndexOutOfBoundsException if there is no such change
+     */
     public Map<String, Charter> after(int number) {
         Map<String, Charter> charters = new LinkedHashMap<>();
         for (CharterChange change : changes.subList(0, number)) {
             change.charters().forEach((title, charter) -> charter.ifPresentOrElse(some -> charters.put(title, some), () -> charters.remove(title)));
         }
         return charters;
+    }
+
+    public boolean has(int number) {
+        return number >= 1 && number <= changes.size();
     }
 
     /** @param now the charters in the file; what the history doesn't know yet was edited by hand */
@@ -59,6 +67,9 @@ public record CharterHistory(List<CharterChange> changes) {
 
     /** @param now the charters after the assistant has changed some */
     public CharterHistory withAssistant(Map<String, Charter> now, Run run, List<String> why, List<Tests> tests) {
+        if (different(latest(), now).isEmpty()) {
+            return this;
+        }
         CharterChange last = changes.isEmpty() ? null : changes.getLast();
         if (last == null || last.how() != How.ASSISTANT || !last.at().isEqual(run.at())) {
             return and(new CharterChange(changes.size() + 1, run.at(), run.who(), How.ASSISTANT, why, different(latest(), now), tests));
@@ -82,12 +93,10 @@ public record CharterHistory(List<CharterChange> changes) {
     /**
      * Brings back the charters as they were after a change, but no positions. What was edited by hand since is recorded first.
      *
-     * @param now the charters in the file, also the empty ones
+     * @param number of a change that it {@link #has}
+     * @param now    the charters in the file, also the empty ones
      */
     public Restored restore(int number, Map<String, Charter> now, Run run) {
-        if (number < 1 || number > changes.size()) {
-            throw new OrgFileException(List.of(new Mistake(0, "There is no change " + number + ". The history says which ones there are.")));
-        }
         CharterHistory known = withEdits(now, run);
         Map<String, Charter> then = after(number);
         Map<String, Charter> target = new LinkedHashMap<>(now);

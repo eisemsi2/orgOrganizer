@@ -62,6 +62,7 @@ class CharterHistoryTest {
 
         Run later = new Run(TUESDAY.at().plusMinutes(5), "Tom");
         assertThat(edited.withAssistant(charters("Sales", "x", "Lab", "tests"), later, List.of("y"), List.of()).changes()).as("another run").hasSize(3);
+        assertThat(edited.withAssistant(edited.latest(), later, List.of("nothing"), List.of())).as("nothing has changed").isEqualTo(edited);
     }
 
     @Test
@@ -123,10 +124,8 @@ class CharterHistoryTest {
 
         assertThat(restored.charters()).isEmpty();
         assertThat(restored.history()).isEqualTo(history);
-        for (int number : List.of(0, 2, -1)) {
-            assertThatThrownBy(() -> history.restore(number, history.latest(), TUESDAY)).isInstanceOf(OrgFileException.class)
-                    .hasMessageContaining("There is no change " + number);
-        }
+        assertThat(history.has(1)).isTrue();
+        assertThat(List.of(0, 2, -1)).noneMatch(history::has);
     }
 
     @Test

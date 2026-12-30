@@ -1,7 +1,6 @@
 package com.orgask.setup;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.orgask.core.Charter;
 import com.orgask.setup.CharterChange.Share;
@@ -52,7 +51,7 @@ class CharterHistoryTextTest {
                      Billing, knows
                        + As of today: / 14 days
 
-                Tested with 10 questions about refunds, with the old and the new charters:
+                Refunds: tested with 10 questions, with the old and the new charters:
                       50% → 100%   reached the right position
                       45% → 90%    reached nobody else
                        0% → 100%   of those for agents have their answer in the charter
@@ -60,7 +59,6 @@ class CharterHistoryTextTest {
         assertThat(CharterHistoryText.of(history, 1)).contains("Change 1, 28 Dec 2026, 09:05, Maya, by hand\n\nfirst version\n",
                 "\nTested with 12 questions of a review, after the change:\n      92%   reached the right position\n      71%   reached nobody else\n     Asked with small.");
         assertThat(CharterHistoryText.of(history, 4)).contains(", Tom, restored\n", "\nNot tested.");
-        assertThatThrownBy(() -> CharterHistoryText.of(history, 5)).isInstanceOf(OrgFileException.class).hasMessageContaining("There is no change 5");
     }
 
     @Test
@@ -79,7 +77,19 @@ class CharterHistoryTextTest {
 
         assertThat(CharterHistoryText.of(both).lines().skip(1).findFirst().orElseThrow()).contains("one by one").endsWith("refunds: Sales answers; orders: Sales answers")
                 .doesNotContain("%");
-        assertThat(CharterHistoryText.of(both, 5)).contains("Tested with 4 questions about refunds", "Tested with 5 questions about orders");
+        assertThat(CharterHistoryText.of(both, 5)).contains("Refunds: tested with 4 questions, ", "Orders: tested with 5 questions, ");
+    }
+
+    @Test
+    void aReviewAndAnEditInTheSameRunAreToldApart() {
+        Run run = new Run(AT.plusDays(9), "Tom");
+        Tests review = new Tests("review", "small", 12, new Share(OptionalDouble.empty(), 0.5), new Share(OptionalDouble.empty(), 0.4), Optional.empty(), Optional.empty());
+        CharterHistory both = CharterHistory.EMPTY.withAssistant(Map.of("Sales", prices), run, List.of("first charters: Sales"), List.of()).withReview(review)
+                .withAssistant(Map.of("Sales", new Charter("all", Optional.empty(), Optional.empty())), run, List.of("Refunds: Sales answers"),
+                        List.of(new Tests("refunds", "small", 1, share(0, 1), share(0, 1), Optional.empty(), Optional.of("better"))));
+
+        assertThat(CharterHistoryText.of(both, 1)).contains("Tested with 12 questions of a review, before the edits below:", "Refunds: tested with 1 question, ");
+        assertThat(CharterHistoryText.of(both)).contains("0% → 100%").doesNotContain("50%");
     }
 
     private CharterHistory history() {

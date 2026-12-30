@@ -13,6 +13,9 @@ import com.orgask.orchestration.charters.Problem;
 import com.orgask.orchestration.charters.Suggestion;
 import com.orgask.orchestration.charters.Undecided;
 import com.orgask.orchestration.charters.Usage;
+import com.orgask.setup.CharterChange;
+import com.orgask.setup.CharterChange.Share;
+import com.orgask.setup.CharterChange.Tests;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -21,6 +24,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /** The {@code charters} commands with a stand-in for the model; no database and no server. */
@@ -57,6 +64,7 @@ class ChartersCommandTest {
     private final List<LlmRequest> requests = Collections.synchronizedList(new ArrayList<>());
     private final List<String> urls = new ArrayList<>();
     private LlmException failure;
+    private boolean failAfterTheReview;
     private String printed;
     private String messages;
     private List<Map<String, Object>> suggestions = List.of();
@@ -156,7 +164,7 @@ class ChartersCommandTest {
 
     @Test
     void severalCanBePickedByNumber() {
-        String code = SuggestionCode.of(List.of(change("Sales", "costs"), change("Support", "vouchers"), change("Sales", "offers")));
+        String code = code(List.of(change("Sales", "costs"), change("Support", "vouchers"), change("Sales", "offers")));
 
         assertThat(run(FILE, Map.of(), "charters", "apply", code, " 3, 1 ")).isZero();
         assertThat(printed).contains("answers: prices, costs, offers\n").contains("answers: refunds\n");
@@ -174,7 +182,7 @@ class ChartersCommandTest {
     void allMeansAsManyAsFitAndNumbersMeanExactlyThose() {
         Suggestion one = new Suggestion(1, "t", "Sales", List.of(new Edit("Sales", Edit.Part.ANSWERS, "prices", "costs")));
         Suggestion other = new Suggestion(1, "t", "Sales", List.of(new Edit("Sales", Edit.Part.ANSWERS, "prices", "offers")));
-        String code = SuggestionCode.of(List.of(one, other, change("Support", "vouchers")));
+        String code = code(List.of(one, other, change("Support", "vouchers")));
 
         assertThat(run(FILE, Map.of(), "charters", "apply", code, "all")).isZero();
         assertThat(printed).contains("answers: costs\n").contains("answers: refunds, vouchers\n");
@@ -187,7 +195,7 @@ class ChartersCommandTest {
 
     @Test
     void aPickThatIsNotOnTheListPrintsNoFile() {
-        String code = SuggestionCode.of(List.of(change("Sales", "costs")));
+        String code = code(List.of(change("Sales", "costs")));
 
         for (String pick : List.of("2", "0", "yes", "1 2", "")) {
             assertThat(run(FILE, Map.of(), "charters", "apply", code, pick)).as(pick).isEqualTo(2);
@@ -201,12 +209,12 @@ class ChartersCommandTest {
     void whatNoLongerFitsPrintsNoFile() {
         Suggestion gone = new Suggestion(1, "t", "Sales", List.of(new Edit("Sales", Edit.Part.ANSWERS, "discounts", "")));
 
-        assertThat(run(FILE, Map.of(), "charters", "apply", SuggestionCode.of(List.of(gone)), "all")).isEqualTo(1);
+        assertThat(run(FILE, Map.of(), "charters", "apply", code(List.of(gone)), "all")).isEqualTo(1);
         assertThat(printed).isEmpty();
         assertThat(messages).contains("the file has changed since");
 
         assertThat(run(FILE.replace("held by: sam", "held by: bob"), Map.of(), "charters", "apply",
-                SuggestionCode.of(List.of(change("Sales", "costs"))), "all")).isEqualTo(1);
+                code(List.of(change("Sales", "costs"))), "all")).isEqualTo(1);
         assertThat(printed).isEmpty();
         assertThat(messages).contains("line 16: bob isn't one of the people");
     }
@@ -215,7 +223,7 @@ class ChartersCommandTest {
     void aFileThatIsNotUtf8IsLeftAlone() {
         byte[] latin = FILE.getBytes(StandardCharsets.ISO_8859_1);
 
-        assertThat(run(latin, Map.of(), "charters", "apply", SuggestionCode.of(List.of(change("Sales", "costs"))), "all")).isEqualTo(1);
+        assertThat(run(latin, Map.of(), "charters", "apply", code(List.of(change("Sales", "costs"))), "all")).isEqualTo(1);
 
         assertThat(printed).isEmpty();
         assertThat(messages).contains("isn't in UTF-8");
@@ -436,12 +444,235 @@ class ChartersCommandTest {
         assertThat(UndecidedCode.read(UndecidedCode.of(open))).isEqualTo(open);
     }
 
+    // ------------------------------------------------------------------ the history (ADR-0034)
+
+    @Test
+    void draftPrintsTheHistoryBeforeTheFile() {
+        assertThat(recorded("", UNFINISHED, "draft", base64("prices"), base64("refunds"))).isZero();
+
+        assertThat(changes(history())).extracting(CharterChange::how).containsExactly(CharterChange.How.HAND, CharterChange.How.ASSISTANT);
+        assertThat(changes(history()).getLast().why()).containsExactly("first charters: Sales, Support");
+        assertThat(changes(history()).getLast().charters()).containsOnlyKeys("Sales", "Support");
+        assertThat(changes(history()).getLast().who()).isEqualTo("Zoë");
+        String withHistory = file();
+        run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), "charters", "draft", base64("prices"), base64("refunds"));
+        assertThat(printed).as("the file is the same without a history").isEqualTo(withHistory);
+    }
+
+    @Test
+    void suggestPrintsWhatTheReviewMeasured() {
+        suggestions = List.of(SUGGESTION);
+        assertThat(recorded("", FILE, "suggest")).isZero();
+
+        String history = printed.lines().filter(line -> line.startsWith("History: ")).map(line -> line.substring(9) + "\n").collect(Collectors.joining());
+        assertThat(changes(history)).hasSize(1);
+        Tests tests = changes(history).getFirst().tests().getFirst();
+        assertThat(tests.about()).isEqualTo("review");
+        assertThat(tests.model()).isEqualTo("small-model");
+        assertThat(tests.questions()).isEqualTo(2);
+        assertThat(tests.right()).isEqualTo(new Share(OptionalDouble.empty(), 0.5));
+        assertThat(tests.answered()).contains(new Share(OptionalDouble.empty(), 0));
+
+        run(FILE, Map.of("MODEL_API_KEY", "k"), "charters", "suggest");
+        assertThat(printed).as("nothing to record").doesNotContain("History: ");
+    }
+
+    @Test
+    void whatTheReviewMeasuredIsKeptEvenIfItStopsLater() {
+        failAfterTheReview = true;
+
+        assertThat(recorded("", FILE, "suggest")).isEqualTo(1);
+
+        assertThat(printed.lines().filter(line -> line.startsWith("History: "))).hasSize(1);
+    }
+
+    @Test
+    void applyRecordsWhatWasDecidedAndHowItWasTested() {
+        suggestions = List.of(SUGGESTION);
+        run(FILE, Map.of("MODEL_API_KEY", "k"), "charters", "suggest");
+        String code = printed.lines().filter(line -> line.startsWith("Code: ")).findFirst().orElseThrow().substring(6);
+
+        assertThat(recorded("", FILE, "apply", code, "all")).isZero();
+
+        CharterChange change = changes(history()).getLast();
+        assertThat(change.number()).isEqualTo(2);
+        assertThat(change.why()).containsExactly("Costs: Sales answers");
+        assertThat(change.tests()).singleElement().satisfies(tests -> {
+            assertThat(tests.about()).isEqualTo("costs");
+            assertThat(tests.model()).isEqualTo("small-model");
+            assertThat(tests.verdict()).contains("can't tell");
+            assertThat(tests.right().before().getAsDouble()).isLessThan(tests.right().after());
+        });
+        assertThat(file()).isEqualTo(FILE.replace("answers: prices\n", "answers: prices, what things cost\n"));
+    }
+
+    @Test
+    void editsThatWereTestedTogetherHaveCommonNumbers() {
+        List<Offer.Offered> offered = Stream.of(change("Sales", "costs"), change("Support", "vouchers"), change("Sales", "offers"))
+                .map(one -> new Offer.Offered(one, tests("one", 3))).toList();
+        String code = Offer.code(new Offer(offered, Optional.of(new Offer.Together(List.of(1, 2), tests("both", 8)))));
+
+        recorded("", FILE, "apply", code, "2 1");
+        assertThat(changes(history()).getLast().tests()).containsExactly(tests("both", 8));
+        recorded("", FILE, "apply", code, "1 3");
+        assertThat(changes(history()).getLast().tests()).as("tested one by one").containsExactly(tests("one", 3), tests("one", 3));
+        recorded("", FILE, "apply", code, "3");
+        assertThat(changes(history()).getLast().tests()).containsExactly(tests("one", 3));
+        assertThat(changes(history()).getLast().why()).hasSize(1);
+    }
+
+    @Test
+    void knowRecordsTheQuestionsButOnlyThoseWithAnAnswer() {
+        assertThat(recorded("", FILE, "know", base64("Support"), base64("How long does a refund take?"), base64("Two weeks"),
+                base64("Support"), base64("Who pays?"), base64(""))).isZero();
+
+        assertThat(changes(history()).getLast().why()).containsExactly("Support can answer: How long does a refund take?");
+        assertThat(file()).contains("Two weeks");
+    }
+
+    @Test
+    void theHistoryIsListedAndShowsWhatIsNotInItYet() {
+        assertThat(recorded("", FILE, "history")).isZero();
+        assertThat(printed).isEqualTo("There are no changes yet. The next run starts the history with the charters as they are now.\n");
+
+        recorded("", FILE, "apply", code(List.of(change("Sales", "costs"))), "all");
+        String history = history();
+        String changed = file();
+        assertThat(recorded(history, changed, "history")).isZero();
+        assertThat(printed).contains("30 Dec 2026, 16:40", "Zoë", "50% → 100%", "first version").doesNotContain("by hand");
+
+        assertThat(recorded(history, changed.replace("refunds\n", "refunds, vouchers\n"), "history")).isZero();
+        assertThat(printed).endsWith("\nEdited by hand since then: Support. The next run makes that a change of its own.\n");
+
+        assertThat(recorded(history, changed, "history", "2")).isZero();
+        assertThat(printed).startsWith("Change 2, 30 Dec 2026, 16:40, Zoë, with the assistant\n").contains("- prices\n", "+ prices, costs\n");
+        assertThat(recorded(history, changed, "history", "3")).isEqualTo(1);
+        assertThat(printed).isEqualTo("There is no change 3. The newest is change 2.\n");
+        assertThat(recorded(history, changed, "history", "two")).isEqualTo(2);
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void restorePrintsTheFileAndSaysWhatItWouldDo() {
+        recorded("", FILE, "apply", code(List.of(change("Sales", "costs"))), "all");
+        String history = history();
+        String edited = file().replace("      leaves to others: launches (Zoë)\n", "") + """
+                    - title: Lab
+                      held by: zoe
+                      answers: tests
+                """;
+
+        assertThat(recorded(history, edited, "restore", "1")).isZero();
+
+        assertThat(changes(history())).extracting(CharterChange::how).containsExactly(CharterChange.How.HAND, CharterChange.How.ASSISTANT,
+                CharterChange.How.HAND, CharterChange.How.RESTORE);
+        assertThat(history()).startsWith(history);
+        assertThat(file()).contains("answers: prices\n", "launches (Zoë)", "answers: tests\n");
+        assertThat(messages).isEqualTo("""
+                The file has edits that are in no change yet. They become change 3, so that you can bring them back, too.
+
+                Change 4 brings back the charters as they were after change 1:
+
+                     Sales, answers
+                       - prices, costs
+                       + prices
+                     Sales, leaves to others
+                       + launches (Zoë)
+
+                Lab had no charter then, so it keeps the one it has.
+                """);
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void restoreBringsBackNoPositionsAndSaysWhenThereIsNothingToDo() {
+        recorded("", FILE, "apply", code(List.of(change("Sales", "costs"))), "all");
+        String history = history();
+        String changed = file();
+        String without = changed.substring(0, changed.indexOf("    - title: Support"));
+
+        assertThat(recorded(history, without, "restore", "1")).isZero();
+        assertThat(messages).contains("Support isn't in the file any more. Only charters are brought back, not positions.");
+        assertThat(file()).doesNotContain("Support");
+
+        assertThat(recorded(history, changed, "restore", "2")).isEqualTo(1);
+        assertThat(printed).isEmpty();
+        assertThat(messages).isEqualTo("The charters are already as they were after change 2.\n");
+        assertThat(recorded(history, changed, "restore", "9")).isEqualTo(1);
+        assertThat(messages).contains("There is no change 9.");
+        assertThat(recorded(history, changed, "restore")).isEqualTo(2);
+    }
+
+    @Test
+    void anUnreadableHistoryStopsBeforeItCostsAnything() {
+        for (String[] command : List.of(new String[] {"estimate"}, new String[] {"suggest"}, new String[] {"history"})) {
+            assertThat(recorded("<<<<<<< HEAD\n", FILE, command)).isEqualTo(1);
+            assertThat(printed).startsWith("The history can't be read.\n  line 1: ").doesNotContain("Edited");
+        }
+        assertThat(recorded("{}\n", FILE, "restore", "1")).isEqualTo(1);
+        assertThat(printed).as("no file").isEmpty();
+        assertThat(messages).startsWith("The history can't be read.");
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void whatIsNotAHistoryIsNotUnderstood() {
+        for (List<String> bad : List.of(List.of("x", "2026-12-30T16:40:05+05:30", ""), List.of("-1", "2026-12-30T16:40:05+05:30", ""),
+                List.of("0", "yesterday", ""), List.of("0", "2026-12-30T16:40:05+05:30", "&"))) {
+            List<String> args = new ArrayList<>(List.of("charters", "--history"));
+            args.addAll(bad);
+            args.add("history");
+            assertThat(run(FILE, Map.of(), args.toArray(String[]::new))).as(bad.toString()).isEqualTo(2);
+        }
+        assertThat(run(FILE, Map.of(), "charters", "history")).as("without one").isEqualTo(2);
+        assertThat(run(FILE, Map.of(), "charters", "restore", "1")).isEqualTo(2);
+    }
+
+    @Test
+    void aNameIsOneLineAndNeverEmpty() {
+        for (Map.Entry<String, String> name : Map.of("", "unknown", "  ", "unknown", " Maya\n Berg\t", "Maya Berg").entrySet()) {
+            run(FILE, Map.of(), "charters", "--history", "0", "2026-12-30T16:40:05+05:30", base64(name.getKey()), "apply",
+                    code(List.of(change("Sales", "costs"))), "all");
+            assertThat(changes(history()).getFirst().who()).isEqualTo(name.getValue());
+        }
+    }
+
     private static String base64(String line) {
         return java.util.Base64.getEncoder().encodeToString(line.getBytes(StandardCharsets.UTF_8));
     }
 
+    private static String code(List<Suggestion> suggestions) {
+        return Offer.code(new Offer(suggestions.stream().map(one -> new Offer.Offered(one, tests(one.topic(), 3))).toList(), Optional.empty()));
+    }
+
+    private static Tests tests(String about, int questions) {
+        return new Tests(about, "small-model", questions, new Share(OptionalDouble.of(0.5), 1), new Share(OptionalDouble.of(0), 0.5), Optional.empty(),
+                Optional.of("better"));
+    }
+
     private static Suggestion change(String title, String add) {
         return new Suggestion(1, "t", title, List.of(new Edit(title, Edit.Part.ANSWERS, "", add)));
+    }
+
+    /** With the history of the file, as deploy/charters.sh does it. */
+    private int recorded(String history, String yaml, String... args) {
+        List<String> all = new ArrayList<>(List.of("charters", "--history", String.valueOf(history.getBytes(StandardCharsets.UTF_8).length),
+                "2026-12-30T16:40:05+05:30", base64("Zoë")));
+        all.addAll(List.of(args));
+        return run(history + yaml, Map.of("MODEL_API_KEY", "k"), all.toArray(String[]::new));
+    }
+
+    /** What a command prints that changes the file: first the history, then an empty line, then the file. */
+    private String history() {
+        return printed.substring(0, printed.indexOf("\n\n") + 1);
+    }
+
+    private String file() {
+        return printed.substring(printed.indexOf("\n\n") + 2);
+    }
+
+    private static List<CharterChange> changes(String history) {
+        return new HistoryFile(history).history().changes();
     }
 
     private int run(String yaml, Map<String, String> environment, String... args) {
@@ -464,6 +695,9 @@ class ChartersCommandTest {
             requests.add(request);
             if (failure != null) {
                 throw failure;
+            }
+            if (failAfterTheReview && request.output().name().equals("charter_suggestions")) {
+                throw new LlmException(LlmException.Kind.PERMANENT, "HTTP 401");
             }
             return new LlmResult(switch (request.output().name()) {
                 case "test_questions" -> Map.of("questions", List.of(

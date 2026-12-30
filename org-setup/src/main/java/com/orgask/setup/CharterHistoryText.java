@@ -4,7 +4,6 @@ import com.orgask.core.Charter;
 import com.orgask.setup.CharterChange.How;
 import com.orgask.setup.CharterChange.Share;
 import com.orgask.setup.CharterChange.Tests;
-import com.orgask.setup.OrgFileException.Mistake;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -35,7 +34,7 @@ public final class CharterHistoryText {
             List<Tests> compared = change.tests().stream().filter(tests -> tests.verdict().isPresent()).toList();
             Optional<Tests> shown = compared.size() == 1 ? Optional.of(compared.getFirst()) : change.tests().stream().findFirst();
             boolean oneByOne = compared.size() > 1;
-            rows.add(List.of(String.valueOf(change.number()), WHEN.format(change.at()), change.who(), count(change.charters().size(), "charter"),
+            rows.add(List.of(String.valueOf(change.number()), WHEN.format(change.at()), oneLine(change.who()), count(change.charters().size(), "charter"),
                     oneByOne ? "one by one" : shown.map(Tests::right).map(CharterHistoryText::inOneCell).orElse(""),
                     oneByOne ? "" : shown.map(Tests::only).map(CharterHistoryText::inOneCell).orElse(""),
                     shortened(String.join("; ", change.why())) + (oneByOne ? "" : shown.flatMap(Tests::verdict).map(verdict -> ". " + capital(verdict)).orElse(""))));
@@ -43,21 +42,19 @@ public final class CharterHistoryText {
         return table(rows) + "\n\nEvery change was tested with its own questions, so compare the numbers in one line, not from line to line.";
     }
 
-    /** One change with the charters before and after. */
+    /** One change that the history has, with the charters before and after. */
     public static String of(CharterHistory history, int number) {
-        if (number < 1 || number > history.changes().size()) {
-            throw new OrgFileException(List.of(new Mistake(0, "There is no change " + number + ". The history says which ones there are.")));
-        }
         CharterChange change = history.changes().get(number - 1);
         List<String> parts = new ArrayList<>();
-        parts.add("Change %d, %s, %s, %s".formatted(number, WHEN.format(change.at()), change.who(), switch (change.how()) {
+        parts.add("Change %d, %s, %s, %s".formatted(number, WHEN.format(change.at()), oneLine(change.who()), switch (change.how()) {
             case How.ASSISTANT -> "with the assistant";
             case How.HAND -> "by hand";
             case How.RESTORE -> "restored";
         }));
         parts.add(String.join("\n", change.why()));
         parts.add(difference(history.after(number - 1), change.charters()));
-        parts.add(change.tests().isEmpty() ? "Not tested." : change.tests().stream().map(CharterHistoryText::tested).collect(Collectors.joining("\n\n")));
+        parts.add(change.tests().isEmpty() ? "Not tested." : change.tests().stream()
+                .map(tests -> tested(tests, change.tests().size() == 1)).collect(Collectors.joining("\n\n")));
         return parts.stream().filter(part -> !part.isEmpty()).collect(Collectors.joining("\n\n"));
     }
 
@@ -93,11 +90,12 @@ public final class CharterHistoryText {
         return parts;
     }
 
-    private static String tested(Tests tests) {
-        boolean compared = tests.right().before().isPresent();
+    private static String tested(Tests tests, boolean only) {
+        String questions = count(tests.questions(), "question");
         List<String> lines = new ArrayList<>();
-        lines.add("Tested with %s %s, %s:".formatted(count(tests.questions(), "question"), tests.about().equals("review") ? "of a review" : "about " + tests.about(),
-                compared ? "with the old and the new charters" : "after the change"));
+        lines.add(tests.right().before().isPresent()
+                ? "%s: tested with %s, with the old and the new charters:".formatted(capital(oneLine(tests.about())), questions)
+                : "Tested with %s of a review, %s:".formatted(questions, only ? "after the change" : "before the edits below"));
         lines.add(inOneLine(tests.right()) + "   reached the right position");
         lines.add(inOneLine(tests.only()) + "   reached nobody else");
         tests.answered().ifPresent(answered -> lines.add(inOneLine(answered) + "   of those for agents have their answer in the charter"));
@@ -137,7 +135,7 @@ public final class CharterHistoryText {
     }
 
     private static String capital(String text) {
-        return text.substring(0, 1).toUpperCase(Locale.ROOT) + text.substring(1);
+        return text.isEmpty() ? text : text.substring(0, 1).toUpperCase(Locale.ROOT) + text.substring(1);
     }
 
     private static String count(int number, String what) {

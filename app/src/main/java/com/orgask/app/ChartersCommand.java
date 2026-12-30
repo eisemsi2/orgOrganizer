@@ -15,6 +15,7 @@ import com.orgask.orchestration.charters.Facts;
 import com.orgask.orchestration.charters.FactsText;
 import com.orgask.orchestration.charters.Position;
 import com.orgask.orchestration.charters.PreviewText;
+import com.orgask.orchestration.charters.Review;
 import com.orgask.orchestration.charters.ReviewStopped;
 import com.orgask.orchestration.charters.ReviewText;
 import com.orgask.orchestration.charters.Step;
@@ -24,6 +25,7 @@ import com.orgask.orchestration.charters.SuggestionText;
 import com.orgask.orchestration.charters.Suggestions;
 import com.orgask.orchestration.charters.Undecided;
 import com.orgask.orchestration.workflow.CaseLimits;
+import com.orgask.setup.CharterChange.Tests;
 import com.orgask.setup.OrgFile;
 import com.orgask.setup.OrgFileEditor;
 import com.orgask.setup.OrgFileException;
@@ -42,6 +44,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
@@ -50,10 +53,11 @@ import java.util.stream.IntStream;
 
 /**
  * The charters of an org file, which comes on standard input: {@code org} and {@code emails} write a new one from a list of people
- * (ADR-0033), {@code draft} writes the missing ones from a person's words and
- * prints the file with them (ADR-0030), {@code review} finds what is unclear (ADR-0028), {@code suggest} also tests changes for
- * it, and stops if a person has to decide who answers (ADR-0032), {@code apply} prints the file with the changes a person picked (ADR-0029), and {@code know} prints it with the facts that
- * an agent lacked (ADR-0031). It needs only the file and the model's key: no database and no server.
+ * (ADR-0033), {@code draft} writes the missing ones from a person's words and prints the file with them (ADR-0030), {@code review}
+ * finds what is unclear (ADR-0028), {@code suggest} also tests changes for it, and stops if a person has to decide who answers
+ * (ADR-0032), {@code apply} prints the file with the changes a person picked (ADR-0029), and {@code know} prints it with the facts
+ * that an agent lacked (ADR-0031). With {@code --history} they record what they do, {@code history} shows it and {@code restore}
+ * goes back (ADR-0034). It needs only the file and the model's key: no database and no server.
  */
 final class ChartersCommand {
 
@@ -67,6 +71,8 @@ final class ChartersCommand {
                    charters draft <what people come for, in base64, for each position on the list of  missing> < org.yaml
                    charters apply <code> <all, or numbers such as "1 3"> < org.yaml
                    charters know <position, question and answer, each in base64, as often as needed> < org.yaml
+                   charters --history <its size in bytes> <when this run started> <who runs it, in base64> <one of these commands, or
+                       history [number] | restore <number>> < the history, and right after it org.yaml
             ./deploy/charters.sh does all of it.""";
 
     private static final String FILE = "The file isn't in UTF-8, so changing it could damage other text in it. Save it as UTF-8 first.";
@@ -80,13 +86,37 @@ final class ChartersCommand {
 
     /**
      * @param out         the result
-     * @param messages    what {@code org}, {@code emails}, {@code draft}, {@code apply} and {@code know} have to say, because their result is the file itself
+     * @param messages    what a command has to say if its result is the file itself
      * @param environment where {@code env:NAME} is looked up
      * @param clients     makes the client for the file's model
      * @return the exit code: 0 done, 1 refused or stopped, 2 not understood
      */
     static int run(List<String> args, InputStream file, PrintStream out, PrintStream messages, UnaryOperator<String> environment,
             Function<LlmEndpoint, LlmClient> clients) {
+        if (args.size() < 6 || !args.get(1).equals("--history")) {
+            return run(args, Optional.empty(), file, out, messages, environment, clients);
+        }
+        List<String> command = new ArrayList<>(args.subList(5, args.size()));
+        command.addFirst(args.getFirst());
+        try {
+            return run(command, Optional.of(Recorder.read(args.subList(2, 5), file)), file, out, messages, environment, clients);
+        } catch (IllegalArgumentException e) {
+            out.println(USAGE);
+            return 2;
+        } catch (ReviewStopped e) {
+            (printsTheFile(command) ? messages : out).println(e.getMessage());
+            return 1;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static boolean printsTheFile(List<String> args) {
+        return args.size() > 2 && List.of("apply", "draft", "know", "org", "emails", "restore").contains(args.get(1));
+    }
+
+    private static int run(List<String> args, Optional<Recorder> recorder, InputStream file, PrintStream out, PrintStream messages,
+            UnaryOperator<String> environment, Function<LlmEndpoint, LlmClient> clients) {
         boolean apply = args.size() == 4 && args.get(1).equals("apply");
         boolean draft = args.size() > 2 && args.get(1).equals("draft");
         boolean know = args.size() > 2 && args.size() % 3 == 2 && args.get(1).equals("know");
@@ -95,14 +125,19 @@ final class ChartersCommand {
         boolean emails = args.size() > 2 && args.get(1).equals("emails");
         boolean where = args.size() == 3 && args.get(1).equals("where");
         boolean words = draft || know || decided || list || emails || where;
-        if (!apply && !words && !(args.size() == 2 && List.of("missing", "estimate", "review", "suggest", "org", "emails").contains(args.get(1)))) {
+        boolean history = recorder.isPresent() && (args.size() == 2 && args.get(1).equals("history")
+                || args.size() == 3 && List.of("history", "restore").contains(args.get(1)));
+        if (!apply && !words && !history && !(args.size() == 2 && List.of("missing", "estimate", "review", "suggest", "org", "emails").contains(args.get(1)))) {
             out.println(USAGE);
             return 2;
         }
-        PrintStream problems = apply || words && !decided && !where ? messages : out;
+        PrintStream problems = printsTheFile(args) ? messages : out;
         try {
             if (apply) {
-                return apply(args.get(2), args.get(3), text(file.readAllBytes(), FILE), out, messages);
+                return apply(args.get(2), args.get(3), text(file.readAllBytes(), FILE), recorder, out, messages);
+            }
+            if (history) {
+                return history(args, recorder.get(), text(file.readAllBytes(), FILE), out, messages);
             }
             if (words) {
                 // Base64, because Java reads arguments in the terminal's character set, which can lose letters such as ü.
@@ -138,15 +173,21 @@ final class ChartersCommand {
                     OrgFromList.emails(lines, yaml, out);
                     return 0;
                 }
-                return draft ? draft(lines, yaml, out, messages, environment, clients) : know(lines, yaml, out, messages, environment, clients);
+                return draft ? draft(lines, yaml, recorder, out, messages, environment, clients)
+                        : know(lines, yaml, recorder, out, messages, environment, clients);
             }
             String yaml = new String(file.readAllBytes(), StandardCharsets.UTF_8);
             switch (args.get(1)) {
                 case "missing" -> missing(OrgFileReader.readUnfinished(yaml), out);
-                case "estimate" -> estimate(OrgFileReader.readUnfinished(yaml), out, environment);
+                case "estimate" -> {
+                    estimate(OrgFileReader.readUnfinished(yaml), out, environment);
+                    recorder.flatMap(some -> some.byHand(yaml)).ifPresent(titles ->
+                            out.println("\nEdited by hand since the last change: " + titles + ". That becomes a change of its own in the history."));
+                }
                 case "org" -> OrgFromList.before(yaml, out, environment);
                 case "emails" -> OrgFromList.withoutEmail(yaml, out);
-                default -> review(args.get(1), OrgFileReader.readForCharters(yaml), out, environment, clients);
+                default -> review(args.get(1), OrgFileReader.readForCharters(yaml), (done, model) ->
+                        recorder.ifPresent(some -> some.reviewed(yaml, Measured.of(done, model), out)), out, environment, clients);
             }
             return 0;
         } catch (OrgFileException e) {
@@ -193,8 +234,8 @@ final class ChartersCommand {
         position.reports().forEach(report -> byTitle(report, positions));
     }
 
-    private static int draft(List<String> lines, String yaml, PrintStream out, PrintStream messages, UnaryOperator<String> environment,
-            Function<LlmEndpoint, LlmClient> clients) {
+    private static int draft(List<String> lines, String yaml, Optional<Recorder> recorder, PrintStream out, PrintStream messages,
+            UnaryOperator<String> environment, Function<LlmEndpoint, LlmClient> clients) {
         OrgFile org = OrgFileReader.readUnfinished(yaml);
         Position top = position(org.top());
         List<Position> missing = Drafter.withoutCharter(top);
@@ -213,15 +254,15 @@ final class ChartersCommand {
         if (draft.changes().isEmpty()) {
             return 1;
         }
-        out.print(OrgFileEditor.withCharters(yaml, draft.charters()));
-        out.flush();
+        print(yaml, OrgFileEditor.withCharters(yaml, draft.charters()), recorder,
+                List.of("first charters: " + draft.changes().stream().map(Suggestions.Change::title).collect(Collectors.joining(", "))), List.of(), out);
         return 0;
     }
 
     // ------------------------------------------------------------------ facts that an agent lacks
 
-    private static int know(List<String> words, String yaml, PrintStream out, PrintStream messages, UnaryOperator<String> environment,
-            Function<LlmEndpoint, LlmClient> clients) {
+    private static int know(List<String> words, String yaml, Optional<Recorder> recorder, PrintStream out, PrintStream messages,
+            UnaryOperator<String> environment, Function<LlmEndpoint, LlmClient> clients) {
         List<Facts.Told> told = IntStream.range(0, words.size() / 3)
                 .mapToObj(i -> new Facts.Told(words.get(3 * i), words.get(3 * i + 1), words.get(3 * i + 2))).toList();
         if (told.stream().allMatch(one -> one.answer().isEmpty())) {
@@ -234,8 +275,8 @@ final class ChartersCommand {
         Facts.Added added = new Facts(clients.apply(endpoint(model, environment)), routing, position(org.top()))
                 .add(told, LocalDate.now(), step -> messages.println(step + " ...\n"));
         messages.println(FactsText.of(added, routing));
-        out.print(OrgFileEditor.withCharters(yaml, added.charters()));
-        out.flush();
+        print(yaml, OrgFileEditor.withCharters(yaml, added.charters()), recorder, told.stream().filter(one -> !one.answer().isEmpty())
+                .map(one -> one.title() + " can answer: " + one.question()).toList(), List.of(), out);
         return 0;
     }
 
@@ -277,7 +318,8 @@ final class ChartersCommand {
         }
     }
 
-    private static void review(String what, OrgFile org, PrintStream out, UnaryOperator<String> environment,
+    /** @param measured gets the review and the model that it asked */
+    private static void review(String what, OrgFile org, BiConsumer<Review, String> measured, PrintStream out, UnaryOperator<String> environment,
             Function<LlmEndpoint, LlmClient> clients) {
         OrgFile.Model model = model(org);
         String routing = model.routing().orElseThrow();
@@ -290,6 +332,7 @@ final class ChartersCommand {
         List<Facts.Told> missing = new ArrayList<>();
         Step step = review.suggest(progress, done -> {
             out.println("\n" + ReviewText.of(done, routing) + "\n");
+            measured.accept(done, routing);
             missing.addAll(Facts.missing(done));
         });
         switch (step) {
@@ -335,20 +378,20 @@ final class ChartersCommand {
 
     private static void suggestions(Suggestions suggestions, String routing, PrintStream out) {
         out.println("\n" + SuggestionText.of(suggestions, routing));
-        List<Suggestion> offered = SuggestionText.offered(suggestions);
-        if (!offered.isEmpty()) {
-            out.println("Code: " + SuggestionCode.of(offered));
+        Offer offer = Offer.of(suggestions, routing);
+        if (!offer.offered().isEmpty()) {
+            out.println("Code: " + Offer.code(offer));
         }
     }
 
-    private static int apply(String code, String picked, String yaml, PrintStream out, PrintStream messages) {
-        List<Suggestion> offered;
+    private static int apply(String code, String picked, String yaml, Optional<Recorder> recorder, PrintStream out, PrintStream messages) {
+        Offer offer;
         List<Integer> numbers;
         boolean all = picked.strip().equalsIgnoreCase("all");
         try {
-            offered = SuggestionCode.read(code);
-            int last = offered.size();
-            numbers = all ? IntStream.rangeClosed(1, last).boxed().toList()
+            offer = Offer.read(code);
+            int last = offer.offered().size();
+            numbers = all ? offer.all()
                     : Arrays.stream(picked.strip().split("[,\\s]+")).map(Integer::valueOf).distinct().sorted().toList();
             if (numbers.stream().anyMatch(number -> number < 1 || number > last)) {
                 throw new IllegalArgumentException(picked);
@@ -358,6 +401,7 @@ final class ChartersCommand {
             return 2;
         }
         Position top = position(OrgFileReader.readForCharters(yaml).top());
+        List<Suggestion> offered = offer.offered().stream().map(Offer.Offered::suggestion).toList();
         List<Suggestion> chosen = numbers.stream().map(number -> offered.get(number - 1)).toList();
         List<Suggestion> fitting = Suggestion.fitting(top, chosen);
         if (fitting.isEmpty() || !all && fitting.size() < chosen.size()) {
@@ -365,15 +409,12 @@ final class ChartersCommand {
                     : "%s don't fit together, or the file has changed since. Pick fewer, or review it again.").formatted(picked.strip()));
         }
         Map<String, Charter> charters = Suggestion.charters(top, fitting).orElseThrow();
-        out.print(OrgFileEditor.withCharters(yaml, charters));
-        out.flush();
+        List<Integer> taken = numbers.stream().filter(number -> fitting.contains(offered.get(number - 1))).toList();
+        print(yaml, OrgFileEditor.withCharters(yaml, charters), recorder, fitting.stream().map(SuggestionText::decision).toList(), offer.tests(taken), out);
         messages.println("Changed the charter" + (charters.size() == 1 ? "" : "s") + " of "
                 + charters.keySet().stream().sorted().collect(Collectors.joining(", ")) + ".");
-        for (int number : numbers) {
-            if (!fitting.contains(offered.get(number - 1))) {
-                messages.println("Left out %d: it changes the same words as one before it.".formatted(number));
-            }
-        }
+        numbers.stream().filter(number -> !taken.contains(number))
+                .forEach(number -> messages.println("Left out %d: it changes the same words as one before it.".formatted(number)));
         if (!all && numbers.size() > 1 && numbers.size() < offered.size()) {
             messages.println("These changes were tested one by one, but not together. Review the file again to be sure.");
         }
@@ -387,6 +428,31 @@ final class ChartersCommand {
             throw new ReviewStopped("%s isn't set. Add it to .env, or change  key:  in the file."
                     .formatted(model.key().substring("env:".length())));
         }
+    }
+
+    // ------------------------------------------------------------------ the history
+
+    /** The changed file, after its history if there is one. */
+    private static void print(String before, String after, Optional<Recorder> recorder, List<String> why, List<Tests> tests, PrintStream out) {
+        recorder.ifPresentOrElse(some -> some.changed(before, after, why, tests, out), () -> {
+            out.print(after);
+            out.flush();
+        });
+    }
+
+    private static int history(List<String> args, Recorder recorder, String yaml, PrintStream out, PrintStream messages) {
+        Optional<Integer> number;
+        try {
+            number = args.size() == 3 ? Optional.of(Integer.valueOf(args.get(2))) : Optional.empty();
+        } catch (NumberFormatException e) {
+            out.println(USAGE);
+            return 2;
+        }
+        if (args.get(1).equals("restore")) {
+            return recorder.restore(number.orElseThrow(), yaml, out, messages);
+        }
+        recorder.show(number, yaml, out);
+        return 0;
     }
 
     static Position position(OrgFile.Position position) {
