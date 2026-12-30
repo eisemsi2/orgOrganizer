@@ -58,6 +58,21 @@ select test.assert(not exists (select 1 from charter_versions where id = test.id
 select test.assert(not exists (select 1 from charter_changes where id = test.id('private1')), 'and its changes');
 select test.assert((select count(*) from charter_changes) = 2, 'the company keeps its own');
 
+-- pg_dump writes foreign keys in the order of their names. After a restore, the changes of a graph are therefore deleted before its nodes.
+alter table nodes drop constraint nodes_tenant_id_graph_id_fkey;
+alter table nodes add constraint nodes_tenant_id_graph_id_fkey foreign key (tenant_id, graph_id) references graphs (tenant_id, id) on delete cascade;
+insert into graphs (id, tenant_id, kind, name, owner_user_id, anchor_node_id)
+values (test.id('dan_team'), test.id('acme'), 'private', 'Dan team', test.id('dan'), test.id('eng_mgr_2'));
+insert into nodes (id, tenant_id, graph_id, title) values (test.id('d_root'), test.id('acme'), test.id('dan_team'), 'Dan');
+select pg_temp.change('dan1', 'dan_team', 1, '2026-12-28 10:00+01');
+select pg_temp.version('d1', 'd_root', 1, 'dan1');
+update users set status = 'deactivated', deactivated_at = now() where id = test.id('dan');
+update graphs set retention_until = now() - interval '1 second' where id = test.id('dan_team');
+set constraints all deferred;   -- as in the app
+select test.assert(purge_expired_private_graphs() = 1, 'a private graph can also be purged after a restore');
+set constraints all immediate;
+select test.assert(not exists (select 1 from charter_changes where id = test.id('dan1')), 'and nothing is left of it');
+
 -- Nobody else's
 insert into tenants (id, slug, name) values (test.id('globex'), 'globex', 'Globex');
 select set_config('app.tenant_id', test.id('globex')::text, true);

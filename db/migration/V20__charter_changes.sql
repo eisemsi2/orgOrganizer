@@ -43,7 +43,7 @@ create policy tenant_isolation on charter_changes
 
 alter table charter_versions
     add column change_id uuid,
-    -- Deferred, because a purged graph takes both along, in an order that nobody promises.
+    -- Deferred, because a purged graph takes both along, and in a restored backup its changes go first.
     add foreign key (tenant_id, change_id) references charter_changes (tenant_id, id) deferrable initially deferred;
 
 create index charter_versions_change_idx on charter_versions (change_id) where change_id is not null;

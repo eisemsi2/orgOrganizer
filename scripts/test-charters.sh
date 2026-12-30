@@ -81,6 +81,14 @@ case "$command" in
            if [ -e "$FAIL.edit" ]; then rm "$FAIL.edit"; echo "edited" > "$EDITED"; fi; record; echo "restored" ;;
 esac
 J
+# With $FULL, the disk is full as soon as the new history is written.
+cat > "$work/bin/cp" <<'J'
+#!/bin/sh
+for to; do :; done
+case "${FULL:-} $to" in "yes "*.new) printf '{"ha' > "$to"; echo "No space left on device" >&2; exit 1 ;; esac
+exec /bin/cp "$@"
+J
+chmod +x "$work/bin/cp"
 chmod +x "$work/bin/java"
 # Only this name counts, not the one of the computer it runs on
 export GIT_CONFIG_GLOBAL="$work/gitconfig" GIT_CONFIG_NOSYSTEM=1
@@ -459,6 +467,10 @@ look restore 2
 is "without a yes nothing changes" "0 complete 0 2" "$code $(cat "$file") $copies $(grep -c . "$lines")"
 look restore 9
 is "a change that isn't there" "1 complete 0" "$code $(cat "$file") $copies"
+typed='Maya\ny\n'
+export FULL=yes; look restore 2; unset FULL
+is "a full disk destroys neither the history nor the file" '1 {"one":1}
+{"two":"ü"} complete' "$code $(cat "$lines") $(cat "$file")"
 rm -f "$file"; code=0; shown="$(./deploy/charters.sh "$file" history 2>&1 < /dev/null)" || code=$?
 is "without an org there is no history" "1" "$code"
 says "and it says why" "Can't read $file"
@@ -510,6 +522,8 @@ if [ "$(id -u)" != 0 ]; then   # root can write everywhere
   is "a folder that can't be written doesn't stop the setup" "org apply c1 [] 0" "$(tail -n 1 "$CALLS") $code"
   says "but it says so" "can't be written"
 fi
+export FULL=yes; org new 'y\n' '{"one":1}'; unset FULL
+is "a full disk doesn't destroy the history here either" '{"one":1} 0' "$(cat "$kept") $(ls "$work/setup" | grep -c new || true)"
 : > "$GIT_CONFIG_GLOBAL"
 org new 'y\nTom\n'
 is "without a name from Git it asks, after the yes" "Tom 1" "$(cut -d' ' -f2- "$CALLS.run") $(printf '%s\n' "$shown" | grep -c 'Your name, ')"
