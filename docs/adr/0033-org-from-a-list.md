@@ -15,8 +15,9 @@ typing before anything works.
 with the model of the example as the default, and then for the list. After that it goes on as before: a line for each position without a charter
 (ADR-0030), then the review.
 
-**2. Any form.** A table, an outline or sentences, in any language, ending with a line that only has a dot. A list with very long lines goes into a file,
-`charters.sh org.yaml list.txt`, because a terminal cuts them off.
+**2. Any form.** A table, an outline or sentences, in any language, ending with a line that only has a dot. A list with long paragraphs goes into a file,
+`charters.sh org.yaml list.txt`: from 1,024 bytes in one line on, a Mac's terminal takes nothing more, not even Enter, and Linux cuts the line off at
+4,095. The command says so before the paste.
 
 **3. Email addresses don't go to the model.** Code replaces each one with `EMAIL-1`, `EMAIL-2`, … and puts it back afterwards. Names and titles do go
 to it, and the command says so before the person pastes anything.
@@ -28,6 +29,7 @@ corrections again. Enter means that it's right. Nothing is written before that.
 - Who somebody reports to, if the list doesn't say it: the model guesses, and the tree marks it.
 - A name or title with words that aren't in the list. The model gets a second try first.
 - Parts of the list that weren't used, and addresses that belong to nobody.
+- An address that several people share stays with the first of them. The others are asked for their own, because Slack finds people by it.
 - Missing addresses are asked for, one by one. They can stay empty for now: charters can be written and tested without them, but `org.sh`
   refuses the file until they're there.
 

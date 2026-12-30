@@ -69,6 +69,35 @@ class PeopleListTest {
     }
 
     @Test
+    void whatStandsAroundAnAddressDoesNotBelongToIt() {
+        answers.add(List.of(position(1, "Founder", "Mia", "EMAIL-1", 0), position(2, "Sales", "Tom", "EMAIL-2", 1), position(3, "Lab", "Pat", "EMAIL-3", 1)));
+
+        assertThat(read("'Mia','Founder','mia@x.test'\nTom, Sales -tom@x.test\nPat, Lab, pat.o'neil@x.test.").people()).extracting(Person::email)
+                .containsExactly(Optional.of("mia@x.test"), Optional.of("tom@x.test"), Optional.of("pat.o'neil@x.test"));
+        assertThat(model.requests().getFirst().input()).contains("'EMAIL-1'", "-EMAIL-2");
+    }
+
+    @Test
+    void peopleWithOneSharedAddressStayDifferentPeople() {
+        answers.add(List.of(position(1, "Founder", "Mia Kern", "EMAIL-1", 0), position(2, "Sales", "Tom", "EMAIL-1", 1), position(3, "Office", "Mia", "EMAIL-1", 1),
+                position(4, "Lab", "Tom", "EMAIL-1", 1)));
+
+        PeopleList.Read read = read("Mia Kern, Founder and Office (Mia); Tom, Sales and Lab: office@x.test");
+
+        assertThat(read.people()).as("Tom is asked for his own").containsExactly(new Person("Mia Kern", Optional.of("office@x.test")), new Person("Tom", Optional.empty()));
+        assertThat(read.top().reports()).extracting(member -> member.holder().orElseThrow().name()).containsExactly("Tom", "Mia Kern", "Tom");
+    }
+
+    @Test
+    void anAddressWithoutAPersonIsNamed() {
+        answers.add(List.of(position(1, "Founder", "Mia", "", 0), position(2, "Office", "", "EMAIL-1", 1),
+                Map.of("number", 3, "title", "Support bot", "holder", "", "email", "EMAIL-2", "answeredBy", "agent", "reportsTo", 1,
+                        "reportsToIsSaid", true, "about", List.of())));
+
+        assertThat(read("Mia, Founder\nOffice: office@x.test\nSupport bot, support@x.test").notUsed()).containsExactly("office@x.test", "support@x.test");
+    }
+
+    @Test
     void whatIsWrittenByOthersIsData() {
         answers.add(List.of(position(1, "Founder", "Mia", "", 0)));
 

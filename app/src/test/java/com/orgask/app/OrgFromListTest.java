@@ -132,6 +132,19 @@ class OrgFromListTest {
     }
 
     @Test
+    void whoeverOnlyLeadsOthersGetsACharterWithoutAWord() {
+        run(START, KEY, "charters", "org", base64("Ute Größe ute@kaese.test Chefin, Jan Laden, darunter Kasse: Agent, Preise"));
+        String file = printed;
+        requests.clear();
+
+        assertThat(run(file, KEY, "charters", "draft", "", "")).isZero();
+
+        assertThat(printed).isEqualTo(file.replace("      held by: jan\n", "      held by: jan\n      answers: Preise (Kasse)\n"));
+        assertThat(messages).as("the top has to say something itself").contains("Still without a charter, because nobody said what they answer: Chefin.");
+        assertThat(requests).as("there is nothing to sort").isEmpty();
+    }
+
+    @Test
     void chartersAreReviewedWithoutAddresses() {
         run(START, KEY, "charters", "org", base64("Ute Größe ute@kaese.test Chefin, Jan Laden, darunter Kasse: Agent, Preise"));
         String file = printed;

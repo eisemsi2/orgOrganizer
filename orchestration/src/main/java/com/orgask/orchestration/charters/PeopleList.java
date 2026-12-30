@@ -17,6 +17,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -35,7 +36,7 @@ public final class PeopleList {
 
     /** One more try if the model used names or titles that aren't in the list. */
     private static final int TRIES = 2;
-    private static final Pattern EMAIL = Pattern.compile("[\\p{L}\\p{N}._%+'-]+@[\\p{L}\\p{N}-]+(\\.[\\p{L}\\p{N}-]+)*");
+    private static final Pattern EMAIL = Pattern.compile("[\\p{L}\\p{N}_][\\p{L}\\p{N}._%+'-]*@[\\p{L}\\p{N}-]+(\\.[\\p{L}\\p{N}-]+)*");
     private static final Pattern PLACEHOLDER = Pattern.compile("EMAIL-(\\d{1,6})");
     private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]+");
     /** Lines, and sentences within them. "Tel. 0711" isn't the end of one. */
@@ -128,8 +129,9 @@ public final class PeopleList {
                 throw new ReviewStopped(nothingFound ? "There is no position in this list. Say who does what, for example:  Sam - VP Sales"
                         : "The model couldn't turn this list into an org. Try it again, or write it in another way.");
             }
-            List<Person> people = people(best.get());
-            return new Read(people, tree(best.get(), people), notInList(best.get(), words), notUsed(best.get(), list, addresses), work.used());
+            Map<Integer, Person> holders = holders(best.get());
+            List<Person> people = best.get().stream().map(row -> holders.get(row.number())).filter(Objects::nonNull).distinct().toList();
+            return new Read(people, tree(best.get(), holders), notInList(best.get(), words), notUsed(best.get(), people, list, addresses), work.used());
         });
     }
 
@@ -192,7 +194,7 @@ public final class PeopleList {
     }
 
     /** Lines and sentences of which nothing was used, and addresses that belong to nobody. */
-    private static List<String> notUsed(List<Row> rows, String list, List<String> addresses) {
+    private static List<String> notUsed(List<Row> rows, List<Person> people, String list, List<String> addresses) {
         boolean[] used = new boolean[list.length()];
         rows.forEach(row -> {
             List.of(row.title(), row.holder()).forEach(text -> {
@@ -201,8 +203,9 @@ public final class PeopleList {
                 }
             });
             Arrays.stream(row.about().split(", ")).forEach(text -> cover(used, list, text));
-            row.email().ifPresent(email -> cover(used, list, email));
         });
+        Set<String> owned = people.stream().flatMap(person -> person.email().stream()).collect(Collectors.toSet());
+        owned.forEach(email -> cover(used, list, email));
         List<String> notUsed = new ArrayList<>();
         Matcher between = BETWEEN.matcher(list);
         for (int from = 0; from <= list.length(); ) {
@@ -214,7 +217,6 @@ public final class PeopleList {
             }
             from = more ? Math.max(between.end(), from + 1) : list.length() + 1;
         }
-        Set<String> owned = rows.stream().flatMap(row -> row.email().stream()).collect(Collectors.toSet());
         addresses.stream().filter(address -> !owned.contains(address) && notUsed.stream().noneMatch(part -> part.contains(address)))
                 .toList().forEach(notUsed::add);
         return List.copyOf(notUsed);
@@ -231,31 +233,38 @@ public final class PeopleList {
 
     // ------------------------------------------------------------------ the org
 
-    /** Everybody once: the same name is the same person, unless there are two addresses. */
-    private static List<Person> people(List<Row> rows) {
-        List<Person> people = new ArrayList<>();
+    /**
+     * Who holds which position, by its number. The same name is the same person, unless there are two addresses. An address belongs
+     * to the first one who has it: others with another name keep their position, and are asked for their own.
+     */
+    private static Map<Integer, Person> holders(List<Row> rows) {
+        Map<Integer, Person> holders = new HashMap<>();
         for (Row row : rows) {
-            if (!row.holder().isEmpty() && row.email().isPresent() && people.stream().noneMatch(person -> person.email().equals(row.email()))) {
-                people.add(new Person(row.holder(), row.email()));
+            if (!row.holder().isEmpty() && row.email().isPresent()) {
+                Optional<Person> owner = holders.values().stream().filter(person -> person.email().equals(row.email())).findFirst();
+                if (owner.isEmpty() || isSameName(owner.get().name(), row.holder())) {
+                    holders.put(row.number(), owner.orElseGet(() -> new Person(row.holder(), row.email())));
+                }
             }
         }
-        List<Person> inOrder = new ArrayList<>();
         for (Row row : rows) {
-            if (!row.holder().isEmpty() && holder(row, people).isEmpty()) {
-                people.add(new Person(row.holder(), Optional.empty()));
+            if (!row.holder().isEmpty() && !holders.containsKey(row.number())) {
+                holders.put(row.number(), rows.stream().map(other -> holders.get(other.number())).filter(Objects::nonNull)
+                        .filter(person -> person.name().equalsIgnoreCase(row.holder())).findFirst().orElseGet(() -> new Person(row.holder(), Optional.empty())));
             }
-            holder(row, people).filter(person -> !inOrder.contains(person)).ifPresent(inOrder::add);
         }
-        return List.copyOf(inOrder);
+        return holders;
     }
 
-    private static Optional<Person> holder(Row row, List<Person> people) {
-        return row.holder().isEmpty() ? Optional.empty() : people.stream().filter(person -> row.email().isPresent()
-                ? person.email().equals(row.email()) : person.name().equalsIgnoreCase(row.holder())).findFirst();
+    /** "Mia" and "Mia Kern", if they have the same address. */
+    private static boolean isSameName(String one, String other) {
+        Set<String> first = words(one).collect(Collectors.toSet());
+        Set<String> second = words(other).collect(Collectors.toSet());
+        return first.containsAll(second) || second.containsAll(first);
     }
 
     /** One tree, whatever the model said: what can't be placed reports to the top, as a guess. */
-    private static Member tree(List<Row> rows, List<Person> people) {
+    private static Member tree(List<Row> rows, Map<Integer, Person> holders) {
         Map<Integer, Integer> bosses = new HashMap<>();
         Set<Integer> numbers = rows.stream().map(Row::number).collect(Collectors.toSet());
         rows.stream().filter(row -> row.reportsTo() != row.number() && numbers.contains(row.reportsTo()))
@@ -277,7 +286,7 @@ public final class PeopleList {
             }
         }
         guessed.remove(top);
-        return member(top, rows, bosses, guessed, titles(rows), people);
+        return member(top, rows, bosses, guessed, titles(rows), holders);
     }
 
     /** Everybody above, up to the top or once around a circle. */
@@ -290,11 +299,11 @@ public final class PeopleList {
     }
 
     private static Member member(int number, List<Row> rows, Map<Integer, Integer> bosses, Set<Integer> guessed, Map<Integer, String> titles,
-            List<Person> people) {
+            Map<Integer, Person> holders) {
         Row row = rows.stream().filter(one -> one.number() == number).findFirst().orElseThrow();
-        return new Member(titles.get(number), holder(row, people), row.answeredBy(), guessed.contains(number), row.about(),
+        return new Member(titles.get(number), Optional.ofNullable(holders.get(number)), row.answeredBy(), guessed.contains(number), row.about(),
                 rows.stream().map(Row::number).filter(other -> Integer.valueOf(number).equals(bosses.get(other)))
-                        .map(other -> member(other, rows, bosses, guessed, titles, people)).toList());
+                        .map(other -> member(other, rows, bosses, guessed, titles, holders)).toList());
     }
 
     /** Titles are unique in an org, so those that aren't get the holder's name, or a number. */

@@ -22,7 +22,13 @@ charters() {
   else docker compose run --rm --no-deps -T orgask charters "$@" < "$from"; fi
 }
 result="$(mktemp)" seen="$(mktemp)" new="$(mktemp)" changed=""
-trap 'rm -f "$result" "$seen" "$new"' EXIT
+trap 'rm -f "$result" "$seen" "$new"; [ -z "${pasting:-}" ] || drop_rest' EXIT
+# What is left of a paste when this stops would go to your shell, which would run it line by line.
+drop_rest() {
+  [ -t 0 ] || return 0
+  terminal="$(stty -g)" && stty -icanon -echo min 0 time 3 && cat > /dev/null
+  stty "$terminal"
+}
 write() {   # puts the result into the file, and the old file next to it
   old="$file.$(date +%Y%m%d-%H%M%S)"
   while [ -e "$old" ]; do old="$old+"; done
@@ -62,8 +68,13 @@ yes_again() {
   case "$answer" in ""|y|Y|yes) echo ;; *) return 1 ;; esac
 }
 
+# too_long <line>: nearly as long as a terminal can take. From 1024 bytes on, macOS takes nothing more at all, not even Enter, and
+# this can't notice it. Linux cuts a line off at 4095.
+too_long() { [ "$(printf '%s' "$1" | wc -c)" -ge 1000 ]; }
+
 # start <list file or nothing>: writes a new org file from a list of people. Until it's right, everything is in $new.
 start() {
+  pasting=yes
   printf 'There is no %s yet. A list of your people is enough to write it.\n\nWhat is your company called? > ' "$file"
   read -r company || company=""
   case "$company" in *[![:space:]]*) ;; *) echo "Nothing was written."; exit 0 ;; esac
@@ -87,11 +98,12 @@ start() {
     list="$(cat "$1")"
   else
     printf '\nPaste your people and positions: a table, an outline or sentences. Say who leads whom, and where an agent answers.\n'
+    printf 'With paragraphs longer than five lines, which a terminal may not take, save it in a file and run this instead: %s %s list.txt\n' "$0" "$file"
     printf 'End with a line that only has a dot.\n\n'
     list=""
     while IFS= read -r line || [ -n "$line" ]; do
       [ "$line" != . ] || break
-      if [ "${#line}" -ge 1000 ]; then   # macOS takes 1024 bytes for a line, and drops the rest without a word
+      if too_long "$line"; then
         printf '\nOne line is so long that your terminal may have cut it off. Save the list in a file, and run:\n  %s %s list.txt\n' "$0" "$file"
         exit 1
       fi
@@ -105,8 +117,12 @@ start() {
     until charters org "$@" > "$result"; do
       yes_again "Try again with the same list?" || { echo "Nothing was written."; exit 1; }
     done
-    printf '\nIs something wrong? Say it in your own words. If not, press Enter. > '
-    read -r answer || { printf '\nNothing was written.\n'; exit 0; }
+    while :; do
+      printf '\nIs something wrong? Say it in your own words. If not, press Enter. > '
+      read -r answer || { printf '\nNothing was written.\n'; exit 0; }
+      too_long "$answer" || break
+      printf '\nThat line is so long that your terminal may have cut it off. Say it in fewer words.\n'
+    done
     case "$answer" in *[![:space:]]*) set -- "$@" "$(encoded "$answer")" ;; *) break ;; esac
   done
   cat "$result" > "$new"
@@ -132,7 +148,7 @@ LIST
   done
   [ ! -e "$file" ] || { printf '\nSomebody has written %s in the meantime, so nothing was changed.\n' "$file"; exit 1; }
   cat "$new" > "$file"
-  from="$file" changed=yes
+  from="$file" changed=yes pasting=""
   printf '\nWrote %s. You can change it there at any time.\n\n' "$file"
 }
 [ -e "$file" ] || start "${2:-}"
@@ -161,7 +177,12 @@ case "$shown" in *"no charter yet."*)
 $missing
 LIST
   echo
-  [ -n "$said" ] || { echo "Nothing was changed."; exit 0; }
+  # Without a word there may still be charters to write: a manager's comes from the positions below. That needs no model.
+  if [ -z "$said" ] && ! charters draft "$@" > /dev/null 2> "$seen"; then
+    cat "$seen"
+    echo "Nothing was changed."
+    exit 0
+  fi
   propose draft "$@"
   [ -n "$wrote" ] || { echo "Nothing was changed."; exit "$failed"; }
   echo

@@ -32,6 +32,7 @@ case "$command" in
          if [ -e "$FAIL" ]; then rm "$FAIL"; echo "no network" >&2; exit 1; fi
          # Somebody changes the file while the person reads
          if [ -e "$FAIL.edit" ]; then rm "$FAIL.edit"; echo "empty, edited" > "$EDITED"; fi
+         [ -n "$(printf %s "$*" | tr -d ' ')" ] && [ "$*" != " ICA=" ] || case "$file" in *leads*) echo "all led"; exit 0 ;; *) echo "still without" >&2; exit 1 ;; esac
          case " $* " in *'  '*) echo "$file, half empty" ;; *) echo "finished from $file" | tr a-z A-Z ;; esac ;;
   suggest) if [ "$#" -gt 0 ]; then
              if [ -e "$FAIL" ]; then rm "$FAIL"; echo "no network"; exit 1; fi
@@ -121,8 +122,11 @@ says "the review waits for all of them" "Run this again when you know the missin
 is "so it isn't started" "0" "$(grep -c suggest "$CALLS" || true)"
 
 run empty 'y\n\n  \n'
-is "without any line nothing is asked or changed" "estimate
-missing empty 0" "$calls $(cat "$file") $copies"
+is "without any line nothing is asked or changed" "empty 0 0" "$(cat "$file") $copies $code"
+says "and it says who is open" "still without"
+run 'empty, but leads' 'y\n\n\n\n'
+is "whoever only leads others gets a charter without a word" "all led" "$(cat "$file")"
+is "and the review follows" "1" "$(grep -c suggest "$CALLS" || true)"
 
 export CODE=abc
 run complete 'y\n9\n1\n'
@@ -277,6 +281,43 @@ long="$(printf '%01000d' 0)"
 new "X\\n\\n$long\\n.\\n"
 is "a line that a terminal cuts off isn't used" "org 1" "$calls $code"
 says "it says what to do instead" "list.txt"
+wide="$(python3 -c 'import sys; sys.stdout.buffer.write(("\u00e4\u00b7" * 400).encode())')"   # 800 letters, 1600 bytes
+new "X\\n\\n$wide\\n.\\n"
+is "bytes count, not letters" "org 1" "$calls $code"
+new "X\\n\\nlist\\n.\\n$wide\\nBo left\\n\\n\\n\\nn\\n"
+is "a correction that may be cut off is asked for again" "org [list] [Bo left]" "$(printf '%s\n' "$calls" | sed -n 3p)"
+
+# In a real terminal: long lists arrive as a whole. And a script that stops in the middle of a paste mustn't leave the rest to the
+# shell, which would run it.
+cat > "$work/paste.py" <<'P'
+import os, pty, select, sys, time
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("sh", ["sh", "-c", './deploy/charters.sh "$1"; echo; echo SHELL; while read -r line; do echo "RUNS $line"; done', "sh", sys.argv[1]])
+os.set_blocking(fd, False)
+steps = [(b"called? > ", b"X\n"), (b"another one > ", b"\n"), (b"only has a dot.", open(sys.argv[2], "rb").read() + b".\n"), (b"press Enter. > ", b"\n")]
+out, seen, waiting, end = b"", 0, b"", time.time() + 30
+while time.time() < end:
+    readable, writable, _ = select.select([fd], [fd] if waiting else [], [], 0.2)
+    if readable:
+        try: out += os.read(fd, 65536)
+        except OSError: break
+    if writable:
+        try: waiting = waiting[os.write(fd, waiting[:4096]):]
+        except BlockingIOError: time.sleep(0.02)
+    if steps and not waiting and steps[0][0] in out[seen:]:
+        seen, waiting = len(out), steps.pop(0)[1]
+    if b"SHELL" in out or b"email addresses?" in out: end = min(end, time.time() + 1.5)
+script, shell, after = out.partition(b"SHELL")
+print("stopped" if shell else "goes on", after.count(b"RUNS"))
+P
+rm -f "$file" "$CALLS"
+python3 -c 'for i in range(200): print("Person %d - job %d, and some words about what they do all day" % (i, i))' > "$work/people.txt"
+is "200 lines can be pasted" "goes on 0" "$(python3 "$work/paste.py" "$file" "$work/people.txt")"
+is "and all of them arrive" "200" "$(grep -c '^.*Person [0-9]* - job' "$CALLS")"
+rm -f "$file"
+python3 -c 'print("Mia - CEO\n" + "a" * 1010); [print("echo %d > notes.txt" % i) for i in range(30)]' > "$work/people.txt"
+is "the rest of a paste doesn't reach your shell" "stopped 0" "$(python3 "$work/paste.py" "$file" "$work/people.txt")"
 printf '%s\n  Bo' "$long" > "$work/people.txt"
 new 'X\n\ny\n\n\n\nn\n' "$work/people.txt"
 is "from a file it is" "org [$long
