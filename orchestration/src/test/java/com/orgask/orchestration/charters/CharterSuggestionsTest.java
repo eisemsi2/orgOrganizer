@@ -493,7 +493,9 @@ class CharterSuggestionsTest {
         assertThat(suggestions.withoutChange()).containsExactly(new Suggestions.Settled("returns", "Billing"));
         assertThat(suggestions.without()).as("the finding has a change").isEmpty();
         suggested.clear();
-        assertThat(decide(open, "Support", "Billing").withoutChange()).hasSize(2);
+        Suggestions none = decide(open, "Support", "Billing");
+        assertThat(none.withoutChange()).hasSize(2);
+        assertThat(none.without()).as("named by topic, so not again by number").isEmpty();
     }
 
     @Test
@@ -506,8 +508,11 @@ class CharterSuggestionsTest {
         suggested.add(suggestion(1, "x", "Support", edit("Billing", "answers", "refunds, ", "")));
         suggested.add(suggestion(1, "x", "Support", edit("Billing", "leaves to others", "", "refunds (Support)")));
 
-        assertThat(decide(more, "Support", "Billing").tried()).extracting(tried -> tried.suggestion().topic())
-                .containsExactly("refunds", "returns", "other 0", "other 1", "other 2");
+        List<Suggestions.Tried> tried = decide(more, "Support", "Billing").tried();
+
+        assertThat(tried).extracting(one -> one.suggestion().topic()).containsExactly("refunds", "returns", "other 0", "other 1", "other 2");
+        assertThat(tried.getFirst().suggestion().edits()).as("the first one for a topic").containsExactly(
+                new Edit("Billing", Edit.Part.ANSWERS, "refunds,", ""));
     }
 
     @Test
