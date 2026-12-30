@@ -1,6 +1,8 @@
 package com.orgask.app;
 
+import com.orgask.orchestration.charters.ReviewStopped;
 import com.orgask.persistence.TenantTransactions;
+import com.orgask.setup.CharterHistory;
 import com.orgask.setup.OrgFileException;
 import com.orgask.setup.OrgSetup;
 import java.io.IOException;
@@ -9,6 +11,8 @@ import java.io.PrintStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Optional;
+import java.util.stream.Stream;
 import javax.sql.DataSource;
 import org.springframework.boot.Banner;
 import org.springframework.boot.WebApplicationType;
@@ -20,13 +24,19 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.transaction.TransactionException;
 
 /**
- * {@code org preview} and {@code org apply <code>}, with the org file on standard input (ADR-0027 §2). It uses the app's
+ * {@code org preview} and {@code org apply <code>}, with the org file on standard input (ADR-0027 §2), after its history if there is one. It uses the app's
  * database settings and starts nothing else: no server, no workers, no Slack.
  */
 final class OrgCommand {
 
     /** What {@code deploy/org.sh} looks for. */
     static final String CODE = "Code: ";
+    /** It also looks for this: the history has to get what was edited by hand, before the file is applied. */
+    static final String EDITED = "Edited: yes";
+
+    private static final String USAGE = """
+            Usage: org preview < org.yaml, then org apply <code> < org.yaml. ./deploy/org.sh does both.
+                   org --history <its size in bytes> <one of these> < the history, and right after it org.yaml""";
 
     private OrgCommand() {}
 
@@ -34,12 +44,31 @@ final class OrgCommand {
         return args.length > 0 && args[0].equals("org");
     }
 
-    /** @param settings Spring settings such as {@code --spring.datasource.url=…}, on top of the usual ones
+    /** @param args     may begin with the size of the history, which then comes before the file (ADR-0035)
+     *  @param settings Spring settings such as {@code --spring.datasource.url=…}, on top of the usual ones
      *  @return the exit code: 0 done, 1 refused, 2 not understood */
     static int run(List<String> args, InputStream file, PrintStream out, String... settings) {
+        if (args.size() < 4 || !args.get(1).equals("--history")) {
+            return run(args, Optional.empty(), file, out, settings);
+        }
+        try {
+            CharterHistory history = HistoryFile.read(args.get(2), file).history();
+            return run(Stream.concat(Stream.of("org"), args.stream().skip(3)).toList(), Optional.of(history), file, out, settings);
+        } catch (IllegalArgumentException e) {
+            out.println(USAGE);
+            return 2;
+        } catch (ReviewStopped e) {
+            out.println("Nothing was changed.\n" + e.getMessage());
+            return 1;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static int run(List<String> args, Optional<CharterHistory> history, InputStream file, PrintStream out, String... settings) {
         boolean preview = args.equals(List.of("org", "preview"));
         if (!preview && !(args.size() == 3 && args.subList(0, 2).equals(List.of("org", "apply")))) {
-            out.println("Usage: org preview < org.yaml, then org apply <code> < org.yaml. ./deploy/org.sh does both.");
+            out.println(USAGE);
             return 2;
         }
         try (ConfigurableApplicationContext context = new SpringApplicationBuilder(Database.class)
@@ -48,13 +77,16 @@ final class OrgCommand {
             OrgSetup setup = new OrgSetup(new TenantTransactions(context.getBean(DataSource.class)));
             String yaml = new String(file.readAllBytes(), StandardCharsets.UTF_8);
             if (preview) {
-                OrgSetup.Preview result = setup.preview(yaml);
+                OrgSetup.Preview result = setup.preview(yaml, history);
                 out.println(result.text());
                 if (!result.code().isEmpty()) {
                     out.println(CODE + result.code());
                 }
+                if (result.editedByHand()) {
+                    out.println(EDITED);
+                }
             } else {
-                out.println(setup.apply(yaml, args.get(2)));
+                out.println(setup.apply(yaml, args.get(2), history.orElse(CharterHistory.EMPTY)));
             }
             return 0;
         } catch (OrgFileException e) {

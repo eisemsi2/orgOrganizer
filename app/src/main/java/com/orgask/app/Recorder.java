@@ -26,8 +26,6 @@ import java.util.stream.Stream;
  */
 final class Recorder {
 
-    private static final String NOT_UTF8 = "The history isn't in UTF-8, so changing it could damage it. Save it as UTF-8 first.";
-
     private final HistoryFile file;
     private final Run run;
 
@@ -42,7 +40,6 @@ final class Recorder {
      * @throws ReviewStopped            if the history can't be read
      */
     static Recorder read(List<String> about, InputStream input) throws IOException {
-        int bytes = Integer.parseInt(about.get(0));
         OffsetDateTime at;
         try {
             at = OffsetDateTime.parse(about.get(1));
@@ -50,8 +47,7 @@ final class Recorder {
             throw new IllegalArgumentException(e);
         }
         String who = new String(Base64.getDecoder().decode(about.get(2)), StandardCharsets.UTF_8).replaceAll("[\\s\\p{Cntrl}]+", " ").strip();
-        byte[] lines = input.readNBytes(bytes);
-        return new Recorder(new HistoryFile(ChartersCommand.text(lines, NOT_UTF8)), new Run(at, who.isEmpty() ? "unknown" : who));
+        return new Recorder(HistoryFile.read(about.get(0), input), new Run(at, who.isEmpty() ? "unknown" : who));
     }
 
     // ------------------------------------------------------------------ recording
@@ -65,6 +61,12 @@ final class Recorder {
     void reviewed(String yaml, Optional<Tests> review, PrintStream out) {
         CharterHistory now = file.history().withEdits(charters(yaml), run);
         file.with(review.map(now::withReview).orElse(now)).lines().lines().forEach(line -> out.println("History: " + line));
+    }
+
+    /** Prints the history with what was edited by hand, and nothing else. */
+    void edits(String yaml, PrintStream out) {
+        out.print(file.with(file.history().withEdits(charters(yaml), run)).lines());
+        out.flush();
     }
 
     private void print(CharterHistory history, String yaml, PrintStream out) {

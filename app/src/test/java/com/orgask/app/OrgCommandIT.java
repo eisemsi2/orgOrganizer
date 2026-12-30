@@ -9,6 +9,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,6 +52,52 @@ class OrgCommandIT {
 
         assertThat(run(file, "org", "preview")).isZero();
         assertThat(printed).startsWith("Nothing to change").doesNotContain(OrgCommand.CODE);
+    }
+
+    @Test
+    void theHistoryComesBeforeTheFileAndSaysWhereChartersComeFrom() {
+        assertThat(recorded("", "preview")).isZero();
+        assertThat(printed).contains("There is no history of changes yet.").contains("\n" + OrgCommand.EDITED + "\n");
+
+        String history = edits("", file);
+        assertThat(recorded(history, "preview")).isZero();
+        assertThat(printed).contains("change 1 by Zoë, first version (CEO)").doesNotContain(OrgCommand.EDITED);
+        String code = printed.lines().filter(line -> line.startsWith(OrgCommand.CODE)).findFirst().orElseThrow().substring(OrgCommand.CODE.length());
+        assertThat(recorded(history, "apply", code)).isZero();
+
+        assertThat(printed).startsWith("Applied 2 changes");
+        List<String> origins = transactions.inTenant(tenant, tx -> tx.sql("select c.number || ' ' || c.made_by from charter_versions v "
+                + "join charter_changes c on c.id = v.change_id").query(String.class).list());
+        assertThat(origins).containsExactly("1 Zoë");
+        assertThat(recorded(history, "preview")).isZero();
+        assertThat(printed).startsWith("Nothing to change").doesNotContain(OrgCommand.EDITED);
+    }
+
+    @Test
+    void anUnreadableHistoryChangesNothing() {
+        assertThat(recorded("<<<<<<< HEAD\n", "preview")).isEqualTo(1);
+        assertThat(printed).startsWith("Nothing was changed.\nThe history can't be read.\n  line 1: ");
+        assertThat(recorded("{}\n", "apply", "x")).isEqualTo(1);
+        assertThat(people()).isEmpty();
+
+        assertThat(run(file, "org", "--history", "many", "preview")).isEqualTo(2);
+        assertThat(run(file, "org", "--history", "0")).isEqualTo(2);
+        assertThat(printed).startsWith("Usage: org preview");
+    }
+
+    private int recorded(String history, String... args) {
+        List<String> all = new ArrayList<>(List.of("org", "--history", String.valueOf(history.getBytes(StandardCharsets.UTF_8).length)));
+        all.addAll(List.of(args));
+        return run(history + file, all.toArray(String[]::new));
+    }
+
+    /** What deploy/org.sh does with an edit before it applies the file. */
+    private static String edits(String history, String yaml) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ChartersCommand.run(List.of("charters", "--history", String.valueOf(history.getBytes(StandardCharsets.UTF_8).length), "2026-12-30T16:40:05+05:30",
+                Base64.getEncoder().encodeToString("Zoë".getBytes(StandardCharsets.UTF_8)), "edits"), input(history + yaml),
+                new PrintStream(out, true, StandardCharsets.UTF_8), System.err, name -> null, endpoint -> null);
+        return out.toString(StandardCharsets.UTF_8);
     }
 
     @Test

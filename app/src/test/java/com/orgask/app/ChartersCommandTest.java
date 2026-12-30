@@ -572,6 +572,22 @@ class ChartersCommandTest {
     }
 
     @Test
+    void editsPrintsTheHistoryWithWhatWasEditedByHand() {
+        assertThat(recorded("", FILE, "edits")).isZero();
+        String first = printed;
+        assertThat(changes(first)).singleElement().satisfies(change -> assertThat(change.why()).containsExactly("first version"));
+
+        assertThat(recorded(first, FILE, "edits")).isZero();
+        assertThat(printed).as("nothing new").isEqualTo(first);
+        assertThat(recorded(first, FILE.replace("answers: prices", "answers: costs"), "edits")).isZero();
+        assertThat(printed).startsWith(first);
+        assertThat(changes(printed).getLast().charters()).containsOnlyKeys("Sales");
+        assertThat(recorded("", FILE, "edits", "3")).isEqualTo(2);
+        assertThat(run(FILE, Map.of(), "charters", "edits")).as("without a history").isEqualTo(2);
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
     void restorePrintsTheFileAndSaysWhatItWouldDo() {
         recorded("", FILE, "apply", code(List.of(change("Sales", "costs"))), "all");
         String history = history();
