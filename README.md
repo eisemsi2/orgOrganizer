@@ -69,12 +69,13 @@ For a machine that only has Docker ([ADR-0026](docs/adr/0026-docker-compose-inst
 ./deploy/init-env.sh               # once: writes random passwords into .env
 docker compose up -d --build       # the first build takes a few minutes
 docker compose ps                  # "orgask" is healthy when it's ready
-cp deploy/org.example.yaml org.yaml
-./deploy/charters.sh org.yaml      # optional: writes missing charters, finds unclear ones and suggests changes, for 1 to 30 cents
+./deploy/charters.sh org.yaml      # writes your org file from a list of your people, then the charters, and tests them; 1 to 30 cents
 ./deploy/org.sh org.yaml           # sets up your org: shows what will change, and asks first
 ```
 
-**Your org is one file** ([ADR-0027](docs/adr/0027-org-from-one-file.md)): people, positions, charters and the model. Change it and run `org.sh` again. Whoever is missing from the file is removed, and the preview names them. Try it: [guide](docs/try-it/org-file.md).
+**Your org is one file** ([ADR-0027](docs/adr/0027-org-from-one-file.md)): people, positions, charters and the model. Change it and run `org.sh` again. Whoever is missing from the file is removed, and the preview names them. Try it: [guide](docs/try-it/org-file.md). To write it by hand, start with `cp deploy/org.example.yaml org.yaml`.
+
+**No file yet?** Paste a list of your people into `charters.sh`: a table, an outline or sentences ([ADR-0033](docs/adr/0033-org-from-a-list.md)). It shows the org it understood, and you correct it in your own words. Everything you paste goes to your model provider, except email addresses. Try it: [guide](docs/try-it/org-from-list.md).
 
 **No charters yet?** Leave out `answers`. `charters.sh` asks what people come to each of these positions for, in one line, and writes the charters from your own words ([ADR-0030](docs/adr/0030-charters-from-one-line.md)). Managers' charters also name what the positions below answer, because questions get there only that way. You see everything before it's written. Try it: [guide](docs/try-it/first-charters.md).
 

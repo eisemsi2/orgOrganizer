@@ -207,6 +207,33 @@ class OrgFileEditorTest {
                 .isInstanceOf(OrgFileException.class).hasMessageContaining("Nobody");
     }
 
+    @Test
+    void missingAddressesAreFilledIn() {
+        String file = """
+                company: A
+                people:   # three of them
+                  mia: { name: Mia, email: mia@a.test }
+                  tom: { name: Tom, email: }   # new here
+                  lea: { name: Lea, admin: true }
+                  kim:
+                    name: Kim
+                    email:
+                org:
+                  title: CEO
+                  held by: tom
+                """;
+
+        assertThat(OrgFileEditor.withEmails(file, List.of("tom@a.test", "lea,x@a.test", " KIM@a.test "))).isEqualTo(file
+                .replace("name: Tom, email: }", "name: Tom, email: tom@a.test }")
+                .replace("{ name: Lea, admin: true }", "{ name: Lea, email: \"lea,x@a.test\", admin: true }")
+                .replace("    email:\n", "    email: KIM@a.test\n"));
+        assertThat(OrgFileEditor.withEmails(file, List.of("", "", ""))).isEqualTo(file);
+        assertThatThrownBy(() -> OrgFileEditor.withEmails(file, List.of("tom", "", ""))).isInstanceOf(OrgFileException.class)
+                .hasMessageContaining("'tom' isn't an email address");
+        assertThatThrownBy(() -> OrgFileEditor.withEmails(file, List.of("", "", "mia@a.test"))).hasMessageContaining("mia@a.test is used twice");
+        assertThatThrownBy(() -> OrgFileEditor.withEmails(file, List.of("tom@a.test"))).isInstanceOf(IllegalArgumentException.class);
+    }
+
     private interface Edit {
         Charter of(Charter charter);
     }

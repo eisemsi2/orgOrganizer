@@ -1,24 +1,34 @@
 #!/bin/sh
-# Writes the charters that are missing in an org file, from one line that you say about each position (ADR-0030). Then it finds
+# Writes the org file from a list of your people if there is none yet (ADR-0033). Writes the charters that are missing in an org file, from one line that you say about each position (ADR-0030). Then it finds
 # overlapping, vague and contradicting ones before anyone asks a question (ADR-0028). If several positions get the same
 # questions, you decide who answers (ADR-0032). It suggests changes and tests each of them, and you pick which ones go into the
 # file (ADR-0029). For questions that an agent can't answer from its charter, it asks
 # you for the answer (ADR-0031). It asks nobody else.
 # It needs Docker and the model's key in .env; OrgAsk doesn't have to run.
-#   ./deploy/charters.sh org.yaml
+#   ./deploy/charters.sh org.yaml              a new file, or one that you have
+#   ./deploy/charters.sh org.yaml list.txt     a new file, with the list from a file instead of pasted
 # Without Docker: ORGASK_JAR=app/build/libs/app.jar and the key in the environment.
 set -eu
 file="${1:?which file? For example: ./deploy/charters.sh org.yaml}"
+from="$file"
 # Before it costs anything: can the file be changed, and a copy put next to it?
-[ -r "$file" ] && [ -w "$file" ] || { echo "Can't read and change $file" >&2; exit 1; }
+[ ! -e "$file" ] || { [ -r "$file" ] && [ -w "$file" ]; } || { echo "Can't read and change $file" >&2; exit 1; }
+[ ! -e "$file" ] || [ -z "${2:-}" ] || { echo "$file is there already. A list is only for a new file, because it would replace your charters." >&2; exit 1; }
+[ -z "${2:-}" ] || [ -r "$2" ] || { echo "Can't read $2" >&2; exit 1; }
 [ -w "$(dirname "$file")" ] || { echo "Can't put a copy of the old file into $(dirname "$file")" >&2; exit 1; }
 export COMPOSE_PROGRESS=quiet   # no lines about containers between the results
 charters() {
-  if [ -n "${ORGASK_JAR:-}" ]; then java -jar "$ORGASK_JAR" charters "$@" < "$file"
-  else docker compose run --rm --no-deps -T orgask charters "$@" < "$file"; fi
+  if [ -n "${ORGASK_JAR:-}" ]; then java -jar "$ORGASK_JAR" charters "$@" < "$from"
+  else docker compose run --rm --no-deps -T orgask charters "$@" < "$from"; fi
 }
-result="$(mktemp)" seen="$(mktemp)" changed=""
-trap 'rm -f "$result" "$seen"' EXIT
+result="$(mktemp)" seen="$(mktemp)" new="$(mktemp)" changed=""
+trap 'rm -f "$result" "$seen" "$new"; [ -z "${pasting:-}" ] || drop_rest' EXIT
+# What is left of a paste when this stops would go to your shell, which would run it line by line.
+drop_rest() {
+  [ -t 0 ] || return 0
+  terminal="$(stty -g)" && stty -icanon -echo min 0 time 3 && cat > /dev/null
+  stty "$terminal"
+}
 write() {   # puts the result into the file, and the old file next to it
   old="$file.$(date +%Y%m%d-%H%M%S)"
   while [ -e "$old" ]; do old="$old+"; done
@@ -50,12 +60,105 @@ propose() {
   echo "The file from before is $old"
 }
 
+quoted() { printf '"%s"' "$(printf '%s' "$1" | tr '\t\r' '  ' | sed 's/[\\"]/\\&/g')"; }   # as a text in YAML
+# yes_again <question>: Enter means yes, and no answer at all means no
+yes_again() {
+  printf '\n%s [Y/n] ' "$1"
+  read -r answer || answer=n
+  case "$answer" in ""|y|Y|yes) echo ;; *) return 1 ;; esac
+}
+
+# too_long <line>: nearly as long as a terminal can take. From 1024 bytes on, macOS takes nothing more at all, not even Enter, and
+# this can't notice it. Linux cuts a line off at 4095.
+too_long() { [ "$(printf '%s' "$1" | wc -c)" -ge 1000 ]; }
+
+# start <list file or nothing>: writes a new org file from a list of people. Until it's right, everything is in $new.
+start() {
+  pasting=yes
+  printf 'There is no %s yet. A list of your people is enough to write it.\n\nWhat is your company called? > ' "$file"
+  read -r company || company=""
+  case "$company" in *[![:space:]]*) ;; *) echo "Nothing was written."; exit 0 ;; esac
+  model="$(sed -n '/^model:/,/^$/p' "$(dirname "$0")/org.example.yaml")"
+  printf '\nOrgAsk needs a model. The example uses this one:\n\n%s\n\nPress Enter to take it, or type the address (url) of another one > ' "$(printf '%s\n' "$model" | sed 1d)"
+  read -r url || url=""
+  if [ -n "$url" ]; then
+    printf '  What is its key called in .env? Not the key itself. > '; read -r key || key=""
+    printf '  Which model answers for agents? > '; read -r agents || agents=""
+    printf '  Which model chooses whom to ask? A small one is enough. > '; read -r routing || routing=""
+    model="$(printf 'model:\n  url: %s\n  key: %s\n  agents: %s\n  routing: %s' "$(quoted "$url")" "$(quoted "env:$key")" "$(quoted "$agents")" "$(quoted "$routing")")"
+  fi
+  printf 'company: %s\n%s\n' "$(quoted "$company")" "$model" > "$new"
+  from="$new"
+  before="$(charters org)" || { printf '\n%s\n' "$before"; exit 1; }
+  printf '\n%s\n' "$before"
+  if [ -n "$1" ]; then
+    printf '\nSend %s? [y/N] ' "$1"
+    read -r answer || answer=""
+    case "$answer" in y|Y|yes) ;; *) echo "Nothing was sent."; exit 0 ;; esac
+    list="$(cat "$1")"
+  else
+    printf '\nPaste your people and positions: a table, an outline or sentences. Say who leads whom, and where an agent answers.\n'
+    printf 'With paragraphs longer than five lines, which a terminal may not take, save it in a file and run this instead: %s %s list.txt\n' "$0" "$file"
+    printf 'End with a line that only has a dot.\n\n'
+    list=""
+    while IFS= read -r line || [ -n "$line" ]; do
+      [ "$line" != . ] || break
+      if too_long "$line"; then
+        printf '\nOne line is so long that your terminal may have cut it off. Save the list in a file, and run:\n  %s %s list.txt\n' "$0" "$file"
+        exit 1
+      fi
+      list="$list$line
+"
+    done
+  fi
+  set -- "$(encoded "$list")"
+  while :; do
+    echo
+    until charters org "$@" > "$result"; do
+      yes_again "Try again with the same list?" || { echo "Nothing was written."; exit 1; }
+    done
+    while :; do
+      printf '\nIs something wrong? Say it in your own words. If not, press Enter. > '
+      read -r answer || { printf '\nNothing was written.\n'; exit 0; }
+      too_long "$answer" || break
+      printf '\nThat line is so long that your terminal may have cut it off. Say it in fewer words.\n'
+    done
+    case "$answer" in *[![:space:]]*) set -- "$@" "$(encoded "$answer")" ;; *) break ;; esac
+  done
+  cat "$result" > "$new"
+
+  people="$(charters emails)"
+  while [ -n "$people" ]; do
+    printf '\nWhat are their email addresses? Slack finds people by them. Press Enter if you do not know one yet.\n'
+    set --
+    unknown=""
+    while IFS= read -r person <&3; do
+      printf '  %s > ' "$person"
+      read -r line || line=""
+      case "$line" in *[![:space:]]*) ;; *) unknown="${unknown:+$unknown, }$person" ;; esac
+      set -- "$@" "$(encoded "$line")"
+    done 3<<LIST
+$people
+LIST
+    if charters emails "$@" > "$result"; then
+      cat "$result" > "$new"
+      [ -z "$unknown" ] || printf '\nStill missing, and needed before you load the file: %s\n' "$unknown"
+      break
+    fi
+  done
+  [ ! -e "$file" ] || { printf '\nSomebody has written %s in the meantime, so nothing was changed.\n' "$file"; exit 1; }
+  cat "$new" > "$file"
+  from="$file" changed=yes pasting=""
+  printf '\nWrote %s. You can change it there at any time.\n\n' "$file"
+}
+[ -e "$file" ] || start "${2:-}"
+
 shown="$(charters estimate)" || { echo "$shown"; exit 1; }
 printf '%s\n\nGo on? [y/N] ' "$shown"
 read -r answer || answer=""
 case "$answer" in
   y|Y|yes) echo ;;
-  *) echo "Nothing was sent."; exit 0 ;;
+  *) [ -n "$changed" ] && echo "Your file is written, but its charters weren't tested. Run this again when you want to." || echo "Nothing was sent."; exit 0 ;;
 esac
 
 case "$shown" in *"no charter yet."*)
@@ -74,7 +177,12 @@ case "$shown" in *"no charter yet."*)
 $missing
 LIST
   echo
-  [ -n "$said" ] || { echo "Nothing was changed."; exit 0; }
+  # Without a word there may still be charters to write: a manager's comes from the positions below. That needs no model.
+  if [ -z "$said" ] && ! charters draft "$@" > /dev/null 2> "$seen"; then
+    cat "$seen"
+    echo "Nothing was changed."
+    exit 0
+  fi
   propose draft "$@"
   [ -n "$wrote" ] || { echo "Nothing was changed."; exit "$failed"; }
   echo
@@ -168,5 +276,7 @@ LIST
     [ -n "$wrote" ] || echo "No answer was written down."
   fi
 fi
-[ -z "$changed" ] || printf '\nLoad the new file with ./deploy/org.sh %s\n' "$file"
+load="Load"
+[ -z "${unknown:-}" ] || load="Add the missing addresses, then load"
+[ -z "$changed" ] || printf '\n%s the new file with ./deploy/org.sh %s\n' "$load" "$file"
 exit "$failed"

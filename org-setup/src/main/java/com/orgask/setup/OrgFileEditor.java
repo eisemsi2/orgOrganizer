@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -61,6 +62,47 @@ public final class OrgFileEditor {
             throw refused(0, String.join(", ", charters.keySet()), "that would change something else in the file");
         }
         return changed;
+    }
+
+    /**
+     * @param emails for everybody who has none, in the order of the file; blank if it's still missing
+     * @return the file with these addresses and no other difference
+     * @throws OrgFileException if it isn't an address, or somebody else has it
+     */
+    public static String withEmails(String yaml, List<String> emails) {
+        OrgFile before = OrgFileReader.readUnfinished(yaml);
+        if (emails.size() != before.people().stream().filter(person -> person.email().isEmpty()).count()) {
+            throw new IllegalArgumentException("%d addresses for %d people without one".formatted(emails.size(),
+                    before.people().stream().filter(person -> person.email().isEmpty()).count()));
+        }
+        OrgFileEditor editor = new OrgFileEditor(yaml);
+        List<OrgFile.Person> people = new ArrayList<>();
+        List<NodeTuple> nodes = value(compose(yaml), "people") instanceof MappingNode map ? map.getValue() : List.of();
+        int next = 0;
+        for (int i = 0; i < nodes.size(); i++) {
+            OrgFile.Person person = before.people().get(i);
+            String email = person.email().isEmpty() ? emails.get(next++).strip() : "";
+            if (!email.isEmpty()) {
+                editor.email((MappingNode) nodes.get(i).getValueNode(), email);
+            }
+            people.add(new OrgFile.Person(person.name(), email.isEmpty() ? person.email() : email.toLowerCase(Locale.ROOT), person.admin(),
+                    person.formerly(), 0));
+        }
+        String changed = editor.apply();
+        if (!people(OrgFileReader.readUnfinished(changed)).equals(people)) {
+            throw new OrgFileException(List.of(new Mistake(0, "the addresses can't be added: that would change something else in the file")));
+        }
+        return changed;
+    }
+
+    private void email(MappingNode node, String email) {
+        Optional<NodeTuple> field = field(node, "email");
+        if (field.isEmpty()) {
+            add(node, "email", email, field(node, "name").orElseThrow());
+        } else {
+            int at = offset(field.get().getKeyNode().getEndMark()) + 1;   // behind the colon
+            replacements.add(new Replacement(at, at, " " + (isOneLine(node) ? inOneLine(email) : written(email, 0, false))));
+        }
     }
 
     private void position(Node node, Position position, Map<String, Charter> charters) {
@@ -128,7 +170,7 @@ public final class OrgFileEditor {
 
     private void add(MappingNode node, String word, String text, NodeTuple above) {
         if (isOneLine(node)) {
-            replacements.add(new Replacement(end(above), end(above), ", " + word + ": " + quoted(text)));
+            replacements.add(new Replacement(end(above), end(above), ", " + word + ": " + (word.equals("email") ? inOneLine(text) : quoted(text))));
             return;
         }
         int at = endOfLine(end(above));
@@ -191,8 +233,13 @@ public final class OrgFileEditor {
         return !oneLine && isPlain(text) ? text : quoted(text);
     }
 
+    /** For a value between { and }. */
+    static String inOneLine(String text) {
+        return isPlain(text) && text.chars().noneMatch(c -> ",{}[]".indexOf(c) >= 0) ? text : quoted(text);
+    }
+
     /** Whether YAML reads it as this very text without quotes. */
-    private static boolean isPlain(String text) {
+    static boolean isPlain(String text) {
         try {
             return compose("k: " + text) instanceof MappingNode map && map.getValue().size() == 1
                     && map.getValue().getFirst().getValueNode() instanceof ScalarNode scalar && scalar.isPlain()
@@ -202,7 +249,7 @@ public final class OrgFileEditor {
         }
     }
 
-    private static String quoted(String text) {
+    static String quoted(String text) {
         return '"' + text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t") + '"';
     }
 

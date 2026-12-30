@@ -140,6 +140,12 @@ case "$SAID" in *"There is no answer to write down.") pass "answers arrive as we
 STATE="$(printf '%s' '{"decisions":[{"finding":1,"topic":"prices","candidates":[{"title":"CEO","words":""}],"anyoneElse":[],"questions":[{"question":"Q?","meantFor":"CEO","wentTo":"CEO"}]}],"more":0,"others":[],"questions":[],"used":{"calls":1,"tokens":{"inputTokens":1,"outputTokens":1,"reasoningTokens":0}}}' | base64 | tr -d '=\n' | tr '+/' '-_')"
 SAID="$(dev run --rm --no-deps -T -e MODEL_API_KEY=none orgask charters suggest "$STATE" "" < deploy/org.example.yaml 2>&1 || true)"
 case "$SAID" in *"No change to suggest: "*) pass "a decision to leave it as it is arrives" ;; *) fail "charters suggest with a decision said: $SAID" ;; esac
+# A new file starts without any org, and its missing addresses go in without a model.
+START="$(printf 'company: Käse\nmodel: { url: "https://llm.test/v1", key: "env:MODEL_API_KEY", routing: small }\n')"
+SAID="$(echo "$START" | dev run --rm --no-deps -T -e MODEL_API_KEY=none orgask charters org 2>/dev/null || true)"
+case "$SAID" in "Everything you paste goes to your model provider, llm.test, except email addresses."*) pass "a new file can start from a list" ;; *) fail "charters org said: $SAID" ;; esac
+SAID="$(sed 's/email: sam@acme.test/email:/' deploy/org.example.yaml | dev run --rm --no-deps -T orgask charters emails "$(printf sam@acme.test | base64)" 2>/dev/null | diff deploy/org.example.yaml - || true)"
+[ -z "$SAID" ] && pass "a missing address goes into the file, and nothing else changes" || fail "charters emails printed: $SAID"
 [ -z "$(dev ps -q)" ] || fail "the charter review started or left something behind"
 dev up -d --wait --wait-timeout 300
 REQUEST="$(wait_for "Sam's question after the restart" "$SAM" inbox 'd[0]["requestId"] if d else None')"

@@ -7,7 +7,13 @@ import java.util.Optional;
 /** What an org file says (ADR-0027). {@code line} is where something starts, for messages about it. */
 public record OrgFile(String company, List<Person> people, Optional<Model> model, Position top) {
 
-    /** @param formerly the email this person had until now */
+    /** What a file starts with, before anybody is in it (ADR-0033). */
+    public record Start(String company, Optional<Model> model) {}
+
+    /**
+     * @param email    empty only in a file that isn't finished
+     * @param formerly the email this person had until now
+     */
     public record Person(String name, String email, boolean admin, Optional<String> formerly, int line) {}
 
     /**
@@ -20,7 +26,8 @@ public record OrgFile(String company, List<Person> people, Optional<Model> model
     /**
      * @param formerly the title this position had until now
      * @param charter  never without {@code answers}, except in a file that isn't finished
-     * @param holder   the holder's email; empty for a vacant position, or an agent without a holder
+     * @param holder   the holder's email, or their name in a file where it's still missing; empty for a vacant position, or an
+     *                 agent without a holder
      */
     public record Position(String title, Optional<String> formerly, Optional<String> holder, AnsweredBy answeredBy,
             Charter charter, List<Position> reports, int line) {
