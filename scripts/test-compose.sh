@@ -145,8 +145,7 @@ START="$(printf 'company: Käse\nmodel: { url: "https://llm.test/v1", key: "env:
 SAID="$(echo "$START" | dev run --rm --no-deps -T -e MODEL_API_KEY=none orgask charters org 2>/dev/null || true)"
 case "$SAID" in "What you paste goes to your model provider, llm.test: "*) pass "a new file can start from a list" ;; *) fail "charters org said: $SAID" ;; esac
 SAID="$(sed 's/email: sam@acme.test/email:/' deploy/org.example.yaml | dev run --rm --no-deps -T orgask charters emails "$(printf sam@acme.test | base64)" 2>&1 | diff deploy/org.example.yaml - || true)"
-[ -z "$(printf '%s\n' "$SAID" | grep '^[<>]' | grep -v 'sam:')" ] && case "$SAID" in *"email: sam@acme.test"*) true ;; *) false ;; esac \
-  && pass "a missing address goes into the file" || fail "charters emails printed: $SAID"
+[ -z "$SAID" ] && pass "a missing address goes into the file, and nothing else changes" || fail "charters emails printed: $SAID"
 [ -z "$(dev ps -q)" ] || fail "the charter review started or left something behind"
 dev up -d --wait --wait-timeout 300
 REQUEST="$(wait_for "Sam's question after the restart" "$SAM" inbox 'd[0]["requestId"] if d else None')"
