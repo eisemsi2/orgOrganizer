@@ -16,7 +16,7 @@ public final class PeopleListText {
 
     /** What the person should know before pasting anything. */
     public static String before(String model, String provider) {
-        return "What you paste goes to your model provider, %s: names, titles and what people do. Email addresses stay here.%s"
+        return "Everything you paste goes to your model provider, %s, except email addresses. Leave out what it shouldn't get, such as phone numbers or birthdays.%s"
                 .formatted(provider, ReviewText.isPriced(model) ? " It costs less than 1 cent." : "");
     }
 

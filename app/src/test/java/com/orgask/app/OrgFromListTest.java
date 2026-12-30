@@ -46,8 +46,8 @@ class OrgFromListTest {
     void itSaysWhatWillBeSentBeforeAnythingIs() {
         assertThat(run(START, KEY, "charters", "org")).isZero();
 
-        assertThat(printed).isEqualTo("What you paste goes to your model provider, llm.acme.test: names, titles and what people do. "
-                + "Email addresses stay here. It costs less than 1 cent.\n");
+        assertThat(printed).isEqualTo("Everything you paste goes to your model provider, llm.acme.test, except email addresses. "
+                + "Leave out what it shouldn't get, such as phone numbers or birthdays. It costs less than 1 cent.\n");
         assertThat(requests).isEmpty();
 
         assertThat(run(START, Map.of(), "charters", "org")).isEqualTo(1);

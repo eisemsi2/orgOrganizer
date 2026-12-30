@@ -75,7 +75,7 @@ docker compose ps                  # "orgask" is healthy when it's ready
 
 **Your org is one file** ([ADR-0027](docs/adr/0027-org-from-one-file.md)): people, positions, charters and the model. Change it and run `org.sh` again. Whoever is missing from the file is removed, and the preview names them. Try it: [guide](docs/try-it/org-file.md). To write it by hand, start with `cp deploy/org.example.yaml org.yaml`.
 
-**No file yet?** Paste a list of your people into `charters.sh`: a table, an outline or sentences ([ADR-0033](docs/adr/0033-org-from-a-list.md)). It shows the org it understood, and you correct it in your own words. Names and titles go to your model provider, email addresses don't. Try it: [guide](docs/try-it/org-from-list.md).
+**No file yet?** Paste a list of your people into `charters.sh`: a table, an outline or sentences ([ADR-0033](docs/adr/0033-org-from-a-list.md)). It shows the org it understood, and you correct it in your own words. Everything you paste goes to your model provider, except email addresses. Try it: [guide](docs/try-it/org-from-list.md).
 
 **No charters yet?** Leave out `answers`. `charters.sh` asks what people come to each of these positions for, in one line, and writes the charters from your own words ([ADR-0030](docs/adr/0030-charters-from-one-line.md)). Managers' charters also name what the positions below answer, because questions get there only that way. You see everything before it's written. Try it: [guide](docs/try-it/first-charters.md).
 

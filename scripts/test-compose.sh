@@ -143,7 +143,7 @@ case "$SAID" in *"No change to suggest: "*) pass "a decision to leave it as it i
 # A new file starts without any org, and its missing addresses go in without a model.
 START="$(printf 'company: Käse\nmodel: { url: "https://llm.test/v1", key: "env:MODEL_API_KEY", routing: small }\n')"
 SAID="$(echo "$START" | dev run --rm --no-deps -T -e MODEL_API_KEY=none orgask charters org 2>/dev/null || true)"
-case "$SAID" in "What you paste goes to your model provider, llm.test: "*) pass "a new file can start from a list" ;; *) fail "charters org said: $SAID" ;; esac
+case "$SAID" in "Everything you paste goes to your model provider, llm.test, except email addresses."*) pass "a new file can start from a list" ;; *) fail "charters org said: $SAID" ;; esac
 SAID="$(sed 's/email: sam@acme.test/email:/' deploy/org.example.yaml | dev run --rm --no-deps -T orgask charters emails "$(printf sam@acme.test | base64)" 2>&1 | diff deploy/org.example.yaml - || true)"
 [ -z "$SAID" ] && pass "a missing address goes into the file, and nothing else changes" || fail "charters emails printed: $SAID"
 [ -z "$(dev ps -q)" ] || fail "the charter review started or left something behind"

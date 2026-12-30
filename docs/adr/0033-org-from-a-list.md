@@ -19,8 +19,8 @@ with the model of the example as the default, and then for the list. After that 
 `charters.sh org.yaml list.txt`: from 1,024 bytes in one line on, a Mac's terminal takes nothing more, not even Enter, and Linux cuts the line off at
 4,095. The command says so before the paste.
 
-**3. Email addresses don't go to the model.** Code replaces each one with `EMAIL-1`, `EMAIL-2`, … and puts it back afterwards. Names and titles do go
-to it, and the command says so before the person pastes anything.
+**3. Email addresses don't go to the model.** Code replaces each one with `EMAIL-1`, `EMAIL-2`, … and puts it back afterwards. Everything else in
+the list goes to it, also what isn't used later. The command says so before the person pastes anything.
 
 **4. The person sees a tree and corrects it in their own words.** "Lea is in Tom's team, and Joe left." The model gets the list and all
 corrections again. Enter means that it's right. Nothing is written before that.
@@ -58,7 +58,7 @@ Before building, with `muse-ember-1.1` at low effort on 2026-12-30. The right an
 These lists were written for the test, and real ones are messier.
 
 ## Consequences
-- Whoever pastes the list sends their colleagues' names to the model provider. The command says it, but it can't check whether that's allowed in
+- Whoever pastes the list sends their colleagues' names to the model provider, and whatever else is in it, such as phone numbers. The command says it, but it can't check whether that's allowed in
   their company.
 - It writes a new file only. An org that has changed is changed in its file. Pasting a new list over it would lose charters and wording.
 - Nobody becomes an admin. That's a right, so somebody has to write `admin: true` themselves.
