@@ -54,7 +54,7 @@ OrgAsk together with the org file, and OrgAsk prints both back.
 ## Consequences
 - Whoever can read the history sees the names of those who changed something, and every charter there has ever been. A fact that was taken out of a charter
   is still in the history. To get rid of it, delete the file and start a new history.
-- OrgAsk's own `.gitignore` leaves the file out, like `org.yaml`, because this repository is public.
+- OrgAsk's own `.gitignore` leaves every history out, in any folder, because this repository is public.
 - A renamed position looks like one that is gone and a new one, so its older charters don't come back under the new title.
 - If two people change the same file at the same time, one of the two histories wins. With Git, that's a conflict that somebody sees.
 - Whoever can't read the org file can't read a new history either: it starts with the file's rights.
