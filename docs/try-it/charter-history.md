@@ -102,12 +102,13 @@ sed -i.bak 's/answers: bread/answers: recipes, bread/' bakery.yaml
 ./deploy/org.sh bakery.yaml
 ```
 
-*Expect:* below the positions, it says where their charters come from: the Office's from change 4, the Kitchen's from no change yet. After `y`, your
-edit is change 5, though you never ran `charters.sh`.
+*Expect:* below the positions, it says where their charters come from: those of the Owner and the Office from change 1, and that of the Kitchen from
+no change yet. After `y`, your edit is change 5, though you never ran `charters.sh`.
 
 Now ask something, and look at what the decision was made with:
 
 ```bash
+sleep 5       # until the permissions know the new org
 sql() { docker compose exec -T postgres psql -U postgres orgask -c "$1"; }
 id() { docker compose exec -T postgres psql -U postgres -At orgask -c "select id from $1"; }
 curl -s -H "X-OrgAsk-Tenant: $(id tenants)" -H "X-OrgAsk-User: $(id "users where display_name = 'Ida'")" -H "Content-Type: application/json" \
@@ -119,8 +120,8 @@ sql "select n.title, v.version, c.number as change, c.made_by, c.how, c.reasons
      left join charter_changes c on c.id = v.change_id where t.depth = 0"
 ```
 
-*Expect:* three rows: the Owner's charter and those of the two positions that it could ask, each with its change. (An error at `curl` means that
-SpiceDB doesn't know the new org yet. Try again after a few seconds.)
+*Expect:* three rows: the Owner's charter and those of the two positions that it could ask, each with its change. The Kitchen's is the one that you
+just edited. (If `curl` says "Not Found", the permissions don't know the new org yet. Try again after a few seconds.)
 
 ```bash
 sql "update charter_versions set summary = 'everything'"
