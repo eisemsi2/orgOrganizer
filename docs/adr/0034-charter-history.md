@@ -8,7 +8,7 @@
 `charters.sh` changes charters, and keeps a copy of the old file each time. A folder full of `org.yaml.20261230-154212` doesn't say what changed, why,
 who did it or whether it helped. When questions go wrong a week later, nobody knows which change to take back.
 
-This is the first of three parts. Later: testing changes made by hand, and taking the history along into the database (`org.sh`).
+This is the first of three parts. Later: testing changes made by hand, and taking the history along into the database (`org.sh`, since [ADR-0035](0035-charter-versions-in-the-database.md)).
 
 ## Decision
 
@@ -59,7 +59,7 @@ OrgAsk together with the org file, and OrgAsk prints both back.
 - If two people change the same file at the same time, one of the two histories wins. With Git, that's a conflict that somebody sees.
 - Whoever can't read the org file can't read a new history either: it starts with the file's rights.
 - The copies of the old file stay. They also have what isn't a charter: people, addresses, who reports to whom.
-- Nothing protects the file from being edited. In the database a stored version can't be changed (a later part of #51).
+- Nothing protects the file from being edited. In the database a stored version can't be changed ([ADR-0035](0035-charter-versions-in-the-database.md)).
 
 ## Alternatives
 - **Only Git:** has every version already, but not everyone who sets up OrgAsk uses it, and it knows neither the reasons nor the test results.

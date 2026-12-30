@@ -17,12 +17,8 @@ psql -d orgask_file -c "create extension if not exists vector; create extension 
 export ORGASK_DB_URL=jdbc:postgresql://localhost:5432/orgask_file ORGASK_DB_USER=orgask_app ORGASK_DB_PASSWORD=orgask_app
 ./gradlew :app:bootRun      # with SpiceDB and Temporal, as in the README; stop it once it has started: the tables exist now
 ./gradlew :app:bootJar
-org() {   # what deploy/org.sh does, without Docker
-  shown=$(java -jar app/build/libs/app.jar org preview < "$1") || { echo "$shown"; return 1; }
-  echo "$shown"; code=$(echo "$shown" | sed -n 's/^Code: //p'); [ -n "$code" ] || return 0
-  printf 'Apply this? [y/N] '; read -r answer
-  [ "$answer" = y ] && java -jar app/build/libs/app.jar org apply "$code" < "$1"
-}
+export ORGASK_JAR=app/build/libs/app.jar
+org() { ./deploy/org.sh "$1"; }
 ```
 
 ## 1. The first org
@@ -32,7 +28,8 @@ cp deploy/org.example.yaml org.yaml
 org org.yaml
 ```
 
-*Prediction:* 11 changes: the company, four people, the model and five positions, each with its charter. Answer `y`.
+*Prediction:* 11 changes: the company, four people, the model and five positions, each with its charter. Answer `y`. If Git doesn't know your
+name, you're asked for it: `org.history.jsonl`, the history of your charters, begins now ([ADR-0034](../adr/0034-charter-history.md)).
 Run it again: "Nothing to change".
 
 ## 2. A change
@@ -74,4 +71,4 @@ psql -d orgask_file -c "select set_config('app.tenant_id', (select id::text from
 
 *Prediction:* every change is there. The audit log has no names of people. The three parts of a charter are apart.
 
-**Clean up:** `dropdb orgask_file`, and close the terminals, because they still point to it.
+**Clean up:** `rm org.yaml org.history.jsonl`, `dropdb orgask_file`, and close the terminals, because they still point to it.
