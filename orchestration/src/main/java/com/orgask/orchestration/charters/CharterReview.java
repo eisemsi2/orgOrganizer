@@ -115,22 +115,56 @@ public final class CharterReview {
     }
 
     /**
-     * Reviews, suggests changes for what other words can fix, and tests each of them.
+     * Reviews, suggests changes for what other words can fix, and tests each of them. If several positions get the same
+     * questions and their charters don't say who should answer, it stops there for a person to decide (ADR-0032).
      *
      * @param reviewed gets the review as soon as it's done
      * @throws ReviewStopped if the provider can't be used
      */
-    public Suggestions suggest(Consumer<String> progress, Consumer<Review> reviewed) {
+    public Step suggest(Consumer<String> progress, Consumer<Review> reviewed) {
         return suggest(progress, reviewed, estimate().mostCallsWithSuggestions());
     }
 
-    Suggestions suggest(Consumer<String> progress, Consumer<Review> reviewed, int mostCalls) {
+    Step suggest(Consumer<String> progress, Consumer<Review> reviewed, int mostCalls) {
         return with(progress, mostCalls, work -> {
             Run run = new Run(work, progress);
             Review review = run.review();
             reviewed.accept(review);
-            return new Trials(chart, maxDepth, maxFanOut, work, progress).suggest(review, run.asked);
+            Decider.Sorted sorted = new Decider(work, model, chart).sort(review);
+            if (!sorted.decisions().isEmpty()) {
+                return new Undecided(sorted.decisions(), sorted.more(), sorted.problems(), run.asked.stream()
+                        .map(one -> new Undecided.Question(one.question(), one.owner().title())).toList(), work.used());
+            }
+            return new Trials(chart, maxDepth, maxFanOut, work, progress).suggest(sorted.problems(), run.asked);
         });
+    }
+
+    /**
+     * Goes on where a review stopped for decisions.
+     *
+     * @param owners who answers, for each decision; empty to leave it as it is
+     * @throws ReviewStopped if the org has changed since, or the provider can't be used
+     */
+    public Suggestions suggest(Undecided open, List<String> owners, Consumer<String> progress) {
+        if (owners.size() != open.decisions().size()) {
+            throw new IllegalArgumentException("%d decisions, but %d answers".formatted(open.decisions().size(), owners.size()));
+        }
+        Stream.of(owners.stream().filter(owner -> !owner.isEmpty()), open.questions().stream().map(Undecided.Question::owner),
+                open.decisions().stream().flatMap(decision -> decision.candidates().stream()).map(Undecided.Candidate::title),
+                open.others().stream().flatMap(problem -> Stream.concat(problem.mayAnswer().stream(), problem.mayChange().stream())))
+                .flatMap(titles -> titles).filter(title -> chart.position(title) == null).findFirst().ifPresent(title -> {
+                    throw new ReviewStopped("The file has changed since the review: it has no position %s. Run this again.".formatted(title));
+                });
+        List<Problem> problems = new ArrayList<>();
+        for (int i = 0; i < owners.size(); i++) {
+            if (!owners.get(i).isEmpty()) {
+                problems.add(Decider.decided(open.decisions().get(i), owners.get(i), chart));
+            }
+        }
+        problems.addAll(open.others());
+        List<Asked> asked = open.questions().stream().map(one -> new Asked(one.text(), chart.position(one.owner()))).toList();
+        return Work.with(client, model, estimate().mostCallsWithSuggestions(), AT_ONCE, pause, progress, open.used(),
+                work -> new Trials(chart, maxDepth, maxFanOut, work, progress).suggest(problems, asked));
     }
 
     Review run(Consumer<String> progress, int mostCalls) {

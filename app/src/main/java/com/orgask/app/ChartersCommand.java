@@ -7,6 +7,7 @@ import com.orgask.llm.LlmClient;
 import com.orgask.llm.LlmEndpoint;
 import com.orgask.llm.LlmException;
 import com.orgask.orchestration.charters.CharterReview;
+import com.orgask.orchestration.charters.DecisionText;
 import com.orgask.orchestration.charters.Draft;
 import com.orgask.orchestration.charters.DraftText;
 import com.orgask.orchestration.charters.Drafter;
@@ -15,9 +16,11 @@ import com.orgask.orchestration.charters.FactsText;
 import com.orgask.orchestration.charters.Position;
 import com.orgask.orchestration.charters.ReviewStopped;
 import com.orgask.orchestration.charters.ReviewText;
+import com.orgask.orchestration.charters.Step;
 import com.orgask.orchestration.charters.Suggestion;
 import com.orgask.orchestration.charters.SuggestionText;
 import com.orgask.orchestration.charters.Suggestions;
+import com.orgask.orchestration.charters.Undecided;
 import com.orgask.orchestration.workflow.CaseLimits;
 import com.orgask.setup.OrgFile;
 import com.orgask.setup.OrgFileEditor;
@@ -46,13 +49,14 @@ import java.util.stream.IntStream;
 /**
  * The charters of an org file, which comes on standard input: {@code draft} writes the missing ones from a person's words and
  * prints the file with them (ADR-0030), {@code review} finds what is unclear (ADR-0028), {@code suggest} also tests changes for
- * it, {@code apply} prints the file with the changes a person picked (ADR-0029), and {@code know} prints it with the facts that
+ * it, and stops if a person has to decide who answers (ADR-0032), {@code apply} prints the file with the changes a person picked (ADR-0029), and {@code know} prints it with the facts that
  * an agent lacked (ADR-0031). It needs only the file and the model's key: no database and no server.
  */
 final class ChartersCommand {
 
     private static final String USAGE = """
             Usage: charters missing | estimate | review | suggest < org.yaml
+                   charters suggest <state> <who answers, in base64, for each decision; empty to leave it> < org.yaml
                    charters draft <what people come for, in base64, for each position on the list of  missing> < org.yaml
                    charters apply <code> <all, or numbers such as "1 3"> < org.yaml
                    charters know <position, question and answer, each in base64, as often as needed> < org.yaml
@@ -79,7 +83,8 @@ final class ChartersCommand {
         boolean apply = args.size() == 4 && args.get(1).equals("apply");
         boolean draft = args.size() > 2 && args.get(1).equals("draft");
         boolean know = args.size() > 2 && args.size() % 3 == 2 && args.get(1).equals("know");
-        if (!apply && !draft && !know && !(args.size() == 2 && List.of("missing", "estimate", "review", "suggest").contains(args.get(1)))) {
+        boolean decided = args.size() > 3 && args.get(1).equals("suggest");
+        if (!apply && !draft && !know && !decided && !(args.size() == 2 && List.of("missing", "estimate", "review", "suggest").contains(args.get(1)))) {
             out.println(USAGE);
             return 2;
         }
@@ -88,16 +93,26 @@ final class ChartersCommand {
             if (apply) {
                 return apply(args.get(2), args.get(3), text(file.readAllBytes(), FILE), out, messages);
             }
-            if (draft || know) {
+            if (draft || know || decided) {
                 // Base64, because Java reads arguments in the terminal's character set, which can lose letters such as ü.
                 List<String> lines = new ArrayList<>();
-                for (String line : args.subList(2, args.size())) {
-                    try {
+                Undecided open = null;
+                try {
+                    open = decided ? UndecidedCode.read(args.get(2)) : null;
+                    for (String line : args.subList(decided ? 3 : 2, args.size())) {
                         lines.add(text(Base64.getDecoder().decode(line), LINES));
-                    } catch (IllegalArgumentException e) {
+                    }
+                } catch (IllegalArgumentException e) {
+                    out.println(USAGE);
+                    return 2;
+                }
+                if (decided) {
+                    if (lines.size() != open.decisions().size()) {
                         out.println(USAGE);
                         return 2;
                     }
+                    decided(open, lines, OrgFileReader.read(new String(file.readAllBytes(), StandardCharsets.UTF_8)), out, environment, clients);
+                    return 0;
                 }
                 String yaml = text(file.readAllBytes(), FILE);
                 return draft ? draft(lines, yaml, out, messages, environment, clients) : know(lines, yaml, out, messages, environment, clients);
@@ -144,7 +159,7 @@ final class ChartersCommand {
                 case AGENT -> "agent";
                 case AGENT_AND_PERSON -> "agent, checked by " + holder.orElse("nobody yet");
             };
-            out.println("%s (%s)".formatted(position.title(), who).replaceAll("[\\p{Cntrl}\\s]+", " "));
+            out.println(oneLine("%s (%s)".formatted(position.title(), who)));
         }
     }
 
@@ -234,16 +249,57 @@ final class ChartersCommand {
             return;
         }
         List<Facts.Told> missing = new ArrayList<>();
-        Suggestions suggestions = review.suggest(progress, done -> {
+        Step step = review.suggest(progress, done -> {
             out.println("\n" + ReviewText.of(done, routing) + "\n");
             missing.addAll(Facts.missing(done));
         });
+        switch (step) {
+            case Suggestions suggestions -> suggestions(suggestions, routing, out);
+            case Undecided open -> decisions(open, out);
+        }
+        missing.forEach(one -> out.println("Ask: " + one.title() + "\t" + one.question()));
+    }
+
+    /** The words after "Decide: " are for the person, everything else is for the script that asks them. */
+    static void decisions(Undecided open, PrintStream out) {
+        int all = open.decisions().size();
+        for (int i = 0; i < all; i++) {
+            Undecided.Decision decision = open.decisions().get(i);
+            DecisionText.of(decision, i + 1, all).lines().forEach(line -> out.println("Decide: " + line));
+            out.println("Others: " + titles(decision.anyoneElse()));
+            out.println("Choose: " + titles(decision.candidates().stream().map(Undecided.Candidate::title).toList()));
+        }
+        if (open.more() > 0) {
+            out.println("Decide: %d more to decide. They come up when you run this again.".formatted(open.more()));
+        }
+        out.println("State: " + UndecidedCode.of(open));
+    }
+
+    private static String titles(List<String> titles) {
+        return titles.stream().map(ChartersCommand::oneLine).collect(Collectors.joining("\t"));
+    }
+
+    private static String oneLine(String text) {
+        return text.replaceAll("[\\p{Cntrl}\\s]+", " ");
+    }
+
+    private static void decided(Undecided open, List<String> owners, OrgFile org, PrintStream out, UnaryOperator<String> environment,
+            Function<LlmEndpoint, LlmClient> clients) {
+        OrgFile.Model model = model(org);
+        Map<String, OrgFile.Position> positions = new HashMap<>();
+        byTitle(org.top(), positions);
+        List<String> titles = owners.stream().map(owner -> positions.keySet().stream()   // as they were printed
+                .filter(title -> oneLine(title).equals(owner)).findFirst().orElse(owner)).toList();
+        suggestions(review(clients.apply(endpoint(model, environment)), org).suggest(open, titles, step -> out.println(step + " ...")),
+                model.routing().orElseThrow(), out);
+    }
+
+    private static void suggestions(Suggestions suggestions, String routing, PrintStream out) {
         out.println("\n" + SuggestionText.of(suggestions, routing));
         List<Suggestion> offered = SuggestionText.offered(suggestions);
         if (!offered.isEmpty()) {
             out.println("Code: " + SuggestionCode.of(offered));
         }
-        missing.forEach(one -> out.println("Ask: " + one.title() + "\t" + one.question()));
     }
 
     private static int apply(String code, String picked, String yaml, PrintStream out, PrintStream messages) {

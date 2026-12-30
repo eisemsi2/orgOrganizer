@@ -3,6 +3,7 @@ package com.orgask.orchestration.charters;
 import com.orgask.llm.LlmClient;
 import com.orgask.llm.LlmRequest;
 import com.orgask.llm.LlmResult;
+import com.orgask.llm.TokenUsage;
 import com.orgask.orchestration.routing.LlmRouter;
 import com.orgask.orchestration.routing.Router;
 import com.orgask.orchestration.routing.RuleBasedRouter;
@@ -32,6 +33,7 @@ final class Work {
     private final MeteredClient metered;
     private final String model;
     private final ExecutorService workers;
+    private final Usage before;
     private volatile boolean atLimit;
     private final Set<String> notChecked = Collections.synchronizedSet(new LinkedHashSet<>());
     private final Map<Call, LlmResult> routed = new ConcurrentHashMap<>();
@@ -40,20 +42,28 @@ final class Work {
 
     private record Job(Chart chart, Asked asked, int run) {}
 
-    Work(MeteredClient metered, String model, ExecutorService workers) {
+    private Work(MeteredClient metered, String model, ExecutorService workers, Usage before) {
         this.reviewer = new Reviewer(metered, model);
         this.suggester = new Suggester(metered, model);
         this.metered = metered;
         this.model = model;
         this.workers = workers;
+        this.before = before;
     }
 
     /** @param pause before a call that failed is tried again; twice as long each time */
     static <T> T with(LlmClient client, String model, int mostCalls, int atOnce, Duration pause, Consumer<String> progress,
             Function<Work, T> job) {
+        return with(client, model, mostCalls, atOnce, pause, progress, new Usage(0, TokenUsage.NONE), job);
+    }
+
+    /** @param before what was used in an earlier process; it counts towards {@code mostCalls} */
+    static <T> T with(LlmClient client, String model, int mostCalls, int atOnce, Duration pause, Consumer<String> progress, Usage before,
+            Function<Work, T> job) {
         ExecutorService workers = Executors.newFixedThreadPool(atOnce);
         try {
-            return job.apply(new Work(new MeteredClient(client, mostCalls, atOnce, pause, progress), model, workers));
+            return job.apply(new Work(new MeteredClient(client, Math.max(0, mostCalls - before.calls()), atOnce, pause, progress), model,
+                    workers, before));
         } finally {
             workers.shutdownNow();
         }
@@ -65,7 +75,7 @@ final class Work {
     }
 
     Usage used() {
-        return metered.used();
+        return before.plus(metered.used());
     }
 
     /** Whether something is missing because no more calls were allowed. */

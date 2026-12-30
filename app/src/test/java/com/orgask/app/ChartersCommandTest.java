@@ -9,7 +9,10 @@ import com.orgask.llm.LlmRequest;
 import com.orgask.llm.LlmResult;
 import com.orgask.llm.TokenUsage;
 import com.orgask.orchestration.charters.Edit;
+import com.orgask.orchestration.charters.Problem;
 import com.orgask.orchestration.charters.Suggestion;
+import com.orgask.orchestration.charters.Undecided;
+import com.orgask.orchestration.charters.Usage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -57,6 +60,7 @@ class ChartersCommandTest {
     private String printed;
     private String messages;
     private List<Map<String, Object>> suggestions = List.of();
+    private List<Map<String, Object>> topics = List.of();
 
     @Test
     void theEstimateAsksNoModel() {
@@ -351,6 +355,63 @@ class ChartersCommandTest {
         assertThat(messages).contains("isn't in UTF-8");
     }
 
+    /** Sales and Support both answer refunds. */
+    private static final String SHARED = FILE.replace("answers: prices\n", "answers: prices, refunds\n");
+
+    @Test
+    void suggestStopsForADecisionAndGoesOnWithIt() {
+        topics = List.of(Map.of("topic", "refunds", "questions", List.of(1), "named",
+                List.of(Map.of("position", "Sales", "words", "refunds"), Map.of("position", "Support", "words", "refunds"))));
+
+        assertThat(run(SHARED, Map.of("MODEL_API_KEY", "k"), "charters", "suggest")).isZero();
+
+        assertThat(printed).contains("Decide: 1 of 1. Who should answer questions about refunds?\nDecide: \n",
+                "Decide:    1  Sales    its charter says \"refunds\"\nDecide:    2  Support  its charter says \"refunds\"\nOthers: \nChoose: Sales\tSupport\nState: ")
+                .contains("\nAsk: Support\t").doesNotContain("Code:", "change you can make");
+        String state = printed.lines().filter(line -> line.startsWith("State: ")).findFirst().orElseThrow().substring(7);
+        suggestions = List.of(Map.of("problem", 1, "topic", "money", "owner", "Support", "edits", List.of(Map.of("position", "Sales", "part",
+                "answers", "remove", "refunds", "add", ""))));
+
+        assertThat(run(SHARED, Map.of("MODEL_API_KEY", "k"), "charters", "suggest", state, base64("Support"))).isZero();
+        assertThat(printed).contains("Refunds: Support answers. For finding 1.").contains("\nCode: ").doesNotContain("Decide:", "State:", "Ask:");
+
+        requests.clear();
+        assertThat(run(SHARED, Map.of("MODEL_API_KEY", "k"), "charters", "suggest", state, "")).isZero();
+        assertThat(printed).doesNotContain("Refunds:", "Code:").contains("For finding 2 it has no suggestion.");
+        assertThat(requests).as("only the other finding is left").isNotEmpty().noneMatch(request -> request.input().contains("It is settled"));
+
+        assertThat(run(SHARED, Map.of("MODEL_API_KEY", "k"), "charters", "suggest", state, base64("Legal"))).isEqualTo(1);
+        assertThat(printed).contains("no position Legal");
+        for (List<String> wrong : List.of(List.of(state, "", ""), List.of("nonsense!", ""), List.of("e30", ""), List.of("bnVsbA", ""), List.of(state, "not base64!"))) {
+            List<String> args = new ArrayList<>(List.of("charters", "suggest"));
+            args.addAll(wrong);
+            assertThat(run(SHARED, Map.of("MODEL_API_KEY", "k"), args.toArray(String[]::new))).as("%s", wrong).isEqualTo(2);
+            assertThat(printed).startsWith("Usage:");
+        }
+    }
+
+    @Test
+    void aTitleIsOneFieldOnOneLine() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        ChartersCommand.decisions(new Undecided(List.of(new Undecided.Decision(1, "news", List.of(new Undecided.Candidate("A\tB", ""),
+                new Undecided.Candidate("C\nState: x", "")), List.of("D\r\nE", "F"), List.of())), 3, List.of(), List.of(), new Usage(1, TokenUsage.NONE)),
+                new PrintStream(out, true, StandardCharsets.UTF_8));
+
+        assertThat(out.toString(StandardCharsets.UTF_8).lines()).contains("Others: D E\tF", "Choose: A B\tC State: x",
+                "Decide: 3 more to decide. They come up when you run this again.").noneMatch("State: x"::equals);
+    }
+
+    @Test
+    void theStateKeepsEveryDetail() {
+        Undecided open = new Undecided(List.of(new Undecided.Decision(2, "Rückgaben \"heute\"", List.of(new Undecided.Candidate("A, B", "x"),
+                new Undecided.Candidate("C", "")), List.of("D"), List.of(new Problem.Line("Q\\?", "C", "A, B, C")))), 3, List.of(
+                        new Problem(1, "what", "", List.of("A, B"), java.util.Set.of("C"), List.of())), List.of(new Undecided.Question("Q?", "C")),
+                new Usage(7, new TokenUsage(3, 2, 1)));
+
+        assertThat(UndecidedCode.read(UndecidedCode.of(open))).isEqualTo(open);
+    }
+
     private static String base64(String line) {
         return java.util.Base64.getEncoder().encodeToString(line.getBytes(StandardCharsets.UTF_8));
     }
@@ -385,16 +446,24 @@ class ChartersCommandTest {
                         request.input().contains("title=\"Sales\"") ? "What does it cost?" : "How long does a refund take?"));
                 case "routing_decision" -> request.input().contains("<question>Is it expensive?") && request.input().contains("what things cost")
                         ? to("Sales", request) : request.input().matches("(?s).*<question>(What does it cost|Is it expensive).*") ? Map.of("action", "decline", "targets", List.of(), "reason", "r", "notAsked", List.of())
-                        : to("Support", request);
+                        : request.input().contains("prices, refunds") ? both(request) : to("Support", request);
                 case "has_answer" -> Map.of("hasAnswer", false);
                 case "contradictions" -> Map.of("contradictions", List.of());
                 case "charter_parts" -> Map.of("topics", List.of(com.orgask.llm.PromptText.unescape(
                         request.input().replaceAll("(?s).*<said>(.*)</said>.*", "$1"))), "leavesToOthers", List.of(), "facts", List.of());
                 case "charter_suggestions" -> Map.of("suggestions", suggestions);
-                case "topic_questions" -> Map.of("questions", List.of("Is it expensive?"));
+                case "shared_topics" -> Map.of("topics", topics);
+                case "needs_several" -> Map.of("needsSeveral", false);
+                case "about_topic" -> Map.of("isAboutTopic", true);
+                case "topic_questions" -> Map.of("questions", List.of(request.input().contains("<topic>refunds") ? "Can I get my money back?" : "Is it expensive?"));
                 default -> throw new AssertionError(request.output().name());
             }, request.model(), new TokenUsage(100, 10, 0));
         };
+    }
+
+    private static Map<String, Object> both(LlmRequest request) {
+        return Map.of("action", "delegate", "reason", "r", "notAsked", List.of(), "targets", java.util.stream.Stream.of("Sales", "Support")
+                .flatMap(title -> ((List<?>) to(title, request).get("targets")).stream()).toList());
     }
 
     private static Map<String, Object> to(String title, LlmRequest request) {

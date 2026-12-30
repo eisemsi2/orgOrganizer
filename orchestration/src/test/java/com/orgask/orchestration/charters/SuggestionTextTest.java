@@ -36,10 +36,23 @@ class SuggestionTextTest {
             List.of("Lost?"), List.of("Gone?"), List.of()), List.of());
 
     @Test
+    void aSettledTopicWithoutAChangeIsNamed() {
+        assertThat(SuggestionText.of(new Suggestions(List.of(), Optional.empty(), List.of(), List.of(),
+                List.of(new Suggestions.Settled("returns", "Billing"), new Suggestions.Settled("opening hours", "Support")), List.of(), USED), "m"))
+                .startsWith("""
+                        No change to suggest.
+
+                        It found no change for these topics. Run this again, or write it into the charters yourself:
+                           Returns: Billing answers.
+                           Opening hours: Support answers.
+                        """);
+    }
+
+    @Test
     void whatChangesHowItDidAndWhatItCost() {
         Suggestions suggestions = new Suggestions(List.of(UNCLEAR, BAD, GOOD), Optional.of(new Together(List.of(REFUNDS, OUTAGES),
                 new Comparison(Verdict.BETTER, List.of(score("Q1", true, 0.5, 1), score("Q3", false, 1, 0.5)), List.of(), List.of(),
-                        List.of()))), List.of(), List.of(3), List.of("Some questions for the tests: cut off"), USED);
+                        List.of()))), List.of(), List.of(3), List.of(), List.of("Some questions for the tests: cut off"), USED);
 
         assertThat(SuggestionText.of(suggestions, "muse-ember-1.1")).isEqualTo("""
                 2 changes you can make. Each was tested on new questions.
@@ -87,7 +100,7 @@ class SuggestionTextTest {
 
     @Test
     void theOnesToPickFromComeInTheOrderOfTheirNumbers() {
-        assertThat(SuggestionText.offered(new Suggestions(List.of(UNCLEAR, BAD, GOOD), Optional.empty(), List.of(), List.of(), List.of(), USED)))
+        assertThat(SuggestionText.offered(new Suggestions(List.of(UNCLEAR, BAD, GOOD), Optional.empty(), List.of(), List.of(), List.of(), List.of(), USED)))
                 .containsExactly(REFUNDS, OUTAGES);
     }
 
@@ -98,7 +111,7 @@ class SuggestionTextTest {
         Tried tried = new Tried(REFUNDS, List.of(new Change("Support", charter(before, null),
                 charter(before.replace("Answers for refunds. ", ""), null))), GOOD.comparison(), List.of());
 
-        String text = SuggestionText.of(new Suggestions(List.of(tried), Optional.empty(), List.of(), List.of(), List.of(), USED), "m");
+        String text = SuggestionText.of(new Suggestions(List.of(tried), Optional.empty(), List.of(), List.of(), List.of(), List.of(), USED), "m");
 
         assertThat(text).contains("- … ").contains("Answers for refunds.").contains(" …\n");
         assertThat(text.lines()).allMatch(line -> line.length() < 180);
@@ -109,21 +122,21 @@ class SuggestionTextTest {
         Tried tried = new Tried(REFUNDS, List.of(new Change("Support", charter("returns\nrefunds", null), charter("returns", null))),
                 GOOD.comparison(), List.of());
 
-        assertThat(SuggestionText.of(new Suggestions(List.of(tried), Optional.empty(), List.of(), List.of(), List.of(), USED), "m"))
+        assertThat(SuggestionText.of(new Suggestions(List.of(tried), Optional.empty(), List.of(), List.of(), List.of(), List.of(), USED), "m"))
                 .contains("       - returns / refunds\n       + returns\n");
     }
 
     @Test
     void whenNothingCanBeSuggested() {
-        assertThat(SuggestionText.of(new Suggestions(List.of(), Optional.empty(), List.of(), List.of(), List.of(), USED), "m"))
+        assertThat(SuggestionText.of(new Suggestions(List.of(), Optional.empty(), List.of(), List.of(), List.of(), List.of(), USED), "m"))
                 .startsWith("No change to suggest: what is left to look at needs somebody who knows the company.\n");
-        assertThat(SuggestionText.of(new Suggestions(List.of(BAD), Optional.empty(), List.of(), List.of(), List.of(), USED), "m"))
+        assertThat(SuggestionText.of(new Suggestions(List.of(BAD), Optional.empty(), List.of(), List.of(), List.of(), List.of(), USED), "m"))
                 .startsWith("No change to suggest.\n\nTried, but it makes something worse:\n");
     }
 
     @Test
     void whatImprovedNothingIsNamedButNotOffered() {
-        Suggestions suggestions = new Suggestions(List.of(USELESS, GOOD), Optional.empty(), List.of(), List.of(), List.of(), USED);
+        Suggestions suggestions = new Suggestions(List.of(USELESS, GOOD), Optional.empty(), List.of(), List.of(), List.of(), List.of(), USED);
 
         assertThat(SuggestionText.offered(suggestions)).containsExactly(REFUNDS);
         assertThat(SuggestionText.of(suggestions, "m")).startsWith("1 change you can make.").contains("""
@@ -143,14 +156,14 @@ class SuggestionTextTest {
         Tried tried = new Tried(MACHINES, BAD.changes(), new Comparison(Verdict.WORSE, List.of(score("A", false, 1, 0.5), score("B", false, 1, 0.5)),
                 List.of(), List.of(), List.of("A", "B")), List.of());
 
-        assertThat(SuggestionText.of(new Suggestions(List.of(tried), Optional.empty(), List.of(), List.of(), List.of(), USED), "m"))
+        assertThat(SuggestionText.of(new Suggestions(List.of(tried), Optional.empty(), List.of(), List.of(), List.of(), List.of(), USED), "m"))
                 .contains("     Got worse:\n       \"A\"\n       \"B\"\n");
     }
 
     @Test
     void whatCannotBeCombinedSaysSo() {
         Suggestions suggestions = new Suggestions(List.of(GOOD, UNCLEAR, UNCLEAR), Optional.of(new Together(List.of(REFUNDS, REFUNDS), GOOD.comparison())),
-                List.of(OUTAGES), List.of(2, 5), List.of(), USED);
+                List.of(OUTAGES), List.of(2, 5), List.of(), List.of(), USED);
 
         assertThat(SuggestionText.of(suggestions, "m")).contains("2 of them together: BETTER.")
                 .contains("     Can't be combined with those above: it changes the same words.\n").contains("For findings 2 and 5 it has no suggestion.\n");
@@ -158,7 +171,7 @@ class SuggestionTextTest {
 
     @Test
     void ofTwoThatCannotBeCombinedTheSecondSaysSo() {
-        Suggestions suggestions = new Suggestions(List.of(GOOD, UNCLEAR), Optional.empty(), List.of(OUTAGES), List.of(), List.of(), USED);
+        Suggestions suggestions = new Suggestions(List.of(GOOD, UNCLEAR), Optional.empty(), List.of(OUTAGES), List.of(), List.of(), List.of(), USED);
 
         assertThat(SuggestionText.of(suggestions, "m")).startsWith("2 changes you can make.").containsOnlyOnce("Can't be combined");
     }
@@ -167,7 +180,7 @@ class SuggestionTextTest {
     void whatWasNotTestedIsNotOffered() {
         Tried untested = new Tried(OUTAGES, UNCLEAR.changes(), new Comparison(Verdict.CANNOT_TELL, List.of(score("Q", false, 1, 1)), List.of(),
                 List.of(), List.of()), List.of());
-        Suggestions suggestions = new Suggestions(List.of(untested), Optional.empty(), List.of(), List.of(), List.of("Stopped at the limit"), USED);
+        Suggestions suggestions = new Suggestions(List.of(untested), Optional.empty(), List.of(), List.of(), List.of(), List.of("Stopped at the limit"), USED);
 
         assertThat(SuggestionText.offered(suggestions)).isEmpty();
         assertThat(SuggestionText.of(suggestions, "m")).startsWith("""
@@ -187,7 +200,7 @@ class SuggestionTextTest {
     @Test
     void ifTogetherTheyAreWorseItSaysSoAndNamesTheQuestion() {
         Suggestions suggestions = new Suggestions(List.of(GOOD, UNCLEAR, GOOD), Optional.of(new Together(List.of(REFUNDS, OUTAGES, REFUNDS),
-                BAD.comparison())), List.of(), List.of(), List.of(), USED);
+                BAD.comparison())), List.of(), List.of(), List.of(), List.of(), USED);
 
         assertThat(SuggestionText.of(suggestions, "m")).contains("All 3 together: WORSE.").contains("\"Lost?\"")
                 .contains("   Take fewer of them, and review the file again.\n");

@@ -1,6 +1,6 @@
 # ADR-0031: A person answers what an agent can't, once, in its charter
 
-- **Status:** Proposed. Decided by the user on 2026-12-28 (#47): what's missing is asked for and not made up, everything in a
+- **Status:** Accepted (2026-12-30). Decided by the user on 2026-12-28 (#47): what's missing is asked for and not made up, everything in a
   charter comes from a person, and nothing is saved without a yes.
 - **Date:** 2026-12-30
 

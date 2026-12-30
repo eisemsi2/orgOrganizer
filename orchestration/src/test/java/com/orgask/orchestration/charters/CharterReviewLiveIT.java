@@ -39,7 +39,19 @@ class CharterReviewLiveIT {
         Suggestions suggestions;
         try (OpenAiCompatibleLlmClient client = new OpenAiCompatibleLlmClient(new LlmEndpoint(url, new ApiKey(key)),
                 Duration.ofMinutes(2), 4)) {
-            suggestions = new CharterReview(client, model, founder(), 4, 8).suggest(System.out::println, reviews::add);
+            CharterReview review = new CharterReview(client, model, founder(), 4, 8);
+            Step step = review.suggest(System.out::println, reviews::add);
+            if (step instanceof Undecided open) {
+                for (int i = 0; i < open.decisions().size(); i++) {
+                    System.out.println(DecisionText.of(open.decisions().get(i), i + 1, open.decisions().size()) + "\n");
+                }
+                assertThat(open.decisions()).as("both charters name refunds, so somebody has to decide").anyMatch(decision -> decision.candidates()
+                        .stream().filter(one -> List.of("Billing", "Support").contains(one.title())).allMatch(one -> one.words().contains("refunds")));
+                suggestions = review.suggest(open, open.decisions().stream().map(decision -> decision.candidates().stream()
+                        .map(Undecided.Candidate::title).filter("Billing"::equals).findFirst().orElse("")).toList(), System.out::println);
+            } else {
+                suggestions = (Suggestions) step;
+            }
         }
         System.out.println(ReviewText.of(reviews.getFirst(), model) + "\n\n" + SuggestionText.of(suggestions, model));
 

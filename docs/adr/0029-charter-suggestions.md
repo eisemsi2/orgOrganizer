@@ -83,8 +83,8 @@ With `muse-ember-1.1`, on 2026-12-29:
 These are three small orgs and one model.
 
 ## Consequences
-- The model picks the owner that fits the charters best. A person who wants another one says no and changes the file. Choosing
-  between owners comes with the charter assistant (#47).
+- The model picks the owner that fits the charters best. A person who wants another one says no and changes the file. *Since
+  [ADR-0032](0032-who-answers.md), the person decides first, if several charters name the topic or none does.*
 - If someone picks only some of the changes, that combination wasn't tested. The output says so.
 - `Charter`, with its three parts, moves to `platform-core`: the org file and the review need the same one.
 
