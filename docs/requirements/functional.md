@@ -33,7 +33,7 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 | FR-B8 | Partial answers by deadline; the answer updates as late responses arrive. | P1 |
 | FR-B9 | **Institutional memory:** reuse previous answers subject to freshness rules and the asker's permissions. | P1 |
 | FR-B10 | Follow-up questions keep case context (chat thread = case). | P0 |
-| FR-B11 | **Route preview / dry-run:** show which nodes a question would reach before sending. | P1 |
+| FR-B11 | **Route preview / dry-run:** show which nodes a question would reach before sending. Built for an org file: `charters.sh org.yaml where "question"` follows one question five times and shows the way, parts that nobody would get, and the router's reasons (#47). For askers in the running org it's still open. | P1 |
 | FR-B12 | **Graceful degradation:** if the routing model is unavailable, misconfigured or returns an invalid choice, routing falls back to deterministic rules and records why; a model never widens what authorization allows. | P0 |
 | FR-B13 | **Answer delivery:** the asker receives the outcome and final answer where they asked; from Slack, as a reply in their DM thread with the bot. Case content is never posted to shared channels. | P0 |
 | FR-B14 | **Aggregation holds:** a node's aggregated answer can be held for review by its owner before it goes up, by a per-node hold policy (tenant default). Conflicts always hold at human-owned nodes other than the origin; the owner approves or writes the answer that goes up; without a decision, a timeout action releases or withholds it ([ADR-0022](../adr/0022-aggregation-holds.md)). | P0 |

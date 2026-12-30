@@ -60,7 +60,19 @@ org:
 Y
 ```
 
-*Before you run it:* find the five problems yourself. Which question would get stuck, and at whose charter?
+*Before you run anything:* find the five problems yourself. Which question would get stuck, and at whose charter?
+
+**One question.** Follow a single question first. This takes a few seconds and less than a cent:
+
+```bash
+./deploy/charters.sh coffee.yaml where "The cloud service is down. Who is on it?"
+./deploy/charters.sh coffee.yaml where "Can I get my money back?"
+```
+
+*Prediction:* the first one ends at the Founder, 5 of 5 times, although App answers "outages of the cloud service". The router says why: no report's
+charter covers it. The second one goes to Support and Billing.
+
+**All of them.** Now the review, which writes its own questions:
 
 ```bash
 ./deploy/charters.sh coffee.yaml
@@ -119,6 +131,9 @@ more questions reach the right position and nobody else. One to four other point
 - **An agent still lacks an answer:** Billing doesn't know how a refund works, and three facts don't cover every question about an
   app.
 
+Ask your first question again: `./deploy/charters.sh coffee.yaml where "The cloud service is down. Who is on it?"`. If you picked the change for Head of
+Product, it now gets to App.
+
 You don't have to get to zero. If two positions get a question, the asker still gets an answer. Fix what would go wrong often, or
 where the wrong position would answer.
 
@@ -130,6 +145,7 @@ where the wrong position would answer.
 ## What to look at in the code
 
 - `orchestration/.../charters/Chart.java`: the way down the org with the product's `LlmRouter`
+- `orchestration/.../charters/RoutePreview.java`: one question, five times
 - `orchestration/.../charters/CharterReview.java`: what becomes a finding, and what doesn't
 - `orchestration/.../charters/Decider.java`: when a person has to decide, and when the charters already settle it
 - `orchestration/.../charters/Trials.java` and `Comparison.java`: how a change is tested, and when it's better or worse
