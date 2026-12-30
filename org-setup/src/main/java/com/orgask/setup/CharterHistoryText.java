@@ -29,7 +29,7 @@ public final class CharterHistoryText {
             return "There are no changes yet.";
         }
         List<List<String>> rows = new ArrayList<>();
-        rows.add(List.of("", "when", "who", "changed", "right position", "nobody else", ""));
+        rows.add(List.of("", "when", "who", "changed", "right position", "nobody else", "", ""));
         for (CharterChange change : history.changes().reversed()) {
             List<Tests> compared = change.tests().stream().filter(tests -> tests.verdict().isPresent()).toList();
             Optional<Tests> shown = compared.size() == 1 ? Optional.of(compared.getFirst()) : change.tests().stream().findFirst();
@@ -37,7 +37,7 @@ public final class CharterHistoryText {
             rows.add(List.of(String.valueOf(change.number()), WHEN.format(change.at()), oneLine(change.who()), count(change.charters().size(), "charter"),
                     oneByOne ? "one by one" : shown.map(Tests::right).map(CharterHistoryText::inOneCell).orElse(""),
                     oneByOne ? "" : shown.map(Tests::only).map(CharterHistoryText::inOneCell).orElse(""),
-                    shortened(String.join("; ", change.why())) + (oneByOne ? "" : shown.flatMap(Tests::verdict).map(verdict -> ". " + capital(verdict)).orElse(""))));
+                    oneByOne ? "" : shown.flatMap(Tests::verdict).orElse(""), shortened(String.join("; ", change.why()))));
         }
         return table(rows) + "\n\nEvery change was tested with its own questions, so compare the numbers in one line, not from line to line.";
     }

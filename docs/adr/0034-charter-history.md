@@ -19,9 +19,9 @@ the org file. Each line is a JSON object:
 |---|---|
 | `change` | its number: 1, 2, 3, … |
 | `at` | when the run started |
-| `who` | who ran the command: `git config user.name`, or what they type if there is none |
+| `who` | who ran the command: `git config user.name`, or what they type if there is none; "unknown" if they type nothing |
 | `how` | `assistant`, `hand` or `restore` |
-| `why` | what was decided, such as "refunds: Billing answers" |
+| `why` | what was decided, such as "Refunds: Billing answers" |
 | `charters` | the charters that changed, as they are afterwards; `null` for a position that is gone |
 | `tests` | what the run measured, and with which model; missing if it measured nothing |
 
@@ -34,23 +34,28 @@ nothing. A run that is still going on adds to its own line. No other line is eve
 that of the person who runs the command, and the history says "edited by hand", because somebody else may have edited it. A file without a history starts with change 1, "first version".
 
 **4. Numbers are before and after, on the same questions.** Every review writes new questions, so "98%" in one change and "96%" in the next can't be
-compared. For an edit that was tested, the history keeps how often its questions reached the right position, and nobody else, with the old
-charters and with the new ones, and the verdict (ADR-0029). For first charters there is no before, so it's only what the review measured afterwards.
+compared. For edits that were tested, the history keeps how often all test questions of that run reached the right position, and nobody else, with
+the old charters and with the new ones, and the verdict (ADR-0029). If several edits were picked that were only tested one by one, each keeps its own
+numbers, because nobody has measured them together. For first charters and edits by hand there is no before, so it's only what the next review measures.
 
 **5. `history`, `history 3`, `restore 2`.** The first lists all changes, the second shows one with its charters before and after. `restore 2` brings back the
 charters as they were after change 2, as a new change:
 - It shows what would change and asks first. It needs no model.
 - Edits by hand that no change has yet are recorded before that, so they can be brought back too.
-- It brings back charters, not positions. A position that came later keeps its charter, one that is gone stays gone, and it says so.
+- It brings back charters, not positions. A position that had no charter then keeps the one it has, one that is gone stays gone, and it says so.
 
-**6. A file that can't be read stops everything, before it costs anything.** The message names the line. Numbers that are missing or there twice, for
-example after a merge in Git, count as unreadable.
+**6. A history that can't be read stops everything, before it costs anything.** The message names the line. Numbers that are missing or there twice,
+for example after a merge in Git, count as unreadable.
+
+**7. The history goes nowhere.** The model gets neither the names nor old charters. A container can't see your files, so the script passes the history to
+OrgAsk together with the org file, and OrgAsk prints both back.
 
 ## Consequences
 - Whoever can read the history sees the names of those who changed something, and every charter there has ever been. A fact that was taken out of a charter
   is still in the history. To get rid of it, delete the file and start a new history.
 - OrgAsk's own `.gitignore` leaves the file out, like `org.yaml`, because this repository is public.
-- A renamed position looks like one that is gone and a new one.
+- A renamed position looks like one that is gone and a new one, so its older charters don't come back under the new title.
+- If two people change the same file at the same time, one of the two histories wins. With Git, that's a conflict that somebody sees.
 - The copies of the old file stay. They also have what isn't a charter: people, addresses, who reports to whom.
 - Nothing protects the file from being edited. In the database a stored version can't be changed (a later part of #51).
 

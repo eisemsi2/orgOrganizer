@@ -25,10 +25,10 @@ class CharterHistoryTextTest {
     void theNewestChangeComesFirst() {
         assertThat(CharterHistoryText.of(history)).isEqualTo("""
                     when                 who    changed      right position   nobody else
-                4   2 Jan 2027, 09:05    Tom    1 charter                                   back to change 1
-                3   30 Dec 2026, 09:05   Maya   2 charters   50% → 100%       45% → 90%     refunds: Billing answers. Better
-                2   29 Dec 2026, 09:05   Tom    1 charter                                   edited by hand
-                1   28 Dec 2026, 09:05   Maya   2 charters   92%              71%           first version
+                4   2 Jan 2027, 09:05    Tom    1 charter                                            back to change 1
+                3   30 Dec 2026, 09:05   Maya   2 charters   50% → 100%       45% → 90%     better   refunds: Billing answers
+                2   29 Dec 2026, 09:05   Tom    1 charter                                            edited by hand
+                1   28 Dec 2026, 09:05   Maya   2 charters   92%              71%                    first version
 
                 Every change was tested with its own questions, so compare the numbers in one line, not from line to line.""");
         assertThat(CharterHistoryText.of(CharterHistory.EMPTY)).isEqualTo("There are no changes yet.");

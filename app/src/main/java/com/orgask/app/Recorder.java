@@ -113,8 +113,11 @@ final class Recorder {
         if (byHand(yaml).isPresent()) {
             messages.println("The file has edits that are in no change yet. They become change %d, so that you can bring them back, too.\n".formatted(last - 1));
         }
-        messages.println("Change %d brings back the charters as they were after change %d:\n\n%s\n".formatted(last, number, CharterHistoryText.difference(
+        messages.println("Change %d brings back the charters as they were after change %d:\n\n%s".formatted(last, number, CharterHistoryText.difference(
                 charters(yaml), restored.history().changes().getLast().charters())));
+        if (!restored.stay().isEmpty() || !restored.gone().isEmpty()) {
+            messages.println();
+        }
         restored.stay().forEach(title -> messages.println(title + " had no charter then, so it keeps the one it has."));
         restored.gone().forEach(title -> messages.println(title + " isn't in the file any more. Only charters are brought back, not positions."));
         print(restored.history(), OrgFileEditor.withCharters(yaml, restored.charters()), out);

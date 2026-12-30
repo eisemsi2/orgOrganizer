@@ -9,10 +9,19 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin"
 cat > "$work/bin/java" <<'J'
 #!/bin/sh
-# java -jar app.jar charters <command> [words...] < org.yaml
+# java -jar app.jar charters <command> [words...] < org.yaml, or with the history before both
 shift 3
+lines="" recording=""
+if [ "$1" = --history ]; then
+  recording=yes
+  lines="$(dd bs=1 count="$2" 2>/dev/null)"
+  printf '%s %s\n' "$3" "$(printf '%s' "$4" | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))')" > "$CALLS.run"
+  shift 4
+fi
 file="$(cat)"
 command="$1"; shift
+# The history so far with one more line, and an empty line
+record() { if [ -n "$recording" ]; then [ -z "$lines" ] || printf '%s\n' "$lines"; printf '{"%s":"\\n"}\n\n' "$command"; fi; }
 { printf '%s' "$command"
   for word in "$@"; do
     case "$command $word" in "suggest STATE") printf ' STATE'; continue ;; suggest*|draft*|know*|org*|emails*|where*) ;; *) printf ' [%s]' "$word"; continue ;; esac
@@ -32,14 +41,16 @@ case "$command" in
          if [ -e "$FAIL" ]; then rm "$FAIL"; echo "no network" >&2; exit 1; fi
          # Somebody changes the file while the person reads
          if [ -e "$FAIL.edit" ]; then rm "$FAIL.edit"; echo "empty, edited" > "$EDITED"; fi
-         [ -n "$(printf %s "$*" | tr -d ' ')" ] && [ "$*" != " ICA=" ] || case "$file" in *leads*) echo "all led"; exit 0 ;; *) echo "still without" >&2; exit 1 ;; esac
-         case " $* " in *'  '*) echo "$file, half empty" ;; *) echo "finished from $file" | tr a-z A-Z ;; esac ;;
+         [ -n "$(printf %s "$*" | tr -d ' ')" ] && [ "$*" != " ICA=" ] || case "$file" in *leads*) record; echo "all led"; exit 0 ;; *) echo "still without" >&2; exit 1 ;; esac
+         case " $* " in *'  '*) record; echo "$file, half empty" ;; *) record; echo "finished from $file" | tr a-z A-Z ;; esac ;;
   suggest) if [ "$#" -gt 0 ]; then
              if [ -e "$FAIL" ]; then rm "$FAIL"; echo "no network"; exit 1; fi
              echo "the changes"; [ -z "${CODE:-}" ] || echo "Code: $CODE"
              exit 0
            fi
            echo "a review"
+           [ -z "${MEASURED:-}" ] || printf 'History: %s\nHistory: {"review":"\\n"}\n' "$lines"
+           [ -z "${STOPS:-}" ] || { echo "no network"; exit 1; }
            if [ -n "${DECIDE:-}" ]; then
              printf 'Decide: Who answers *refunds*?\nDecide:   1  Sales \\n team\nOthers: IT desk\tLab\nChoose: Sales \\n team\tSupport\n'
              printf 'Decide: Who answers news?\nOthers: \nChoose: A\tB\nDecide: 3 more.\nState: STATE\n'
@@ -48,19 +59,24 @@ case "$command" in
   know) echo "the facts" >&2
         if [ -e "$FAIL" ]; then rm "$FAIL"; echo "no network" >&2; exit 1; fi
         if [ -e "$FAIL.edit" ]; then rm "$FAIL.edit"; echo "edited" > "$EDITED"; fi
-        echo "$file with facts" ;;
+        record; echo "$file with facts" ;;
   where) echo "it goes there"; [ ! -e "$FAIL" ] || { rm "$FAIL"; exit 1; } ;;
-  apply) [ "$2" = 1 ] || { echo "Pick again" >&2; exit 2; }; echo "picked" ;;
+  apply) [ "$2" = 1 ] || { echo "Pick again" >&2; exit 2; }; record; echo "picked"; [ -z "${EMPTY_LINES:-}" ] || printf '\n\n  0\n\nend\n' ;;
+  history) [ -n "$recording" ] || exit 9; echo "history of $file: $lines" ;;
+  restore) [ "$1" != 9 ] || { echo "There is no change 9." >&2; exit 1; }; echo "what comes back" >&2; record; echo "restored" ;;
 esac
 J
 chmod +x "$work/bin/java"
+# Only this name counts, not the one of the computer it runs on
+export GIT_CONFIG_GLOBAL="$work/gitconfig" GIT_CONFIG_NOSYSTEM=1
+printf '[user]\n\tname = "Zoë \\"Z\\""\n' > "$GIT_CONFIG_GLOBAL"
 export PATH="$work/bin:$PATH" ORGASK_JAR=app.jar CALLS="$work/calls" FAIL="$work/fail" EDITED="$work/org.yaml"
 file="$work/org.yaml"
 failed=0
 
 # run <what the file says> <what the person types>
 run() {
-  rm -f "$work"/org.yaml* "$CALLS"
+  rm -f "$work"/org.yaml* "$work"/org.history.jsonl "$CALLS"
   echo "$1" > "$file"
   code=0
   shown="$(printf "$2" | ./deploy/charters.sh "$file" 2>&1)" || code=$?
@@ -216,7 +232,7 @@ unset CODE ASK DECIDE
 
 # where <words after the file>
 where() {
-  rm -f "$work"/org.yaml* "$CALLS"
+  rm -f "$work"/org.yaml* "$work"/org.history.jsonl "$CALLS"
   echo complete > "$file"
   code=0
   shown="$(./deploy/charters.sh "$file" "$@" 2>&1 < /dev/null)" || code=$?
@@ -238,7 +254,7 @@ says "and it doesn't start a new one" "Can't read"
 
 # new <what the person types> [a file with the list]: there is no org.yaml yet
 new() {
-  rm -f "$work"/org.yaml* "$CALLS" "$CALLS.start"
+  rm -f "$work"/org.yaml* "$work"/org.history.jsonl "$CALLS" "$CALLS.start"
   code=0
   if [ $# = 1 ]; then shown="$(printf "$1" | ./deploy/charters.sh "$file" 2>&1)" || code=$?
   else shown="$(printf "$1" | ./deploy/charters.sh "$file" "$2" 2>&1)" || code=$?; fi
@@ -351,5 +367,78 @@ is "and nothing is sent without a yes" "org 0" "$calls $code"
 run complete 'n\n'
 echo complete > "$file"; code=0; shown="$(./deploy/charters.sh "$file" "$work/people.txt" 2>&1 < /dev/null)" || code=$?
 is "a list doesn't replace a file" "complete 1" "$(cat "$file") $code"
+
+# The history: next to the file, with a name, and it survives everything that goes wrong
+lines="$work/org.history.jsonl"
+export CODE=abc EMPTY_LINES=yes
+run complete 'y\n1\n'
+is "the history lies next to the file" '{"apply":"\n"}' "$(cat "$lines")"
+is "and the file has all its lines" "picked
+
+
+  0
+
+end" "$(cat "$file")"
+is "with the name from Git" 'Zoë "Z"' "$(cut -d' ' -f2- "$CALLS.run")"
+case "$(cut -d' ' -f1 "$CALLS.run")" in 20[0-9][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9][+-][01][0-9]:[0-5][0-9]) echo "PASS and when it started" ;; *) echo "FAIL when it started: $(cat "$CALLS.run")"; failed=1 ;; esac
+unset EMPTY_LINES
+: > "$GIT_CONFIG_GLOBAL"
+export ASK=yes
+run complete 'y\nMaya  "B"\n1\non\noff\n\n'
+is "without one it asks once" 'Maya  "B" 1' "$(cut -d' ' -f2- "$CALLS.run") $(printf '%s\n' "$shown" | grep -c 'Your name, ')"
+is "everything in one run gets into the history" '{"apply":"\n"}
+{"know":"\n"}' "$(cat "$lines")"
+run complete 'n\n'
+is "without a yes nobody is asked, and nothing is recorded" "0 no" "$(printf '%s\n' "$shown" | grep -c 'Your name, ') $([ -e "$lines" ] && echo yes || echo no)"
+unset CODE ASK
+export MEASURED=yes
+run complete 'y\n\n'
+is "what the review measured is recorded without any change to the file" '{"review":"\n"} complete 0' "$(sed 1d "$lines") $(cat "$file") $copies"
+case "$shown" in *History:*) echo "FAIL its lines are for the script only"; failed=1 ;; *) echo "PASS its lines are for the script only" ;; esac
+STOPS=yes; export STOPS
+run complete 'y\n\n'
+is "also if it stops after that" '{"review":"\n"} 1' "$(sed 1d "$lines") $code"
+unset MEASURED STOPS
+
+# look <words after the file>: with a history that has two lines and no line break at the end
+look() {
+  rm -f "$work"/org.yaml* "$CALLS"
+  echo complete > "$file"
+  printf '{"one":1}\n{"two":"ü"}' > "$lines"
+  code=0
+  shown="$(printf "$typed" | ./deploy/charters.sh "$file" "$@" 2>&1)" || code=$?
+  calls="$(cat "$CALLS" 2>/dev/null)" || calls=""
+  copies="$(find "$work" -name 'org.yaml.*' | wc -l | tr -d ' ')"
+}
+typed=""
+look history
+is "the history is shown" 'history of complete: {"one":1}
+{"two":"ü"} 0 history' "$shown $code $calls"
+look history 12
+is "or one change" 'history [12]' "$calls"
+for bad in "restore" "restore two" "restore -1" "history 1x" "restore 1;2"; do
+  look ${bad}
+  is "\"$bad\" sends nothing" " 1" "$calls $code"
+done
+typed='Maya\ny\n'
+look restore 2
+is "going back" 'restore [2] 0 restored 1 complete' "$calls $code $(cat "$file") $copies $(cat "$file".*)"
+is "is one more line in the history" '{"one":1}
+{"two":"ü"}
+{"restore":"\n"}' "$(cat "$lines")"
+says "it says what comes back" "what comes back"
+says "and how to load it" "./deploy/org.sh $file"
+typed='Maya\n\n'
+look restore 2
+is "without a yes nothing changes" "0 complete 0 2" "$code $(cat "$file") $copies $(grep -c . "$lines")"
+look restore 9
+is "a change that isn't there" "1 complete 0" "$code $(cat "$file") $copies"
+rm -f "$file"; code=0; shown="$(./deploy/charters.sh "$file" history 2>&1 < /dev/null)" || code=$?
+is "without an org there is no history" "1" "$code"
+says "and it says why" "Can't read $file"
+
+echo complete > "$work/crew.yml"; rm -f "$lines"
+code=0; printf 'Maya\ny\n' | ./deploy/charters.sh "$work/crew.yml" restore 1 > /dev/null 2>&1 || code=$?
+is "each file has its own history" "0 yes no" "$code $([ -e "$work/crew.history.jsonl" ] && echo yes) $([ -e "$lines" ] && echo yes || echo no)"
 
 exit $failed

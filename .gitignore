@@ -19,6 +19,7 @@ out/
 # Your own org: names, emails, and what the company does
 /org.yaml
 /org.yaml.*
+/org.history.jsonl
 
 # Secrets & local config
 .env
