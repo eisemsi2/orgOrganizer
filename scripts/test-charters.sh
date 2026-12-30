@@ -15,7 +15,7 @@ file="$(cat)"
 command="$1"; shift
 { printf '%s' "$command"
   for word in "$@"; do
-    case "$command $word" in "suggest STATE") printf ' STATE'; continue ;; suggest*|draft*|know*|org*|emails*) ;; *) printf ' [%s]' "$word"; continue ;; esac
+    case "$command $word" in "suggest STATE") printf ' STATE'; continue ;; suggest*|draft*|know*|org*|emails*|where*) ;; *) printf ' [%s]' "$word"; continue ;; esac
     word="$(printf '%s' "$word" | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))')"
     printf ' [%s]' "$word"
   done; echo; } >> "$CALLS"
@@ -49,6 +49,7 @@ case "$command" in
         if [ -e "$FAIL" ]; then rm "$FAIL"; echo "no network" >&2; exit 1; fi
         if [ -e "$FAIL.edit" ]; then rm "$FAIL.edit"; echo "edited" > "$EDITED"; fi
         echo "$file with facts" ;;
+  where) echo "it goes there"; [ ! -e "$FAIL" ] || { rm "$FAIL"; exit 1; } ;;
   apply) [ "$2" = 1 ] || { echo "Pick again" >&2; exit 2; }; echo "picked" ;;
 esac
 J
@@ -212,6 +213,28 @@ run complete 'y\n1\n2\n1\non\noff\n\n'
 is "decisions, then changes, then facts" "picked with facts 0" "$(cat "$file") $code"
 
 unset CODE ASK DECIDE
+
+# where <words after the file>
+where() {
+  rm -f "$work"/org.yaml* "$CALLS"
+  echo complete > "$file"
+  code=0
+  shown="$(./deploy/charters.sh "$file" "$@" 2>&1 < /dev/null)" || code=$?
+  calls="$(cat "$CALLS" 2>/dev/null)" || calls=""
+}
+where where '  Who pays "Größe *" & \n $HOME? '
+is "one question goes there as it was typed" 'where [  Who pays "Größe *" & \n $HOME? ] 0' "$calls $code"
+is "it shows where, and changes nothing" "it goes there complete" "$shown $(cat "$file")"
+where where Who pays
+is "without quotes it's still one question" "where [Who pays] 0" "$calls $code"
+where where
+is "without a question nothing is sent" " 1" "$calls $code"
+says "it says how" 'where "Who approves a refund?"'
+touch "$FAIL"; where where x
+is "a failure is passed on" "1" "$code"
+rm -f "$file"; code=0; shown="$(./deploy/charters.sh "$file" where x 2>&1 < /dev/null)" || code=$?
+is "without an org there is nowhere to go" "1" "$code"
+says "and it doesn't start a new one" "Can't read"
 
 # new <what the person types> [a file with the list]: there is no org.yaml yet
 new() {

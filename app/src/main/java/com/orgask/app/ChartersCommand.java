@@ -14,9 +14,11 @@ import com.orgask.orchestration.charters.Drafter;
 import com.orgask.orchestration.charters.Facts;
 import com.orgask.orchestration.charters.FactsText;
 import com.orgask.orchestration.charters.Position;
+import com.orgask.orchestration.charters.PreviewText;
 import com.orgask.orchestration.charters.ReviewStopped;
 import com.orgask.orchestration.charters.ReviewText;
 import com.orgask.orchestration.charters.Step;
+import com.orgask.orchestration.charters.RoutePreview;
 import com.orgask.orchestration.charters.Suggestion;
 import com.orgask.orchestration.charters.SuggestionText;
 import com.orgask.orchestration.charters.Suggestions;
@@ -57,6 +59,7 @@ final class ChartersCommand {
 
     private static final String USAGE = """
             Usage: charters missing | estimate | review | suggest | emails < org.yaml
+                   charters where <a question in base64> < org.yaml
                    charters org < a file with only the company and the model
                    charters org <a list of people, and what is wrong with each result so far, in base64> < the same file
                    charters emails <an address in base64 for each person on the list of  emails; empty if it's still missing> < org.yaml
@@ -90,12 +93,13 @@ final class ChartersCommand {
         boolean decided = args.size() > 3 && args.get(1).equals("suggest");
         boolean list = args.size() > 2 && args.get(1).equals("org");
         boolean emails = args.size() > 2 && args.get(1).equals("emails");
-        boolean words = draft || know || decided || list || emails;
+        boolean where = args.size() == 3 && args.get(1).equals("where");
+        boolean words = draft || know || decided || list || emails || where;
         if (!apply && !words && !(args.size() == 2 && List.of("missing", "estimate", "review", "suggest", "org", "emails").contains(args.get(1)))) {
             out.println(USAGE);
             return 2;
         }
-        PrintStream problems = apply || words && !decided ? messages : out;
+        PrintStream problems = apply || words && !decided && !where ? messages : out;
         try {
             if (apply) {
                 return apply(args.get(2), args.get(3), text(file.readAllBytes(), FILE), out, messages);
@@ -124,6 +128,10 @@ final class ChartersCommand {
                 String yaml = text(file.readAllBytes(), FILE);
                 if (list) {
                     OrgFromList.org(lines, yaml, out, messages, environment, clients);
+                    return 0;
+                }
+                if (where) {
+                    where(lines.getFirst(), OrgFileReader.readForCharters(yaml), out, environment, clients);
                     return 0;
                 }
                 if (emails) {
@@ -241,6 +249,16 @@ final class ChartersCommand {
         return found.filter(model -> model.routing().isPresent()).orElseThrow(() -> new ReviewStopped(
                 "The file names no model that chooses whom to ask, so OrgAsk asks everyone and charters don't matter for that. "
                         + "Add  routing:  under  model:  first."));
+    }
+
+    /** Where one question would go (FR-B11). It costs next to nothing, so it doesn't ask first. */
+    private static void where(String question, OrgFile org, PrintStream out, UnaryOperator<String> environment, Function<LlmEndpoint, LlmClient> clients) {
+        OrgFile.Model model = model(org);
+        String routing = model.routing().orElseThrow();
+        CaseLimits limits = CaseLimits.defaults();
+        RoutePreview preview = new RoutePreview(clients.apply(endpoint(model, environment)), routing, position(org.top()), limits.maxDepth(), limits.maxFanOut());
+        out.println("Your question and the charters go to your model provider, %s. Nobody in your company is asked.\n".formatted(URI.create(model.url()).getHost()));
+        out.println(PreviewText.of(preview.run(question, step -> out.println(step + " ...\n")), routing));
     }
 
     private static CharterReview review(LlmClient client, OrgFile org) {

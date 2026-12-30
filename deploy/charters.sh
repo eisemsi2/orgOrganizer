@@ -1,21 +1,23 @@
 #!/bin/sh
-# Writes the org file from a list of your people if there is none yet (ADR-0033). Writes the charters that are missing in an org file, from one line that you say about each position (ADR-0030). Then it finds
-# overlapping, vague and contradicting ones before anyone asks a question (ADR-0028). If several positions get the same
-# questions, you decide who answers (ADR-0032). It suggests changes and tests each of them, and you pick which ones go into the
-# file (ADR-0029). For questions that an agent can't answer from its charter, it asks
-# you for the answer (ADR-0031). It asks nobody else.
+# Writes the org file from a list of your people if there is none yet (ADR-0033), and the charters that are missing in one, from
+# one line that you say about each position (ADR-0030). Then it finds overlapping, vague and contradicting ones before anyone asks
+# a question (ADR-0028). If several positions get the same questions, you decide who answers (ADR-0032). It suggests changes and
+# tests each of them, and you pick which ones go into the file (ADR-0029). For questions that an agent can't answer from its
+# charter, it asks you for the answer (ADR-0031). It asks nobody else.
 # It needs Docker and the model's key in .env; OrgAsk doesn't have to run.
 #   ./deploy/charters.sh org.yaml              a new file, or one that you have
 #   ./deploy/charters.sh org.yaml list.txt     a new file, with the list from a file instead of pasted
+#   ./deploy/charters.sh org.yaml where "Who approves a refund?"     only shows where this question would go
 # Without Docker: ORGASK_JAR=app/build/libs/app.jar and the key in the environment.
 set -eu
 file="${1:?which file? For example: ./deploy/charters.sh org.yaml}"
-from="$file"
-# Before it costs anything: can the file be changed, and a copy put next to it?
-[ ! -e "$file" ] || { [ -r "$file" ] && [ -w "$file" ]; } || { echo "Can't read and change $file" >&2; exit 1; }
-[ ! -e "$file" ] || [ -z "${2:-}" ] || { echo "$file is there already. A list is only for a new file, because it would replace your charters." >&2; exit 1; }
-[ -z "${2:-}" ] || [ -r "$2" ] || { echo "Can't read $2" >&2; exit 1; }
-[ -w "$(dirname "$file")" ] || { echo "Can't put a copy of the old file into $(dirname "$file")" >&2; exit 1; }
+from="$file" question=""
+if [ "${2:-}" = where ]; then
+  shift 2
+  question="$*"
+  [ -n "$question" ] || { echo "Which question? For example: $0 $file where \"Who approves a refund?\"" >&2; exit 1; }
+  [ -r "$file" ] || { echo "Can't read $file" >&2; exit 1; }
+fi
 export COMPOSE_PROGRESS=quiet   # no lines about containers between the results
 charters() {
   if [ -n "${ORGASK_JAR:-}" ]; then java -jar "$ORGASK_JAR" charters "$@" < "$from"
@@ -37,6 +39,17 @@ write() {   # puts the result into the file, and the old file next to it
   changed=yes
 }
 encoded() { printf '%s' "$1" | base64 | tr -d '\n'; }   # so that ü arrives as ü in any terminal
+
+if [ -n "$question" ]; then
+  charters where "$(encoded "$question")"
+  exit
+fi
+
+# Before it costs anything: can the file be changed, and a copy put next to it?
+[ ! -e "$file" ] || { [ -r "$file" ] && [ -w "$file" ]; } || { echo "Can't read and change $file" >&2; exit 1; }
+[ ! -e "$file" ] || [ -z "${2:-}" ] || { echo "$file is there already. A list is only for a new file, because it would replace your charters." >&2; exit 1; }
+[ -z "${2:-}" ] || [ -r "$2" ] || { echo "Can't read $2" >&2; exit 1; }
+[ -w "$(dirname "$file")" ] || { echo "Can't put a copy of the old file into $(dirname "$file")" >&2; exit 1; }
 
 # propose <command> <words>: shows what comes out and writes it after a yes. Otherwise $wrote is empty and $failed says why.
 propose() {

@@ -13,12 +13,11 @@ import com.orgask.llm.ReasoningEffort;
 import com.orgask.llm.TokenUsage;
 import java.time.Duration;
 import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
 
 /** ADR-0030: what a person said in one line becomes the charter, and nothing else does. */
@@ -26,7 +25,7 @@ class DrafterTest {
 
     private static final LocalDate TODAY = LocalDate.of(2026, 12, 30);
 
-    private final List<LlmRequest> requests = Collections.synchronizedList(new ArrayList<>());
+    private final List<LlmRequest> requests = new CopyOnWriteArrayList<>();   // read while other calls add to it
     /** What the model answers, by the line it got; the last answer repeats. */
     private final Map<String, List<Map<String, Object>>> answers = new HashMap<>();
     private LlmException failure;
