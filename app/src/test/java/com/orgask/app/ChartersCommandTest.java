@@ -279,6 +279,30 @@ class ChartersCommandTest {
     }
 
     @Test
+    void oneQuestionIsFollowedFiveTimes() {
+        assertThat(run(FILE, Map.of("MODEL_API_KEY", "k"), "charters", "where", base64("Was kostet die Größe XL?"))).isZero();
+
+        assertThat(printed).startsWith("""
+                Your question and the charters go to your model provider, llm.acme.test. Nobody in your company is asked.
+
+                Following your question through the org, 5 times ...
+
+                "Was kostet die Größe XL?"
+
+                Geschäftsführung""").contains("Always the same: ", "\nUsed 5 calls to small-model");
+        assertThat(requests).hasSize(5).allMatch(request -> request.output().name().equals("routing_decision"));
+
+        assertThat(run(FILE, Map.of("MODEL_API_KEY", "k"), "charters", "where", "")).isEqualTo(1);
+        assertThat(printed).contains("There is no question.");
+        assertThat(run(FILE, Map.of("MODEL_API_KEY", "k"), "charters", "where")).isEqualTo(2);
+        assertThat(run(FILE, Map.of("MODEL_API_KEY", "k"), "charters", "where", base64("a"), base64("b"))).as("a question without quotes in the shell").isEqualTo(2);
+        assertThat(run(FILE, Map.of(), "charters", "where", base64("a"))).isEqualTo(1);
+        assertThat(printed).contains("MODEL_API_KEY isn't set");
+        assertThat(run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), "charters", "where", base64("a"))).isEqualTo(1);
+        assertThat(printed).contains("Sales has no charter");
+    }
+
+    @Test
     void draftPrintsNoFileWhenNothingWasSaid() {
         assertThat(run(UNFINISHED, Map.of("MODEL_API_KEY", "k"), "charters", "draft", "", base64(" "))).isEqualTo(1);
 
