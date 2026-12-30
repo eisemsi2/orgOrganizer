@@ -6,6 +6,7 @@ import com.orgask.core.Uuid7;
 import com.orgask.setup.OrgFile.AnsweredBy;
 import com.orgask.setup.OrgFile.Model;
 import com.orgask.setup.OrgFile.Position;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -19,10 +20,13 @@ final class OrgStore {
 
     private final JdbcClient tx;
     private final TenantId tenant;
+    private final CharterHistory history;
 
-    OrgStore(JdbcClient tx, TenantId tenant) {
+    /** @param history where the charters come from that it stores */
+    OrgStore(JdbcClient tx, TenantId tenant, CharterHistory history) {
         this.tx = tx;
         this.tenant = tenant;
+        this.history = history;
     }
 
     CurrentOrg read() {
@@ -128,7 +132,7 @@ final class OrgStore {
                 audit("holder.changed", "node", c.id(), Map.of("plansCancelled", Integer.toString(c.planned().size())));
             }
             case Change.AnsweredByChanged c -> answeredBy(c.id(), c.from(), c.to());
-            case Change.CharterChanged c -> charter(c.id(), c.to());
+            case Change.CharterChanged c -> charter(c.id(), c.title(), c.to());
             case Change.PositionRemoved c -> {
                 end(c.id(), "holder");
                 end(c.id(), "delegate");
@@ -152,7 +156,7 @@ final class OrgStore {
         if (position.answeredBy() != AnsweredBy.PERSON) {
             answeredBy(id, AnsweredBy.PERSON.toString(), position.answeredBy());
         }
-        charter(id, position.charter());
+        charter(id, position.title(), position.charter());
     }
 
     /** The company's own graph. It gets one with its first position. */
@@ -223,20 +227,38 @@ final class OrgStore {
         audit("node.answered_by", "node", node, Map.of("from", from, "to", to.toString()));
     }
 
-    private void charter(UUID node, Charter charter) {
+    private void charter(UUID node, String title, Charter charter) {
+        Optional<CharterChange> origin = history.origin(title, charter);
         int version = tx.sql("""
-                        insert into charter_versions (id, tenant_id, node_id, version, spec, summary)
+                        insert into charter_versions (id, tenant_id, node_id, version, spec, summary, change_id)
                         values (:id, :tenant, :node,
                                 (select coalesce(max(version), 0) + 1 from charter_versions where node_id = :node),
                                 jsonb_strip_nulls(jsonb_build_object('answers', :answers::text,
                                                                      'leavesToOthers', :leaves::text, 'knows', :knows::text)),
-                                :summary)
+                                :summary, :change)
                         returning version""")
                 .param("id", Uuid7.generate()).param("tenant", tenant.value()).param("node", node)
                 .param("answers", charter.answers()).param("leaves", charter.leavesToOthers().orElse(null))
                 .param("knows", charter.knows().orElse(null)).param("summary", charter.summary())
-                .query(Integer.class).single();
-        audit("charter.changed", "node", node, Map.of("version", Integer.toString(version)));
+                .param("change", origin.map(this::stored).orElse(null)).query(Integer.class).single();
+        Map<String, String> details = new HashMap<>(Map.of("version", Integer.toString(version)));
+        origin.ifPresent(change -> details.putAll(Map.of("change", Integer.toString(change.number()), "how", how(change))));
+        audit("charter.changed", "node", node, details);
+    }
+
+    /** @return the id of the change, which is there once for all charters that it made, also those loaded later (ADR-0035) */
+    private UUID stored(CharterChange change) {
+        tx.sql("""
+                        insert into charter_changes (id, tenant_id, graph_id, number, made_at, made_by, how, reasons)
+                        values (?, ?, ?, ?, ?, ?, ?, ?::text[]) on conflict (graph_id, number, made_at) do nothing""")
+                .params(Uuid7.generate(), tenant.value(), graph(), change.number(), change.at(), change.who(), how(change),
+                        change.why().toArray(String[]::new)).update();
+        return tx.sql("select id from charter_changes where graph_id = ? and number = ? and made_at = ?")
+                .params(graph(), change.number(), change.at()).query(UUID.class).single();
+    }
+
+    private static String how(CharterChange change) {
+        return change.how().name().toLowerCase(Locale.ROOT);
     }
 
     /** @param details never a person's name or email: people can ask to be erased, and the audit log can't change */

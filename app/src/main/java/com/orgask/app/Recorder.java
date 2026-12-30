@@ -6,7 +6,6 @@ import com.orgask.setup.CharterChange.Tests;
 import com.orgask.setup.CharterHistory;
 import com.orgask.setup.CharterHistory.Run;
 import com.orgask.setup.CharterHistoryText;
-import com.orgask.setup.OrgFile;
 import com.orgask.setup.OrgFileEditor;
 import com.orgask.setup.OrgFileReader;
 import java.io.IOException;
@@ -16,7 +15,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
 import java.time.OffsetDateTime;
 import java.util.Base64;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -131,13 +129,6 @@ final class Recorder {
     }
 
     private static Map<String, Charter> charters(String yaml) {
-        Map<String, Charter> charters = new LinkedHashMap<>();
-        collect(OrgFileReader.readUnfinished(yaml).top(), charters);
-        return charters;
-    }
-
-    private static void collect(OrgFile.Position position, Map<String, Charter> charters) {
-        charters.put(position.title(), position.charter());
-        position.reports().forEach(report -> collect(report, charters));
+        return OrgFileReader.readUnfinished(yaml).charters();
     }
 }

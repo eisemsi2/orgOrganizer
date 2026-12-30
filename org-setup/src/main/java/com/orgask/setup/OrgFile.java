@@ -1,11 +1,25 @@
 package com.orgask.setup;
 
 import com.orgask.core.Charter;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /** What an org file says (ADR-0027). {@code line} is where something starts, for messages about it. */
 public record OrgFile(String company, List<Person> people, Optional<Model> model, Position top) {
+
+    /** The charter of each position by its title, from the top down; empty ones too, which a file can have that isn't finished. */
+    public Map<String, Charter> charters() {
+        Map<String, Charter> charters = new LinkedHashMap<>();
+        collect(top, charters);
+        return charters;
+    }
+
+    private static void collect(Position position, Map<String, Charter> charters) {
+        charters.put(position.title(), position.charter());
+        position.reports().forEach(report -> collect(report, charters));
+    }
 
     /** What a file starts with, before anybody is in it (ADR-0033). */
     public record Start(String company, Optional<Model> model) {}

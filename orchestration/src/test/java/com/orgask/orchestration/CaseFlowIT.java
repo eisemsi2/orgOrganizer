@@ -1,5 +1,6 @@
 package com.orgask.orchestration;
 
+import static java.util.stream.Collectors.toMap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -559,6 +560,41 @@ class CaseFlowIT {
                 .singleElement().satisfies(row -> assertThat(row.get("input_tokens")).isEqualTo(100));
         // The model was asked for the reports of each node, never for nodes outside them.
         assertThat(routingRequests()).hasSize(2);
+    }
+
+    @Test
+    void aDecisionRecordsTheCharterVersionsThatTheRouterSaw() {
+        useRouterModel("muse-ember-1.1");
+        org.run(jdbc -> org.node(jdbc, "vp_hidden", "ceo", "zoe"));   // unknown to SpiceDB: the router doesn't see it (ADR-0008)
+        charter("ceo", 1);
+        charter("ceo", 2);
+        charter("vp_sales", 1);
+        charter("vp_hidden", 1);
+        routing = request -> {
+            charter("vp_sales", 2);   // stored while the router thinks
+            return delegate(Map.of("vp_sales", "Sales headcount?"), "Sales.");
+        };
+
+        UUID caseId = cases.ask(org.tenant(), org.user("maya"), org.id("ceo"), "Headcount?",
+                new CaseLimits(1, 8, Duration.ofDays(1).toMillis(), HOUR.toMillis()));
+        answer("sam", "Sales: 6.");
+
+        assertThat(result(caseId).kind()).isEqualTo("answer");
+        assertThat(versionsSeen(caseId, 0)).isEqualTo(Map.of(org.id("ceo").toString(), 2, org.id("vp_sales").toString(), 1));
+        assertThat(versionsSeen(caseId, 1)).as("rules decide here, and they could see it too").isEqualTo(Map.of(org.id("vp_sales").toString(), 2));
+    }
+
+    private void charter(String node, int version) {
+        org.run(jdbc -> jdbc.sql("insert into charter_versions (id, tenant_id, node_id, version, spec, summary) "
+                + "select gen_random_uuid(), tenant_id, id, ?, '{}', 'Version ' || ? from nodes where id = ?")
+                .params(version, version, org.id(node)).update());
+    }
+
+    private Map<String, Integer> versionsSeen(UUID caseId, int depth) {
+        return org.query("""
+                select seen.key, seen.value::int as version from tasks t, jsonb_each_text(t.routing_decision -> 'charters') seen
+                where t.case_id = ? and t.depth = ?""", caseId, depth).stream()
+                .collect(toMap(row -> (String) row.get("key"), row -> (Integer) row.get("version")));
     }
 
     @Test

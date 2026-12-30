@@ -128,12 +128,12 @@ public final class CharterHistoryText {
         return rows.stream().map(line).collect(Collectors.joining("\n"));
     }
 
-    private static String shortened(String text) {
+    static String shortened(String text) {
         String line = oneLine(text);
         return line.length() <= LONGEST_REASON ? line : line.substring(0, LONGEST_REASON - 2).strip() + " …";
     }
 
-    private static String oneLine(String text) {
+    static String oneLine(String text) {
         return text.strip().replaceAll("\\s*\\R\\s*", " / ").replaceAll("\\p{Cntrl}", " ");
     }
 

@@ -6,12 +6,18 @@ import com.orgask.setup.OrgFileException.Mistake;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** Shows and applies an org file (ADR-0027). */
@@ -26,28 +32,71 @@ public final class OrgSetup {
     /**
      * What applying a file would change.
      *
-     * @param code what {@link #apply} needs, so that nothing is applied that nobody saw; empty if nothing would change
+     * @param code         what {@link #apply} needs, so that nothing is applied that nobody saw; empty if nothing would change
+     * @param editedByHand whether the file has charters that aren't in its history yet
      */
-    public record Preview(String text, String code) {}
+    public record Preview(String text, String code, boolean editedByHand) {}
 
     record Company(TenantId id, String name) {}
 
     /** @throws OrgFileException if the file can't be applied */
     public Preview preview(String yaml) {
+        return preview(yaml, Optional.empty());
+    }
+
+    /**
+     * @param history of the file's charters (ADR-0034); without one, the preview doesn't mention it
+     * @throws OrgFileException if the file can't be applied
+     */
+    public Preview preview(String yaml, Optional<CharterHistory> history) {
         OrgFile file = OrgFileReader.read(yaml);
-        return preview(file, companyFor(file.company(), companies()));
+        return preview(file, companyFor(file.company(), companies()), history);
     }
 
     Preview preview(OrgFile file, Optional<TenantId> company) {
+        return preview(file, company, Optional.empty());
+    }
+
+    private Preview preview(OrgFile file, Optional<TenantId> company, Optional<CharterHistory> history) {
         OrgPlan plan = company
-                .map(id -> transactions.inTenant(id, tx -> OrgPlan.of(file, new OrgStore(tx, id).read())))
+                .map(id -> transactions.inTenant(id, tx -> OrgPlan.of(file, new OrgStore(tx, id, CharterHistory.EMPTY).read())))
                 .orElseGet(() -> OrgPlan.of(file, CurrentOrg.NONE));
         String notes = plan.notes().stream().map("\n\n"::concat).collect(Collectors.joining());
         if (plan.changes().isEmpty()) {
-            return new Preview("Nothing to change: the database already says what the file says." + notes, "");
+            return new Preview("Nothing to change: the database already says what the file says." + notes, "", false);
         }
-        return new Preview("%s: %s%n%n%s%s%n%nNothing has changed yet.".formatted(file.company(), count(plan), shown(plan), notes),
-                code(plan));
+        return new Preview("%s: %s%n%n%s%s%n%nNothing has changed yet.".formatted(file.company(), count(plan), shown(plan), notes)
+                + history.map(some -> origins(plan, file, some)).orElse(""), code(plan),
+                history.filter(some -> !editedByHand(file, some).isEmpty()).isPresent());
+    }
+
+    /** Which changes the new charters come from, and what no change has yet. */
+    private static String origins(OrgPlan plan, OrgFile file, CharterHistory history) {
+        if (history.changes().isEmpty()) {
+            return "\n\nThere is no history of changes yet. If you apply this, it begins with the charters as they are now.";
+        }
+        Map<CharterChange, List<String>> titles = new TreeMap<>(Comparator.comparingInt(CharterChange::number));
+        plan.changes().stream().flatMap(change -> switch (change) {
+            case Change.NewPosition c -> Stream.of(c.position().title());
+            case Change.CharterChanged c -> Stream.of(c.title());
+            default -> Stream.<String>empty();
+        }).forEach(title -> history.origin(title, file.charters().get(title))
+                .ifPresent(change -> titles.computeIfAbsent(change, c -> new ArrayList<>()).add(title)));
+        List<String> edited = editedByHand(file, history);
+        return (titles.isEmpty() ? "" : "\n\nFrom the history:" + titles.entrySet().stream().map(entry -> "\n  change %d by %s, %s (%s)".formatted(
+                entry.getKey().number(), CharterHistoryText.oneLine(entry.getKey().who()),
+                CharterHistoryText.shortened(String.join("; ", entry.getKey().why())), few(entry.getValue()))).collect(Collectors.joining()))
+                + (edited.isEmpty() ? "" : "\n\nEdited by hand, and in no change yet: %s. If you apply this, that becomes change %d.".formatted(
+                        String.join(", ", edited), history.changes().size() + 1));
+    }
+
+    private static String few(List<String> titles) {
+        return titles.size() > 3 ? titles.size() + " charters" : String.join(", ", titles);
+    }
+
+    private static List<String> editedByHand(OrgFile file, CharterHistory history) {
+        CharterHistory after = history.withEdits(file.charters(), new CharterHistory.Run(OffsetDateTime.now(), "somebody"));
+        return after.equals(history) ? List.of() : List.copyOf(after.changes().getLast().charters().keySet());
     }
 
     /**
@@ -56,11 +105,20 @@ public final class OrgSetup {
      * @throws OrgFileException if the file can't be applied, or would now change something else than the preview said
      */
     public String apply(String yaml, String code) {
+        return apply(yaml, code, CharterHistory.EMPTY);
+    }
+
+    /** @param history says which change each new charter comes from (ADR-0035) */
+    public String apply(String yaml, String code, CharterHistory history) {
         OrgFile file = OrgFileReader.read(yaml);
-        return apply(file, code, companyFor(file.company(), companies()));
+        return apply(file, code, companyFor(file.company(), companies()), history);
     }
 
     String apply(OrgFile file, String code, Optional<TenantId> company) {
+        return apply(file, code, company, CharterHistory.EMPTY);
+    }
+
+    private String apply(OrgFile file, String code, Optional<TenantId> company, CharterHistory history) {
         TenantId tenant = company.orElseGet(TenantId::generate);
         return transactions.inTenant(tenant, tx -> {
             tx.sql("select pg_advisory_xact_lock(hashtextextended('org-setup', 0))").query((rs, row) -> row).list();
@@ -68,7 +126,7 @@ public final class OrgSetup {
             if (!companyFor(file.company(), companies(tx)).equals(company)) {
                 throw somethingElse();
             }
-            OrgStore store = new OrgStore(tx, tenant);
+            OrgStore store = new OrgStore(tx, tenant, history);
             OrgPlan plan = OrgPlan.of(file, company.isEmpty() ? CurrentOrg.NONE : store.read());
             if (plan.changes().isEmpty()) {
                 return "Nothing to change.";

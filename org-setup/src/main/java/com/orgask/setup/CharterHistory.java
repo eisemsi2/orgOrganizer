@@ -58,6 +58,16 @@ public record CharterHistory(List<CharterChange> changes) {
         return number >= 1 && number <= changes.size();
     }
 
+    /**
+     * The change that this charter comes from: the newest one that touched the position.
+     *
+     * @return empty if that change left another charter behind
+     */
+    public Optional<CharterChange> origin(String title, Charter charter) {
+        return changes.reversed().stream().filter(change -> change.charters().containsKey(title)).findFirst()
+                .filter(change -> change.charters().get(title).equals(Optional.of(charter)));
+    }
+
     /** @param now the charters in the file; what the history doesn't know yet was edited by hand */
     public CharterHistory withEdits(Map<String, Charter> now, Run run) {
         Map<String, Optional<Charter>> different = different(latest(), now);
