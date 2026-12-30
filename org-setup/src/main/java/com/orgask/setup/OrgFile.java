@@ -19,10 +19,17 @@ public record OrgFile(String company, List<Person> people, Optional<Model> model
 
     /**
      * @param formerly the title this position had until now
+     * @param charter  never without {@code answers}, except in a file that isn't finished
      * @param holder   the holder's email; empty for a vacant position, or an agent without a holder
      */
     public record Position(String title, Optional<String> formerly, Optional<String> holder, AnsweredBy answeredBy,
-            Charter charter, List<Position> reports, int line) {}
+            Charter charter, List<Position> reports, int line) {
+
+        /** In a file that isn't finished, a position can still lack one. */
+        public boolean hasCharter() {
+            return !charter.answers().isEmpty();
+        }
+    }
 
     public enum AnsweredBy {
         PERSON("person"), AGENT("agent"), AGENT_AND_PERSON("agent and person");

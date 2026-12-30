@@ -1,7 +1,7 @@
 # ADR-0029: Suggested charter changes are tested before a person picks them
 
-- **Status:** Proposed. Decided by the user: every change is tested and has numbers, small edits instead of rewritten charters,
-  a person sees every change (2026-12-28), and the command writes what the person picks into the org file (2026-12-29).
+- **Status:** Accepted (2026-12-30). Decided by the user: every change is tested and has numbers, small edits instead of rewritten
+  charters, a person sees every change (2026-12-28), and the command writes what the person picks into the org file (2026-12-29).
 - **Date:** 2026-12-29
 
 ## Context

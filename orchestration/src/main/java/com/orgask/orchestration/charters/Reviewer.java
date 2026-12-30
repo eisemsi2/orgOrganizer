@@ -157,7 +157,7 @@ final class Reviewer {
     }
 
     /** One line without control characters: it's printed to a terminal and compared. */
-    private static String clean(String text) {
+    static String clean(String text) {
         return text.replaceAll("[\\p{Cntrl}\\s]+", " ").strip();
     }
 }

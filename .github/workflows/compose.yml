@@ -15,5 +15,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Ask for charters, try again, write what was picked
+        run: ./scripts/test-charters.sh
       - name: Start everything, ask, restart, answer
         run: ./scripts/test-compose.sh

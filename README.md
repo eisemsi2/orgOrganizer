@@ -70,11 +70,13 @@ For a machine that only has Docker ([ADR-0026](docs/adr/0026-docker-compose-inst
 docker compose up -d --build       # the first build takes a few minutes
 docker compose ps                  # "orgask" is healthy when it's ready
 cp deploy/org.example.yaml org.yaml
-./deploy/charters.sh org.yaml      # optional: finds unclear charters and suggests changes, for 1 to 30 cents
+./deploy/charters.sh org.yaml      # optional: writes missing charters, finds unclear ones and suggests changes, for 1 to 30 cents
 ./deploy/org.sh org.yaml           # sets up your org: shows what will change, and asks first
 ```
 
 **Your org is one file** ([ADR-0027](docs/adr/0027-org-from-one-file.md)): people, positions, charters and the model. Change it and run `org.sh` again. Whoever is missing from the file is removed, and the preview names them. Try it: [guide](docs/try-it/org-file.md).
+
+**No charters yet?** Leave out `answers`. `charters.sh` asks what people come to each of these positions for, in one line, and writes the charters from your own words ([ADR-0030](docs/adr/0030-charters-from-one-line.md)). Managers' charters also name what the positions below answer, because questions get there only that way. You see everything before it's written. Try it: [guide](docs/try-it/first-charters.md).
 
 **Charters decide who gets a question.** `charters.sh` ([ADR-0028](docs/adr/0028-charter-review.md)) writes test questions from your charters, sends them through the real router, and shows which positions overlap, which topics get stuck, and which facts contradict each other. It then suggests small changes, tests each one on new questions ([ADR-0029](docs/adr/0029-charter-suggestions.md)), and writes the ones you pick into your file. The old file stays next to it. It asks nobody else in your company, and says what it costs first. Try it: [guide](docs/try-it/charter-review.md).
 

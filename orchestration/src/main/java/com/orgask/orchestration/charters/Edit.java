@@ -82,11 +82,11 @@ public record Edit(String title, Part part, String remove, String add) {
     }
 
     /** A list goes on with a comma, a text with a new sentence. */
-    private static String added(String before, String add) {
+    static String added(String before, String add) {
         return add.isEmpty() || before.isEmpty() ? before + add : before + (before.matches("(?s).*[.!?:;,]") ? " " : ", ") + add;
     }
 
-    private static boolean insideAWord(String text, int at) {
+    static boolean insideAWord(String text, int at) {
         return at > 0 && at < text.length() && Character.isLetterOrDigit(text.charAt(at - 1))
                 && Character.isLetterOrDigit(text.charAt(at));
     }

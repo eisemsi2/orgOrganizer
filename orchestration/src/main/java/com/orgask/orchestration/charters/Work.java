@@ -6,6 +6,7 @@ import com.orgask.llm.LlmResult;
 import com.orgask.orchestration.routing.LlmRouter;
 import com.orgask.orchestration.routing.Router;
 import com.orgask.orchestration.routing.RuleBasedRouter;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -17,7 +18,9 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -43,6 +46,22 @@ final class Work {
         this.metered = metered;
         this.model = model;
         this.workers = workers;
+    }
+
+    /** @param pause before a call that failed is tried again; twice as long each time */
+    static <T> T with(LlmClient client, String model, int mostCalls, int atOnce, Duration pause, Consumer<String> progress,
+            Function<Work, T> job) {
+        ExecutorService workers = Executors.newFixedThreadPool(atOnce);
+        try {
+            return job.apply(new Work(new MeteredClient(client, mostCalls, atOnce, pause, progress), model, workers));
+        } finally {
+            workers.shutdownNow();
+        }
+    }
+
+    /** @throws NoAnswer if the model never gives one that can be read */
+    Map<String, Object> ask(LlmRequest request) {
+        return metered.ask(request).json();
     }
 
     Usage used() {

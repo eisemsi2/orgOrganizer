@@ -130,11 +130,50 @@ class OrgFileEditorTest {
     }
 
     @Test
-    void whatCannotBeChangedSafelyIsRefused() {
-        String oneLine = "company: A\npeople:\n  m: { name: M, email: m@a.test }\norg: { title: CEO, held by: m, answers: all }\n";
-        assertThatThrownBy(() -> change(oneLine, "CEO", charter -> new Charter("all", Optional.of("prices"), Optional.empty())))
-                .isInstanceOf(OrgFileException.class).hasMessageContaining("line 4").hasMessageContaining("CEO");
+    void aPositionThatFitsOnOneLineStaysOnOneLine() {
+        String oneLine = "company: A\npeople:\n  m: { name: M, email: m@a.test }\norg: { title: CEO, held by: m, answers: all }   # me\n";
 
+        assertThat(change(oneLine, "CEO", charter -> new Charter("all", Optional.of("prices (Sales)"), Optional.of("One.\nTwo."))))
+                .isEqualTo(oneLine.replace("answers: all", "answers: all, leaves to others: \"prices (Sales)\", knows: \"One.\\nTwo.\""));
+    }
+
+    @Test
+    void aFirstCharterGoesBelowWhoAnswers() {
+        Charter charter = new Charter("outages, on-call", Optional.of("prices (Sales)"), Optional.of("One.\nTwo."));
+        String file = """
+                company: A
+                people:
+                  m: { name: M, email: m@a.test }
+                org:
+                  # first of all
+                  held by: m   # for now
+                  title: CEO
+
+                  # everybody else
+                  reports:
+                    - title: Sales
+                      answered by: agent
+                      answers:
+                      held by: m
+                    - { title: App, held by: m }
+                    - held by: m
+                      title: Ops
+                      knows: The lift is broken.
+                """;
+
+        assertThat(OrgFileEditor.withCharters(file, Map.of("CEO", charter))).isEqualTo(file.replace("  title: CEO\n",
+                "  title: CEO\n  answers: outages, on-call\n  leaves to others: prices (Sales)\n  knows: |\n    One.\n    Two.\n"));
+        assertThat(OrgFileEditor.withCharters(file, Map.of("Sales", new Charter("prices", Optional.empty(), Optional.empty()))))
+                .as("where the word is already").isEqualTo(file.replace("      answers:\n", "      answers: prices\n"));
+        assertThat(OrgFileEditor.withCharters(file, Map.of("App", new Charter("the app", Optional.empty(), Optional.empty()))))
+                .isEqualTo(file.replace("App, held by: m }", "App, held by: m, answers: \"the app\" }"));
+        assertThat(OrgFileEditor.withCharters(file, Map.of("Ops", new Charter("lifts", Optional.empty(), Optional.of("The lift is broken.\nOften.")))))
+                .isEqualTo(file.replace("title: Ops\n      knows: The lift is broken.\n",
+                        "title: Ops\n      answers: lifts\n      knows: |\n        The lift is broken.\n        Often.\n"));
+    }
+
+    @Test
+    void whatCannotBeChangedSafelyIsRefused() {
         String shared = "company: A\npeople:\n  m: { name: M, email: m@a.test }\norg:\n  title: CEO\n  held by: m\n  answers: &all everything\n"
                 + "  reports:\n    - title: Sales\n      held by: m\n      answers: *all\n";
         assertThatThrownBy(() -> change(shared, "Sales", charter -> new Charter("prices", Optional.empty(), Optional.empty())))
