@@ -55,8 +55,8 @@ It asks whether something is wrong. Type:
   an address. Now press Enter four times. They can come later.
 - **Go on?** Answer `y`. It asks what people come to each position for that the list says nothing about. Type `strategy` for Uma, `prices, orders` for both
   sales reps, `broken chairs. Repairs take a week` for the agent, and just Enter for Rob.
-- Press Enter to write the charters. The review follows, as in [its own guide](charter-review.md). Stop it with Ctrl-C if you've seen it. The file is
-  already written.
+- Press Enter to write the charters. The review follows, as in [its own guide](charter-review.md). It finds that both sales reps answer the same, and
+  asks who should answer about prices and orders. Pick one, or press Enter to leave it.
 
 ```bash
 cat workshop.yaml

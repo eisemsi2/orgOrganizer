@@ -142,7 +142,7 @@ printf '%s\n\nGo on? [y/N] ' "$shown"
 read -r answer || answer=""
 case "$answer" in
   y|Y|yes) echo ;;
-  *) echo "Nothing was sent."; exit 0 ;;
+  *) [ -n "$changed" ] && echo "Your file is written, but its charters weren't tested. Run this again when you want to." || echo "Nothing was sent."; exit 0 ;;
 esac
 
 case "$shown" in *"no charter yet."*)
@@ -255,5 +255,7 @@ LIST
     [ -n "$wrote" ] || echo "No answer was written down."
   fi
 fi
-[ -z "$changed" ] || printf '\nLoad the new file with ./deploy/org.sh %s\n' "$file"
+load="Load"
+[ -z "${unknown:-}" ] || load="Add the missing addresses, then load"
+[ -z "$changed" ] || printf '\n%s the new file with ./deploy/org.sh %s\n' "$load" "$file"
 exit "$failed"

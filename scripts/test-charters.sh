@@ -236,7 +236,8 @@ model:
   agents: muse-spark-1.3
   routing: muse-ember-1.1' "$(cat "$CALLS.start")"
 says "names are shown as they are" "Ann * Ash >"
-says "an address can come later" "Bo"
+says "an address can come later" "needed before you load the file: Bo"
+says "the last line says so too" "Add the missing addresses, then load the new file"
 
 new 'X\nhttps://m.test/v1\nMY_KEY\nbig\nsmall\nlist\n.\n'
 is "another model can be named" 'company: "X"
@@ -251,6 +252,12 @@ new 'X\n\nlist\n.\nBo leads the lab\nno, Ann does\n \na@x.test\nb@x.test\nn\n'
 is "it tries again with everything that was said" 'org [list] [Bo leads the lab] [no, Ann does]' "$(printf '%s\n' "$calls" | grep 'org \[' | tail -1)"
 is "no to the review leaves the new file there" "complete, new 0" "$(cat "$file") $code"
 
+new 'X\n\nlist\n.\n\nwrong\n\na@x.test\nb@x.test\nn\n'
+new 'X\n\nlist\n.\n\na@x.test\nb@x.test\ny\n'
+says "with all addresses the file can be loaded" "
+Load the new file with"
+new 'X\n\nlist\n.\n\na@x.test\nb@x.test\nn\n'
+says "a no says what is true by then" "Your file is written, but its charters weren't tested."
 new 'X\n\nlist\n.\n\nwrong\n\na@x.test\nb@x.test\nn\n'
 is "wrong addresses are asked for again" "emails [a@x.test] [b@x.test]" "$(printf '%s\n' "$calls" | grep 'emails \[' | tail -1)"
 
