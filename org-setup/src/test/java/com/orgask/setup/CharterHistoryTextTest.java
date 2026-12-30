@@ -95,8 +95,13 @@ class CharterHistoryTextTest {
                 .withAssistant(Map.of("Sales", new Charter("all", Optional.empty(), Optional.empty())), run, List.of("Refunds: Sales answers"),
                         List.of(new Tests("refunds", "small", 1, share(0, 1), share(0, 1), Optional.empty(), Optional.of("better"))));
 
-        assertThat(CharterHistoryText.of(both, 1)).contains("Tested with 12 questions of a review, before the edits below:", "Refunds: tested with 1 question, ");
+        assertThat(CharterHistoryText.of(both, 1)).contains("Tested with 12 questions of a review, before the last step of this run:", "Refunds: tested with 1 question, ");
         assertThat(CharterHistoryText.of(both)).contains("0% → 100%").doesNotContain("50%");
+
+        CharterHistory facts = CharterHistory.EMPTY.withAssistant(Map.of("Sales", prices), run, List.of("first charters: Sales"), List.of()).withReview(review)
+                .withAssistant(Map.of("Sales", new Charter("", Optional.empty(), Optional.of("facts"))), run, List.of("Sales can answer: Who?"), List.of());
+        assertThat(CharterHistoryText.of(facts, 1)).contains("before the last step of this run:").contains("     Sales, knows\n       + facts\n").doesNotContain("Sales, answers");
+        assertThat(CharterHistoryText.of(facts)).as("nobody has measured these charters").doesNotContain("50%");
     }
 
     private CharterHistory history() {

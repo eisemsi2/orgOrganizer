@@ -47,6 +47,17 @@ class OfferTest {
         assertThat(offer.tests(List.of(3, 2))).extracting(tests -> tests.about() + " " + tests.verdict().orElseThrow()).containsExactly("b can't tell", "d better");
     }
 
+    @Test
+    void aTestOfAllThatWasNeverFinishedSaysNothing() {
+        Suggestion one = suggestion("a");
+        Suggestion other = suggestion("b");
+        Comparison none = new Comparison(Verdict.CANNOT_TELL, List.of(), List.of(), List.of(), List.of());
+        Suggestions suggestions = new Suggestions(List.of(tried(one, Verdict.BETTER), tried(other, Verdict.BETTER)), Optional.of(new Together(List.of(one, other), none)),
+                List.of(), List.of(), List.of(), List.of(), new Usage(1, new com.orgask.llm.TokenUsage(1, 1, 0)));
+
+        assertThat(Offer.of(suggestions, "small").tests(List.of(1, 2))).extracting(tests -> tests.about()).containsExactly("a", "b");
+    }
+
     private static Tried tried(Suggestion suggestion, Verdict verdict) {
         return new Tried(suggestion, List.of(), comparison(verdict), List.of());
     }

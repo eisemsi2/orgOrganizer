@@ -32,7 +32,8 @@ public final class CharterHistoryText {
         rows.add(List.of("", "when", "who", "changed", "right position", "nobody else", "", ""));
         for (CharterChange change : history.changes().reversed()) {
             List<Tests> compared = change.tests().stream().filter(tests -> tests.verdict().isPresent()).toList();
-            Optional<Tests> shown = compared.size() == 1 ? Optional.of(compared.getFirst()) : change.tests().stream().findFirst();
+            Optional<Tests> shown = compared.size() == 1 ? Optional.of(compared.getFirst())
+                    : change.tests().stream().filter(tests -> tests.about().equals(Tests.REVIEW)).findFirst();
             boolean oneByOne = compared.size() > 1;
             rows.add(List.of(String.valueOf(change.number()), WHEN.format(change.at()), oneLine(change.who()), count(change.charters().size(), "charter"),
                     oneByOne ? "one by one" : shown.map(Tests::right).map(CharterHistoryText::inOneCell).orElse(""),
@@ -54,7 +55,7 @@ public final class CharterHistoryText {
         parts.add(String.join("\n", change.why()));
         parts.add(difference(history.after(number - 1), change.charters()));
         parts.add(change.tests().isEmpty() ? "Not tested." : change.tests().stream()
-                .map(tests -> tested(tests, change.tests().size() == 1)).collect(Collectors.joining("\n\n")));
+                .map(CharterHistoryText::tested).collect(Collectors.joining("\n\n")));
         return parts.stream().filter(part -> !part.isEmpty()).collect(Collectors.joining("\n\n"));
     }
 
@@ -83,19 +84,21 @@ public final class CharterHistoryText {
     private static Map<String, String> parts(Optional<Charter> charter) {
         Map<String, String> parts = new LinkedHashMap<>();
         charter.ifPresent(some -> {
-            parts.put("answers", oneLine(some.answers()));
+            if (!some.answers().isEmpty()) {
+                parts.put("answers", oneLine(some.answers()));
+            }
             some.leavesToOthers().ifPresent(text -> parts.put("leaves to others", oneLine(text)));
             some.knows().ifPresent(text -> parts.put("knows", oneLine(text)));
         });
         return parts;
     }
 
-    private static String tested(Tests tests, boolean only) {
+    private static String tested(Tests tests) {
         String questions = count(tests.questions(), "question");
         List<String> lines = new ArrayList<>();
         lines.add(tests.right().before().isPresent()
                 ? "%s: tested with %s, with the old and the new charters:".formatted(capital(oneLine(tests.about())), questions)
-                : "Tested with %s of a review, %s:".formatted(questions, only ? "after the change" : "before the edits below"));
+                : "Tested with %s of a review, %s:".formatted(questions, tests.about().equals(Tests.REVIEW) ? "after the change" : "before the last step of this run"));
         lines.add(inOneLine(tests.right()) + "   reached the right position");
         lines.add(inOneLine(tests.only()) + "   reached nobody else");
         tests.answered().ifPresent(answered -> lines.add(inOneLine(answered) + "   of those for agents have their answer in the charter"));

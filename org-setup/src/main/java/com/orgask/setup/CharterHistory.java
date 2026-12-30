@@ -77,17 +77,17 @@ public record CharterHistory(List<CharterChange> changes) {
         // The run goes on, so it's still the same change
         CharterHistory before = new CharterHistory(changes.subList(0, changes.size() - 1));
         return before.and(new CharterChange(last.number(), last.at(), last.who(), How.ASSISTANT, Stream.concat(last.why().stream(), why.stream()).toList(),
-                different(before.latest(), now), Stream.concat(last.tests().stream(), tests.stream()).toList()));
+                different(before.latest(), now), Stream.concat(last.tests().stream().map(Tests::butChartersChangedLater), tests.stream()).toList()));
     }
 
     /** A review measures the charters as they are, so it belongs to the change that made them. The first one counts. */
     public CharterHistory withReview(Tests review) {
-        if (changes.isEmpty() || !changes.getLast().tests().isEmpty()) {
+        if (changes.isEmpty() || !changes.getLast().tests().stream().allMatch(tests -> tests.about().equals(Tests.EARLIER_REVIEW))) {
             return this;
         }
         CharterChange last = changes.getLast();
         return new CharterHistory(changes.subList(0, changes.size() - 1)).and(new CharterChange(last.number(), last.at(), last.who(), last.how(), last.why(),
-                last.charters(), List.of(review)));
+                last.charters(), Stream.concat(last.tests().stream(), Stream.of(review)).toList()));
     }
 
     /**
@@ -127,7 +127,8 @@ public record CharterHistory(List<CharterChange> changes) {
         return different;
     }
 
+    /** Facts alone are worth keeping, too. */
     private static boolean hasCharter(Charter charter) {
-        return !charter.answers().isEmpty();
+        return !charter.equals(new Charter("", Optional.empty(), Optional.empty()));
     }
 }

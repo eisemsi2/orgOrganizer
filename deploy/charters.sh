@@ -42,7 +42,7 @@ recorded() {
     | orgask charters --history "$(if [ -e "$history" ]; then wc -c < "$history" | tr -d ' '; else echo 0; fi)" "$at" "$(encoded "$who")" "$@"
 }
 result="$(mktemp)" seen="$(mktemp)" new="$(mktemp)" changed=""
-trap 'rm -f "$result" "$seen" "$new"; [ -z "${pasting:-}" ] || drop_rest' EXIT
+trap 'rm -f "$result" "$seen" "$new" "$history.new"; [ -z "${pasting:-}" ] || drop_rest' EXIT
 # What is left of a paste when this stops would go to your shell, which would run it line by line.
 drop_rest() {
   [ -t 0 ] || return 0
@@ -53,9 +53,15 @@ write() {   # puts the result into the file and the history, and the old file ne
   old="$file.$(date +%Y%m%d-%H%M%S)"
   while [ -e "$old" ]; do old="$old+"; done
   cp -p "$file" "$old"
+  awk '$0 == "" { exit } { print }' "$result" | next_history
   awk 'found { print } $0 == "" { found = 1 }' "$result" > "$file"   # keeps the file's owner and rights
-  awk '$0 == "" { exit } { print }' "$result" > "$history"
+  mv -f "$history.new" "$history"
   changed=yes
+}
+# Prepares the history next to the old one, so that a full disk can't destroy that. Whoever can't read the file can't read this either.
+next_history() {
+  if [ -e "$history" ]; then cp -p "$history" "$history.new"; else cp -p "$file" "$history.new"; fi
+  cat > "$history.new"
 }
 encoded() { printf '%s' "$1" | base64 | tr -d '\n'; }   # so that ü arrives as ü in any terminal
 
@@ -85,10 +91,15 @@ name_yourself() {
 if [ "$look" = restore ]; then
   name_yourself
   echo
-  recorded restore "$number" > "$result" || exit 1
-  printf '\nWrite this into %s? [y/N] ' "$file"
-  read -r answer || answer=""
-  case "$answer" in y|Y|yes) ;; *) echo "Nothing was changed."; exit 0 ;; esac
+  while :; do
+    cp "$file" "$seen"
+    recorded restore "$number" > "$result" || exit 1
+    printf '\nWrite this into %s? [y/N] ' "$file"
+    read -r answer || answer=""
+    case "$answer" in y|Y|yes) ;; *) echo "Nothing was changed."; exit 0 ;; esac
+    if cmp -s "$file" "$seen"; then break; fi
+    printf '\nSomebody has changed %s in the meantime, so nothing was written. Once more with that file:\n\n' "$file"
+  done
   write
   printf 'The file from before is %s\n\nLoad the new file with ./deploy/org.sh %s\n' "$old" "$file"
   exit 0
@@ -255,7 +266,10 @@ suggest() {
     | sed -e '/^History: /d' -e '/^Code: /d' -e '/^Ask: /d' -e '/^Decide: /d' -e '/^Others: /d' -e '/^Choose: /d' -e '/^State: /d' -e '/^Failed: $/d'
   failed=0
   if grep -q '^Failed: $' "$result"; then failed=1; fi
-  if grep -q '^History: ' "$result"; then sed -n 's/^History: //p' "$result" > "$history"; fi   # what the review has measured
+  if grep -q '^History: ' "$result"; then   # what the review has measured
+    sed -n 's/^History: //p' "$result" | next_history
+    mv -f "$history.new" "$history"
+  fi
 }
 # choose <titles>: asks who answers. $owner is empty to leave it as it is.
 choose() {

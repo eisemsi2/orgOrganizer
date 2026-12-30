@@ -120,14 +120,25 @@ pass "the question waits for Sam"
 
 dev down >/dev/null 2>&1
 charters() { COMPOSE_PROJECT_NAME=orgask-selftest COMPOSE_ENV_FILES="$ORGASK_ENV_FILE" COMPOSE_FILE=compose.yaml:compose.dev.yaml \
-              ./deploy/charters.sh deploy/org.example.yaml; }
-case "$(echo n | charters)" in "4 positions"*"Nothing was sent.") pass "charters can be reviewed while nothing is running" ;;
+              ./deploy/charters.sh "$@"; }
+case "$(echo n | charters deploy/org.example.yaml)" in "4 positions"*"Nothing was sent.") pass "charters can be reviewed while nothing is running" ;;
   *) fail "the charter review doesn't start" ;; esac
 # Applying a change needs no model. Its output is the file, so not one line of a log may end up in it.
-CODE="$(printf 'VP Sales\037ANSWERS\037\037discounts' | base64 | tr -d '=\n' | tr '+/' '-_')"
+CODE="$(printf '%s' '{"offered":[{"suggestion":{"finding":0,"topic":"discounts","owner":"VP Sales","edits":[{"title":"VP Sales","part":"ANSWERS","remove":"","add":"discounts"}]},"tests":{"about":"discounts","model":"small","questions":4,"right":{"before":0.5,"after":1},"only":{"before":0.5,"after":1},"verdict":"better"}}]}' | base64 | tr -d '=\n' | tr '+/' '-_')"
 CHANGED="$(dev run --rm --no-deps -T orgask charters apply "$CODE" all < deploy/org.example.yaml 2>/dev/null | diff deploy/org.example.yaml - || true)"
 [ "$(printf '%s\n' "$CHANGED" | grep -c '^[<>]')" = 2 ] && case "$CHANGED" in *"sales forecasts, discounts"*) true ;; *) false ;; esac \
   && pass "a charter change goes into the file, and nothing else does" || fail "applying a charter change printed: $CHANGED"
+# The history goes in and comes out before the file, and then the script finds it next to the file and goes back.
+KEPT="$WORK/history"; mkdir "$KEPT"
+dev run --rm --no-deps -T orgask charters --history 0 2026-12-30T10:00:00+01:00 "$(printf 'Käthe' | base64)" apply "$CODE" all \
+  < deploy/org.example.yaml 2>/dev/null > "$KEPT/both"
+sed '/^$/,$d' "$KEPT/both" > "$KEPT/org.history.jsonl"
+sed '1,/^$/d' "$KEPT/both" > "$KEPT/org.yaml"
+case "$(charters "$KEPT/org.yaml" history 2>/dev/null)" in *"Käthe"*"50% → 100%"*"better   Discounts: VP Sales answers"*"first version"*) pass "the history says who, how well and why" ;;
+  *) fail "the history in Docker: $(cat "$KEPT/org.history.jsonl")" ;; esac
+printf 'Käthe\ny\n' | GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 charters "$KEPT/org.yaml" restore 1 >/dev/null 2>&1 || true
+diff deploy/org.example.yaml "$KEPT/org.yaml" >/dev/null && [ "$(grep -c '"change":' "$KEPT/org.history.jsonl")" = 3 ] \
+  && pass "restore brings back the first version, as change 3" || fail "restore left: $(cat "$KEPT/org.history.jsonl")"
 # Lines about positions without a charter arrive one by one, also empty ones. Without any words no model is asked.
 OPEN="$(sed '/^  answers: strategy/d; /answers: customers/d' deploy/org.example.yaml)"
 [ "$(echo "$OPEN" | dev run --rm --no-deps -T orgask charters missing 2>/dev/null)" = "CEO (Maya)

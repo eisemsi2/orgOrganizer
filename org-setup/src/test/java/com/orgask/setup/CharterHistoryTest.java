@@ -25,6 +25,9 @@ class CharterHistoryTest {
     private static final Tests REVIEW = new Tests("review", "small", 12, new Share(OptionalDouble.empty(), 0.9), new Share(OptionalDouble.empty(), 0.7),
             Optional.empty(), Optional.empty());
 
+    private static final Tests EDIT = new Tests("tests", "small", 9, new Share(OptionalDouble.of(0.5), 0.9), new Share(OptionalDouble.of(0.4), 0.7),
+            Optional.empty(), Optional.of("better"));
+
     @Test
     void aFileWithoutAHistoryStartsWithItsFirstVersion() {
         CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Sales", "prices", "Lab", ""), MONDAY);
@@ -59,16 +62,39 @@ class CharterHistoryTest {
     }
 
     @Test
+    void factsWithoutAnswersAreRecordedToo() {
+        Charter facts = new Charter("", Optional.empty(), Optional.of("Returns take 14 days."));
+        CharterHistory first = CharterHistory.EMPTY.withEdits(charters("Support", "returns"), MONDAY);
+
+        CharterHistory after = first.restore(1, Map.of("Support", facts), TUESDAY).history();
+
+        assertThat(after.after(2)).as("so that they can be brought back").isEqualTo(Map.of("Support", facts));
+        assertThat(after.latest()).isEqualTo(charters("Support", "returns"));
+    }
+
+    @Test
+    void aReviewBeforeTheLastStepOfARunDoesNotCountForWhatCameAfterIt() {
+        CharterHistory drafted = CharterHistory.EMPTY.withAssistant(charters("Sales", "prices"), MONDAY, List.of("first charters: Sales"), List.of())
+                .withReview(REVIEW);
+
+        CharterHistory withFacts = drafted.withAssistant(charters("Sales", "prices, orders"), MONDAY, List.of("Sales can answer: Who?"), List.of());
+
+        Tests earlier = new Tests(Tests.EARLIER_REVIEW, REVIEW.model(), REVIEW.questions(), REVIEW.right(), REVIEW.only(), REVIEW.answered(), REVIEW.verdict());
+        assertThat(withFacts.changes()).singleElement().satisfies(change -> assertThat(change.tests()).containsExactly(earlier));
+        assertThat(withFacts.withReview(REVIEW).changes().getLast().tests()).as("the next review is about these charters").containsExactly(earlier, REVIEW);
+    }
+
+    @Test
     void oneRunIsOneChange() {
         CharterHistory first = CharterHistory.EMPTY.withEdits(charters("Sales", "prices"), MONDAY);
 
-        CharterHistory drafted = first.withAssistant(charters("Sales", "prices", "Lab", "tests"), TUESDAY, List.of("first charters: Lab"), List.of(REVIEW));
+        CharterHistory drafted = first.withAssistant(charters("Sales", "prices", "Lab", "tests"), TUESDAY, List.of("first charters: Lab"), List.of(EDIT));
         CharterHistory edited = drafted.withAssistant(charters("Sales", "prices, orders", "Lab", "tests"), TUESDAY, List.of("orders: Sales answers"), List.of());
 
         assertThat(edited.changes()).hasSize(2);
         assertThat(edited.changes().getLast()).isEqualTo(new CharterChange(2, TUESDAY.at(), "Tom", ASSISTANT,
                 List.of("first charters: Lab", "orders: Sales answers"),
-                Map.of("Sales", Optional.of(charter("prices, orders")), "Lab", Optional.of(charter("tests"))), List.of(REVIEW)));
+                Map.of("Sales", Optional.of(charter("prices, orders")), "Lab", Optional.of(charter("tests"))), List.of(EDIT)));
 
         Run later = new Run(TUESDAY.at().plusMinutes(5), "Tom");
         assertThat(edited.withAssistant(charters("Sales", "x", "Lab", "tests"), later, List.of("y"), List.of()).changes()).as("another run").hasSize(3);

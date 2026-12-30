@@ -36,7 +36,8 @@ that of the person who runs the command, and the history says "edited by hand", 
 **4. Numbers are before and after, on the same questions.** Every review writes new questions, so "98%" in one change and "96%" in the next can't be
 compared. For edits that were tested, the history keeps how often all test questions of that run reached the right position, and nobody else, with
 the old charters and with the new ones, and the verdict (ADR-0029). If several edits were picked that were only tested one by one, each keeps its own
-numbers, because nobody has measured them together. For first charters and edits by hand there is no before, so it's only what the next review measures.
+numbers, because nobody has measured them together. If the same run changes charters after a review, the history says that those numbers are older.
+Facts that are added after the edits aren't in the numbers of the edits. For first charters and edits by hand there is no before, so it's only what the next review measures.
 
 **5. `history`, `history 3`, `restore 2`.** The first lists all changes, the second shows one with its charters before and after. `restore 2` brings back the
 charters as they were after change 2, as a new change:
@@ -56,6 +57,7 @@ OrgAsk together with the org file, and OrgAsk prints both back.
 - OrgAsk's own `.gitignore` leaves the file out, like `org.yaml`, because this repository is public.
 - A renamed position looks like one that is gone and a new one, so its older charters don't come back under the new title.
 - If two people change the same file at the same time, one of the two histories wins. With Git, that's a conflict that somebody sees.
+- Whoever can't read the org file can't read a new history either: it starts with the file's rights.
 - The copies of the old file stay. They also have what isn't a charter: people, addresses, who reports to whom.
 - Nothing protects the file from being edited. In the database a stored version can't be changed (a later part of #51).
 

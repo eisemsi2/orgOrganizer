@@ -63,7 +63,8 @@ case "$command" in
   where) echo "it goes there"; [ ! -e "$FAIL" ] || { rm "$FAIL"; exit 1; } ;;
   apply) [ "$2" = 1 ] || { echo "Pick again" >&2; exit 2; }; record; echo "picked"; [ -z "${EMPTY_LINES:-}" ] || printf '\n\n  0\n\nend\n' ;;
   history) [ -n "$recording" ] || exit 9; echo "history of $file: $lines" ;;
-  restore) [ "$1" != 9 ] || { echo "There is no change 9." >&2; exit 1; }; echo "what comes back" >&2; record; echo "restored" ;;
+  restore) [ "$1" != 9 ] || { echo "There is no change 9." >&2; exit 1; }; echo "what comes back" >&2
+           if [ -e "$FAIL.edit" ]; then rm "$FAIL.edit"; echo "edited" > "$EDITED"; fi; record; echo "restored" ;;
 esac
 J
 chmod +x "$work/bin/java"
@@ -381,6 +382,11 @@ is "and the file has all its lines" "picked
 end" "$(cat "$file")"
 is "with the name from Git" 'Zoë "Z"' "$(cut -d' ' -f2- "$CALLS.run")"
 case "$(cut -d' ' -f1 "$CALLS.run")" in 20[0-9][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9][+-][01][0-9]:[0-5][0-9]) echo "PASS and when it started" ;; *) echo "FAIL when it started: $(cat "$CALLS.run")"; failed=1 ;; esac
+chmod 600 "$file"; rm "$lines"; printf 'y\n1\n' | ./deploy/charters.sh "$file" > /dev/null 2>&1
+is "nobody can read more than the file allows" "-rw------- 1" "$(ls -l "$lines" | cut -c1-10) $(grep -c . "$lines")"
+chmod 640 "$lines"; printf 'y\n1\n' | ./deploy/charters.sh "$file" > /dev/null 2>&1
+is "and it keeps the rights you give it" "-rw-r----- 2" "$(ls -l "$lines" | cut -c1-10) $(grep -c . "$lines")"
+is "nothing else is left" "no" "$([ -e "$lines.new" ] && echo yes || echo no)"
 unset EMPTY_LINES
 : > "$GIT_CONFIG_GLOBAL"
 export ASK=yes
@@ -420,6 +426,12 @@ for bad in "restore" "restore two" "restore -1" "history 1x" "restore 1;2"; do
   look ${bad}
   is "\"$bad\" sends nothing" " 1" "$calls $code"
 done
+typed='Maya\ny\ny\n'
+touch "$FAIL.edit"
+look restore 2
+is "a change in the meantime isn't overwritten: it's asked again with that file" 'restore [2]
+restore [2] edited' "$calls $(cat "$file".*)"
+says "and it says so" "has changed $file in the meantime"
 typed='Maya\ny\n'
 look restore 2
 is "going back" 'restore [2] 0 restored 1 complete' "$calls $code $(cat "$file") $copies $(cat "$file".*)"

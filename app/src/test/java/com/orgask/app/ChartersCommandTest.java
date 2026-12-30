@@ -10,6 +10,7 @@ import com.orgask.llm.LlmResult;
 import com.orgask.llm.TokenUsage;
 import com.orgask.orchestration.charters.Edit;
 import com.orgask.orchestration.charters.Problem;
+import com.orgask.orchestration.charters.Review;
 import com.orgask.orchestration.charters.Suggestion;
 import com.orgask.orchestration.charters.Undecided;
 import com.orgask.orchestration.charters.Usage;
@@ -21,6 +22,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -602,6 +604,20 @@ class ChartersCommandTest {
     }
 
     @Test
+    void factsWithoutAnswersCanBeBroughtBack() {
+        String unfinished = FILE.replace("      answers: refunds\n      knows: Refunds take 14 days.\n", "      knows: Vouchers never expire.\n");
+        recorded("", FILE, "apply", code(List.of(change("Sales", "costs"))), "all");
+        String history = history();
+
+        assertThat(recorded(history, unfinished, "restore", "1")).isZero();
+        assertThat(file()).isEqualTo(FILE);
+        assertThat(recorded(history(), FILE, "restore", "3")).isZero();
+
+        assertThat(file()).contains("knows: Vouchers never expire.\n").doesNotContain("refunds");
+        assertThat(changes(history())).hasSize(5);
+    }
+
+    @Test
     void restoreBringsBackNoPositionsAndSaysWhenThereIsNothingToDo() {
         recorded("", FILE, "apply", code(List.of(change("Sales", "costs"))), "all");
         String history = history();
@@ -611,6 +627,13 @@ class ChartersCommandTest {
         assertThat(recorded(history, without, "restore", "1")).isZero();
         assertThat(messages).contains("Support isn't in the file any more. Only charters are brought back, not positions.");
         assertThat(file()).doesNotContain("Support");
+
+        assertThat(recorded(history, without, "restore", "2")).isEqualTo(1);
+        assertThat(printed).isEmpty();
+        assertThat(messages).isEqualTo("""
+                Support isn't in the file any more. Only charters are brought back, not positions.
+                All other charters are already as they were after change 2.
+                """);
 
         assertThat(recorded(history, changed, "restore", "2")).isEqualTo(1);
         assertThat(printed).isEmpty();
@@ -630,6 +653,27 @@ class ChartersCommandTest {
         assertThat(printed).as("no file").isEmpty();
         assertThat(messages).startsWith("The history can't be read.");
         assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void aHistoryThatIsNotUtf8IsLeftAlone() {
+        recorded("", FILE, "apply", code(List.of(change("Sales", "costs"))), "all");
+        byte[] latin = history().getBytes(StandardCharsets.ISO_8859_1);
+        byte[] yaml = FILE.getBytes(StandardCharsets.UTF_8);
+        byte[] both = Arrays.copyOf(latin, latin.length + yaml.length);
+        System.arraycopy(yaml, 0, both, latin.length, yaml.length);
+
+        assertThat(run(both, Map.of("MODEL_API_KEY", "k"), "charters", "--history", String.valueOf(latin.length), "2026-12-30T16:40:05+05:30", "", "estimate"))
+                .isEqualTo(1);
+        assertThat(printed).isEqualTo("The history isn't in UTF-8, so changing it could damage it. Save it as UTF-8 first.\n");
+    }
+
+    @Test
+    void aReviewWithoutQuestionsHasNoNumbers() {
+        Review none = new Review(0, List.of("Too broad?"), 0, 0, OptionalDouble.empty(), List.of(), List.of(), List.of(),
+                new Usage(1, new TokenUsage(1, 1, 0)));
+
+        assertThat(Measured.of(none, "small-model")).isEmpty();
     }
 
     @Test

@@ -16,9 +16,10 @@ final class Measured {
 
     private Measured() {}
 
-    static Tests of(Review review, String model) {
-        return new Tests("review", model, review.questions(), alone(review.right()), alone(review.only()),
-                review.hasAnswer().isPresent() ? Optional.of(alone(review.hasAnswer().getAsDouble())) : Optional.empty(), Optional.empty());
+    /** Empty if there was no question to count. */
+    static Optional<Tests> of(Review review, String model) {
+        return review.questions() == 0 ? Optional.empty() : Optional.of(new Tests(Tests.REVIEW, model, review.questions(), alone(review.right()), alone(review.only()),
+                review.hasAnswer().isPresent() ? Optional.of(alone(review.hasAnswer().getAsDouble())) : Optional.empty(), Optional.empty()));
     }
 
     static Tests of(String about, Comparison comparison, String model) {

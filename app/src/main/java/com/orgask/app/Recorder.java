@@ -20,12 +20,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * Keeps the history of an org file while a command works on it (ADR-0034). A container sees no files, so the history comes before the
  * org file on the way in, and before the changed one on the way out.
  */
 final class Recorder {
+
+    private static final String NOT_UTF8 = "The history isn't in UTF-8, so changing it could damage it. Save it as UTF-8 first.";
 
     private final HistoryFile file;
     private final Run run;
@@ -50,7 +53,7 @@ final class Recorder {
         }
         String who = new String(Base64.getDecoder().decode(about.get(2)), StandardCharsets.UTF_8).replaceAll("[\\s\\p{Cntrl}]+", " ").strip();
         byte[] lines = input.readNBytes(bytes);
-        return new Recorder(new HistoryFile(new String(lines, StandardCharsets.UTF_8)), new Run(at, who.isEmpty() ? "unknown" : who));
+        return new Recorder(new HistoryFile(ChartersCommand.text(lines, NOT_UTF8)), new Run(at, who.isEmpty() ? "unknown" : who));
     }
 
     // ------------------------------------------------------------------ recording
@@ -61,8 +64,9 @@ final class Recorder {
     }
 
     /** Prints the history with what a review has measured. Its lines are marked, because the review itself is for a person. */
-    void reviewed(String yaml, Tests review, PrintStream out) {
-        file.with(file.history().withEdits(charters(yaml), run).withReview(review)).lines().lines().forEach(line -> out.println("History: " + line));
+    void reviewed(String yaml, Optional<Tests> review, PrintStream out) {
+        CharterHistory now = file.history().withEdits(charters(yaml), run);
+        file.with(review.map(now::withReview).orElse(now)).lines().lines().forEach(line -> out.println("History: " + line));
     }
 
     private void print(CharterHistory history, String yaml, PrintStream out) {
@@ -105,8 +109,11 @@ final class Recorder {
     /** Prints like {@link #changed}, and says to a person what that changes. */
     int restore(int number, String yaml, PrintStream out, PrintStream messages) {
         CharterHistory.Restored restored = file.history().restore(existing(number), charters(yaml), run);
+        List<String> others = Stream.concat(restored.stay().stream().map(title -> title + " had no charter then, so it keeps the one it has."),
+                restored.gone().stream().map(title -> title + " isn't in the file any more. Only charters are brought back, not positions.")).toList();
         if (restored.charters().isEmpty()) {
-            messages.println("The charters are already as they were after change " + number + ".");
+            others.forEach(messages::println);
+            messages.println((others.isEmpty() ? "The" : "All other") + " charters are already as they were after change " + number + ".");
             return 1;
         }
         int last = restored.history().changes().size();
@@ -115,11 +122,10 @@ final class Recorder {
         }
         messages.println("Change %d brings back the charters as they were after change %d:\n\n%s".formatted(last, number, CharterHistoryText.difference(
                 charters(yaml), restored.history().changes().getLast().charters())));
-        if (!restored.stay().isEmpty() || !restored.gone().isEmpty()) {
+        if (!others.isEmpty()) {
             messages.println();
+            others.forEach(messages::println);
         }
-        restored.stay().forEach(title -> messages.println(title + " had no charter then, so it keeps the one it has."));
-        restored.gone().forEach(title -> messages.println(title + " isn't in the file any more. Only charters are brought back, not positions."));
         print(restored.history(), OrgFileEditor.withCharters(yaml, restored.charters()), out);
         return 0;
     }

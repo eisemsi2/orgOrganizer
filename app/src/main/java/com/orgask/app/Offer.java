@@ -39,9 +39,9 @@ record Offer(List<Offered> offered, Optional<Together> together) {
                                 together.comparison(), model))));
     }
 
-    /** What is known about these: common numbers if they were tested together, otherwise those of each. */
+    /** What is known about these: common numbers if they were tested together, otherwise those of each. That test can lack all its questions. */
     List<Tests> tests(List<Integer> numbers) {
-        return together.filter(all -> new HashSet<>(all.numbers()).equals(new HashSet<>(numbers))).map(all -> List.of(all.tests()))
+        return together.filter(all -> all.tests().questions() > 0).filter(all -> new HashSet<>(all.numbers()).equals(new HashSet<>(numbers))).map(all -> List.of(all.tests()))
                 .orElseGet(() -> numbers.stream().map(number -> offered.get(number - 1).tests()).toList());
     }
 

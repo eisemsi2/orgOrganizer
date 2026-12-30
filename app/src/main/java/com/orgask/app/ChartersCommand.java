@@ -202,7 +202,7 @@ final class ChartersCommand {
     }
 
     /** @param otherwise what to say if it isn't UTF-8, because then writing it would damage it */
-    private static String text(byte[] bytes, String otherwise) {
+    static String text(byte[] bytes, String otherwise) {
         String text = new String(bytes, StandardCharsets.UTF_8);
         if (!Arrays.equals(text.getBytes(StandardCharsets.UTF_8), bytes)) {
             throw new ReviewStopped(otherwise);
