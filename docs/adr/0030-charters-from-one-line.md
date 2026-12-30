@@ -1,6 +1,6 @@
 # ADR-0030: One line per position becomes its charter
 
-- **Status:** Proposed. Decided by the user on 2026-12-28: an assistant is the main way to set up an org, it takes one line per
+- **Status:** Accepted (2026-12-30). Decided by the user on 2026-12-28: an assistant is the main way to set up an org, it takes one line per
   position instead of an interview, a charter has three parts, and people decide who answers instead of approving wording.
 - **Date:** 2026-12-30
 
