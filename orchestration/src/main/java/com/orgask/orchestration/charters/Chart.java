@@ -98,12 +98,13 @@ final class Chart {
      *
      * @param seen everybody it was passed to
      * @param ends who would be asked to answer it
+     * @param decisions what the router chose, by title; without those who had no choice
      */
-    record Trip(Set<String> seen, Set<String> ends) {}
+    record Trip(Set<String> seen, Set<String> ends, Map<String, RoutingDecision> decisions) {}
 
     /** Where {@code question}, asked at the top, would go. Nobody is asked. */
     Trip follow(Router router, String question) {
-        Trip trip = new Trip(new TreeSet<>(), new TreeSet<>());
+        Trip trip = new Trip(new TreeSet<>(), new TreeSet<>(), new LinkedHashMap<>());
         follow(router, question, top, question, 0, trip);
         return trip;
     }
@@ -115,6 +116,7 @@ final class Chart {
             return;
         }
         Routed routed = router.route(context(original, at, question, depth));
+        trip.decisions().put(at.title(), routed.decision());
         switch (routed.decision()) {
             case RoutingDecision.Delegate delegate -> delegate.targets().forEach(target ->
                     follow(router, original, positions.get(titles.get(target.nodeId())), target.question(), depth + 1, trip));
