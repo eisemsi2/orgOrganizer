@@ -33,6 +33,8 @@ create table charter_changes (
 
 comment on table charter_changes is
     'Changes from the history next to an org file that made at least one stored charter. Changes that were never loaded are only in the file.';
+comment on column charter_changes.reasons is
+    'A run of charters.sh that goes on after its first charters were loaded is still the same change, and adds its reasons at the end.';
 comment on column charter_changes.made_by is
     'The name from Git or as typed, not a user. It''s here and not in charter_versions, so that it can be erased.';
 
@@ -98,8 +100,10 @@ begin
         end if;
         return old;
     end if;
-    if new.made_by is not null or to_jsonb(new) - 'made_by' is distinct from to_jsonb(old) - 'made_by' then
-        raise exception using errcode = '42501', message = 'a change never changes, only its author can be erased';
+    if new.made_by is distinct from old.made_by and new.made_by is not null
+       or new.reasons[1:cardinality(old.reasons)] is distinct from old.reasons
+       or to_jsonb(new) - 'made_by' - 'reasons' is distinct from to_jsonb(old) - 'made_by' - 'reasons' then
+        raise exception using errcode = '42501', message = 'a change only gets further reasons, and its author can be erased';
     end if;
     return new;
 end

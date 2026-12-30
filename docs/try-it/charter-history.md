@@ -95,6 +95,7 @@ sed -i.bak 's/answers: bread/answers: invoices, bread/' bakery.yaml
 ([README](../../README.md#running-it-with-docker)), and give the Kitchen a new topic by hand:
 
 ```bash
+unset ORGASK_JAR      # if you set it in section 0: here Docker does it
 [ -f .env ] || ./deploy/init-env.sh
 docker compose -f compose.yaml -f compose.dev.yaml up -d --build --wait
 sed -i.bak 's/answers: bread/answers: recipes, bread/' bakery.yaml

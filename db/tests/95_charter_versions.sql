@@ -31,8 +31,13 @@ update charter_versions set embedding = '[1,2,3]', embedding_model = 'm' where i
 select test.assert((select embedding_model = 'm' from charter_versions where id = test.id('v1')), 'the search index can be computed again');
 select test.assert_fails($q$update charter_versions set embedding_model = 'n', summary = 'x' where embedding is not null$q$, '42501', 'but not together with the text');
 
--- A change doesn't change either, but its author can ask to be forgotten
+-- A change doesn't change either. A run that goes on adds reasons, and its author can ask to be forgotten
 select test.assert_fails($q$update charter_changes set reasons = array['x']$q$, '42501', 'the reasons of a change cannot change');
+select test.assert_fails($q$update charter_changes set reasons = array['x'] || reasons$q$, '42501', 'nor begin with something else');
+select test.assert_fails($q$update charter_changes set reasons = '{}'$q$, '42501', 'nor go away');
+select test.assert_fails($q$update charter_changes set reasons = reasons || 'x'::text, how = 'hand'$q$, '42501', 'nothing changes along with more reasons');
+update charter_changes set reasons = reasons || 'Support: opening hours'::text;
+select test.assert((select reasons[1] = 'Refunds: Billing answers' and cardinality(reasons) = 2 from charter_changes), 'reasons can be added');
 select test.assert_fails($q$update charter_changes set made_by = 'Tom'$q$, '42501', 'nobody else can become its author');
 select test.assert_fails($q$update charter_changes set made_by = null, number = 7$q$, '42501', 'nothing changes along with it');
 select test.assert_fails($q$delete from charter_changes$q$, '42501', 'a change cannot be deleted while its graph exists');

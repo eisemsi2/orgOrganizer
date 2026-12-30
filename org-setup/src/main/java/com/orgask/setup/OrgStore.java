@@ -246,12 +246,18 @@ final class OrgStore {
         audit("charter.changed", "node", node, details);
     }
 
-    /** @return the id of the change, which is there once for all charters that it made, also those loaded later (ADR-0035) */
+    /**
+     * The change is there once for all charters that it made, also those loaded later. If its run of charters.sh went on in between, it
+     * has further reasons now.
+     */
     private UUID stored(CharterChange change) {
         tx.sql("""
                         insert into charter_changes (id, tenant_id, graph_id, number, made_at, made_by, how, reasons)
-                        values (?, ?, ?, ?, ?, ?, ?, ?::text[]) on conflict (graph_id, number, made_at) do nothing""")
-                .params(Uuid7.generate(), tenant.value(), graph(), change.number(), change.at(), change.who(), how(change),
+                        values (?, ?, ?, ?, ?, ?, ?, ?::text[])
+                        on conflict (graph_id, number, made_at) do update set reasons = excluded.reasons
+                            where excluded.reasons <> charter_changes.reasons
+                            and excluded.reasons[1:cardinality(charter_changes.reasons)] = charter_changes.reasons""")
+                .params(Uuid7.generate(), tenant.value(), graph(), change.number(), change.at(), change.who().isBlank() ? null : change.who(), how(change),
                         change.why().toArray(String[]::new)).update();
         return tx.sql("select id from charter_changes where graph_id = ? and number = ? and made_at = ?")
                 .params(graph(), change.number(), change.at()).query(UUID.class).single();

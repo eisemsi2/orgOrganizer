@@ -62,18 +62,19 @@ public final class OrgSetup {
                 .map(id -> transactions.inTenant(id, tx -> OrgPlan.of(file, new OrgStore(tx, id, CharterHistory.EMPTY).read())))
                 .orElseGet(() -> OrgPlan.of(file, CurrentOrg.NONE));
         String notes = plan.notes().stream().map("\n\n"::concat).collect(Collectors.joining());
+        String origins = history.map(some -> origins(plan, file, some)).orElse("");
+        boolean edited = history.filter(some -> !editedByHand(file, some).isEmpty()).isPresent();
         if (plan.changes().isEmpty()) {
-            return new Preview("Nothing to change: the database already says what the file says." + notes, "", false);
+            return new Preview("Nothing to change: the database already says what the file says." + notes + origins, "", edited);
         }
-        return new Preview("%s: %s%n%n%s%s%n%nNothing has changed yet.".formatted(file.company(), count(plan), shown(plan), notes)
-                + history.map(some -> origins(plan, file, some)).orElse(""), code(plan),
-                history.filter(some -> !editedByHand(file, some).isEmpty()).isPresent());
+        return new Preview("%s: %s%n%n%s%s%n%nNothing has changed yet.".formatted(file.company(), count(plan), shown(plan), notes) + origins,
+                code(plan), edited);
     }
 
     /** Which changes the new charters come from, and what no change has yet. */
     private static String origins(OrgPlan plan, OrgFile file, CharterHistory history) {
-        if (history.changes().isEmpty()) {
-            return "\n\nThere is no history of changes yet. If you apply this, it begins with the charters as they are now.";
+        if (history.changes().isEmpty()) {   // so everything in the file is new to it
+            return "\n\nThere is no history of changes yet." + (plan.changes().isEmpty() ? "" : " If you apply this, it begins with the charters as they are now.");
         }
         Map<CharterChange, List<String>> titles = new TreeMap<>(Comparator.comparingInt(CharterChange::number));
         plan.changes().stream().flatMap(change -> switch (change) {
@@ -84,10 +85,10 @@ public final class OrgSetup {
                 .ifPresent(change -> titles.computeIfAbsent(change, c -> new ArrayList<>()).add(title)));
         List<String> edited = editedByHand(file, history);
         return (titles.isEmpty() ? "" : "\n\nFrom the history:" + titles.entrySet().stream().map(entry -> "\n  change %d by %s, %s (%s)".formatted(
-                entry.getKey().number(), CharterHistoryText.oneLine(entry.getKey().who()),
+                entry.getKey().number(), CharterHistoryText.who(entry.getKey()),
                 CharterHistoryText.shortened(String.join("; ", entry.getKey().why())), few(entry.getValue()))).collect(Collectors.joining()))
-                + (edited.isEmpty() ? "" : "\n\nEdited by hand, and in no change yet: %s. If you apply this, that becomes change %d.".formatted(
-                        String.join(", ", edited), history.changes().size() + 1));
+                + (edited.isEmpty() ? "" : "\n\nEdited by hand, and in no change yet: " + String.join(", ", edited) + "."
+                        + (plan.changes().isEmpty() ? "" : " If you apply this, that becomes change " + (history.changes().size() + 1) + "."));
     }
 
     private static String few(List<String> titles) {

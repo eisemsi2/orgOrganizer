@@ -165,6 +165,30 @@ class OrgSetupIT {
     }
 
     @Test
+    void aRunThatGoesOnAfterItWasLoadedIsStillTheSameChange() {
+        apply(example);
+        CharterHistory before = history(CharterHistory.EMPTY, example, MONDAY);
+        String half = example.replace("prices, sales forecasts", "prices");
+        CharterHistory first = before.withAssistant(OrgFileReader.read(half).charters(), TUESDAY, List.of("Forecasts: CEO answers"), List.of());
+        applyWith(first, half);
+        String all = half.replace("the web app, accessibility, browser support", "the web app");
+        applyWith(first.withAssistant(OrgFileReader.read(all).charters(), TUESDAY, List.of("Browsers: nobody"), List.of()), all);
+
+        assertThat(rows("select number || ' ' || array_to_string(reasons, '; ') || ' ' || (select count(*) from charter_versions where change_id = c.id) "
+                + "from charter_changes c")).containsExactly("2 Forecasts: CEO answers; Browsers: nobody 2");
+    }
+
+    @Test
+    void whoeverIsErasedInTheFileIsntInTheDatabaseEither() {
+        CharterHistory erased = history(CharterHistory.EMPTY, example, new Run(MONDAY.at(), ""));
+
+        assertThat(setup.preview(example, Optional.of(erased)).text()).contains("change 1 by unknown, first version (5 charters)");
+        applyWith(erased, example);
+
+        assertThat(rows("select number || ' ' || (made_by is null) from charter_changes")).containsExactly("1 true");
+    }
+
+    @Test
     void withoutAChangeThatMadeItAVersionHasNone() {
         apply(example);
         CharterHistory history = history(CharterHistory.EMPTY, example, MONDAY);
@@ -211,7 +235,20 @@ class OrgSetupIT {
                 .endsWith("\n\nThere is no history of changes yet. If you apply this, it begins with the charters as they are now.");
         assertThat(setup.preview(web).text()).doesNotContain("history");
         assertThat(setup.preview(web).code()).as("what is recorded in between doesn't change what is applied").isEqualTo(setup.preview(web, Optional.of(second)).code());
-        assertThat(setup.preview(example, Optional.of(CharterHistory.EMPTY)).text()).as("nothing to apply").doesNotContain("history of changes");
+    }
+
+    @Test
+    void whatIsLoadedAlreadyCanStillGoIntoTheHistory() {
+        apply(example);
+
+        OrgSetup.Preview none = setup.preview(example, Optional.of(CharterHistory.EMPTY));
+        assertThat(none.text()).startsWith("Nothing to change").endsWith("\n\nThere is no history of changes yet.");
+        assertThat(none.editedByHand()).isTrue();
+        assertThat(none.code()).isEmpty();
+        CharterHistory older = history(CharterHistory.EMPTY, example.replace("prices, sales forecasts", "prices"), MONDAY);
+        assertThat(setup.preview(example, Optional.of(older)).text()).endsWith("\n\nEdited by hand, and in no change yet: VP Sales.");
+        assertThat(setup.preview(example, Optional.of(history(CharterHistory.EMPTY, example, MONDAY))).text()).endsWith("what the file says.");
+        assertThat(setup.preview(example).editedByHand()).isFalse();
     }
 
     @Test

@@ -122,7 +122,7 @@ Most guarantees are **structural**: the database refuses invalid states regardle
 |---|---|
 | A stored version never changes, except its search index (`embedding`, `embedding_model`) | `charter_versions_immutable` trigger |
 | A version is deleted only together with its node, when a private graph is purged | The same trigger, and `charter_versions_no_truncate` |
-| A change never changes; only its author's name can be emptied, because a person can ask for that | `charter_changes_immutable` trigger |
+| A change never changes. Its author's name can be emptied, because a person can ask for that, and a run that goes on adds reasons | `charter_changes_immutable` trigger |
 | A version comes from a change of its own graph (FR-D2) | `charter_versions_same_graph` trigger |
 | The same change is stored once; a history that was started anew has another change 1 | `unique (graph_id, number, made_at)` |
 
@@ -246,5 +246,5 @@ sequenceDiagram
 - **Feedback** (thumbs up/down, corrections) and **shadow-mode agreement metrics**.
 - **Policies** table (limits, SLAs, label rules with tenant → subtree → node inheritance).
 - **Audit log partitioning** (monthly) and a retention path that doesn't violate append-only, e.g. dropping whole old partitions.
-- **GDPR erasure** procedure (anonymize users, purge their private data).
+- **GDPR erasure** procedure (anonymize users, purge their private data; what a stored charter says about a person is Q21 in the [open questions](../docs/open-questions.md)).
 - Charter JSON Schema (validated in the app; stored in `charter_versions.spec`).

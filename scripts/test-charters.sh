@@ -18,6 +18,7 @@ if [ "$3" = org ]; then   # java -jar app.jar org --history <size> preview | app
   case "$1 $file" in
     *broken*) echo "Nothing was changed."; exit 1 ;;
     *same*) echo "Nothing to change" ;;
+    *late*) echo "Nothing to change"; echo "Edited: yes" ;;
     preview*) echo "what changes"; echo "Code: c1"; case "$lines" in *edits*) ;; *) echo "Edited: yes" ;; esac ;;
     apply*) echo "Applied it." ;;
   esac
@@ -88,7 +89,8 @@ for to; do :; done
 case "${FULL:-} $to" in "yes "*.new) printf '{"ha' > "$to"; echo "No space left on device" >&2; exit 1 ;; esac
 exec /bin/cp "$@"
 J
-chmod +x "$work/bin/cp"
+printf '#!/bin/sh\necho "$@" >> "$CALLS"\nexit 1\n' > "$work/bin/docker"
+chmod +x "$work/bin/cp" "$work/bin/docker"
 chmod +x "$work/bin/java"
 # Only this name counts, not the one of the computer it runs on
 export GIT_CONFIG_GLOBAL="$work/gitconfig" GIT_CONFIG_NOSYSTEM=1
@@ -479,6 +481,7 @@ echo complete > "$work/crew.yml"; rm -f "$lines"
 code=0; printf 'Maya\ny\n' | ./deploy/charters.sh "$work/crew.yml" restore 1 > /dev/null 2>&1 || code=$?
 is "each file has its own history" "0 yes no" "$code $([ -e "$work/crew.history.jsonl" ] && echo yes) $([ -e "$lines" ] && echo yes || echo no)"
 
+export ORGASK_DB_URL=jdbc:postgresql://nowhere/orgask
 # org <what the file says> <what the person types> [the history]
 org() {
   rm -rf "$work/setup"; mkdir "$work/setup"
@@ -515,6 +518,15 @@ org new 'y\n'
 is "a history begins with what is loaded" '{"edits":"\n"}' "$(cat "$kept")"
 org same ''
 is "with nothing to change it doesn't ask" "Nothing to change 0 no" "$shown $code $([ -e "$kept" ] && echo yes || echo no)"
+org late '\n'
+is "what is loaded already goes into the history, without loading it again" 'org preview []
+edits {"edits":"\n"} 0' "$calls $(cat "$kept") $code"
+says "it asks first" "Keep the charters as they are now in $kept? [Y/n]"
+org late 'n\n'
+is "or not" "org preview [] no" "$calls $([ -e "$kept" ] && echo yes || echo no)"
+org late ''
+is "nobody there is no yes" "org preview [] no" "$calls $([ -e "$kept" ] && echo yes || echo no)"
+(unset ORGASK_DB_URL; org new 'y\n'; is "without a database of its own, a jar isn't used, but Docker" 'compose exec -T orgask java -jar app.jar org --history 0 preview' "$(cat "$CALLS" 2>/dev/null)"; exit "$failed") || failed=1
 org broken 'y\n'
 is "a file with mistakes stops" "Nothing was changed. 1" "$shown $code"
 if [ "$(id -u)" != 0 ]; then   # root can write everywhere
