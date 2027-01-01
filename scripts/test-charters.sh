@@ -75,8 +75,8 @@ case "$command" in
            fi
            echo "a review"
            [ -z "${MEASURED:-}" ] || printf 'History: %s\nHistory: {"review":"\\n"}\n' "$lines"
-           [ -z "${STOPS:-}" ] || { echo "no network"; exit 1; }
            [ -z "${WORSE:-}" ] || echo "Back: 4"
+           [ -z "${STOPS:-}" ] || { echo "no network"; exit 1; }
            if [ -n "${DECIDE:-}" ]; then
              printf 'Decide: Who answers *refunds*?\nDecide:   1  Sales \\n team\nOthers: IT desk\tLab\nChoose: Sales \\n team\tSupport\n'
              printf 'Decide: Who answers news?\nOthers: \nChoose: A\tB\nDecide: 3 more.\nState: STATE\n'
@@ -445,7 +445,15 @@ is "it comes last but one, after everything that was decided" "Your edits by han
   ./deploy/charters.sh $file restore 4
 
 Load the new file with ./deploy/org.sh $file" "$(printf '%s\n' "$shown" | tail -4)"
+touch "$FAIL"
+run complete 'y\nMaya\n\n\nn\n'
+is "also if it stops after the decisions" "  ./deploy/charters.sh $file restore 4 1" "$(printf '%s\n' "$shown" | tail -1) $code"
+rm -f "$FAIL"
 unset CODE DECIDE
+STOPS=yes; export STOPS
+run complete 'y\nMaya\n'
+is "also if it stops before them" "  ./deploy/charters.sh $file restore 4 1" "$(printf '%s\n' "$shown" | tail -1) $code"
+unset STOPS
 run complete 'y\nMaya\n'
 is "also if nothing else has changed" "  ./deploy/charters.sh $file restore 4" "$(printf '%s\n' "$shown" | tail -1)"
 unset WORSE

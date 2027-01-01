@@ -39,6 +39,9 @@ public final class EditsText {
             text.append("   Not checked:\n");
             edits.notChecked().forEach(missing -> text.append("     ").append(missing).append('\n'));
         }
+        if (!edits.complete() && !edits.settled()) {
+            text.append("   Part of this test is missing, so the next run does it again.\n");
+        }
         return text.toString();
     }
 

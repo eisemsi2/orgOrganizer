@@ -113,13 +113,22 @@ public record CharterHistory(List<CharterChange> changes) {
         return new CharterHistory(changes.subList(0, changes.size() - 1)).and(changes.getLast().and(review));
     }
 
-    /** @return empty if there is none, or nothing to compare it with */
+    /**
+     * A charter that somebody took out, so that a new one gets written, isn't compared with the new one: before that run nobody could say
+     * that the old one would go to the model.
+     *
+     * @return empty if there is none, or nothing to compare it with
+     */
     public Optional<Untested> untested() {
         int since = changes.size();
         int newest = 0;
         for (int number = changes.size(); number > 1; number--) {
             CharterChange change = changes.get(number - 1);
-            if (change.how() == How.HAND && change.tests().stream().noneMatch(tests -> tests.verdict().isPresent())) {
+            boolean byHand = change.how() == How.HAND;
+            if (byHand && change.tests().stream().anyMatch(tests -> tests.verdict().isPresent())) {
+                break;   // tested, together with the edits before it
+            }
+            if (byHand) {
                 since = number - 1;
                 newest = Math.max(newest, number);
             } else if (!onlyFirstCharters(number)) {
@@ -128,6 +137,11 @@ public record CharterHistory(List<CharterChange> changes) {
         }
         Map<String, Charter> now = latest();
         Map<String, Charter> before = after(since);
+        changes.subList(since, changes.size()).forEach(change -> change.charters().forEach((title, charter) -> {
+            if (charter.isEmpty()) {
+                before.remove(title);
+            }
+        }));
         before.entrySet().removeIf(then -> !hasCharter(then.getValue()) || !now.containsKey(then.getKey()) || now.get(then.getKey()).equals(then.getValue()));
         return before.isEmpty() ? Optional.empty() : Optional.of(new Untested(since, newest, before));
     }

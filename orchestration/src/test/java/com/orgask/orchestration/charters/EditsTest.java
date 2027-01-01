@@ -218,6 +218,61 @@ class EditsTest {
     }
 
     @Test
+    void factsThatDoNotMoveAlongWithATopicAreMissed() {
+        answeredBy.putAll(Map.of("Support", BindingKind.AGENT, "Billing", BindingKind.AGENT));
+        before.put("Support", new Charter("returns, refunds, machines", Optional.empty(), Optional.of("refunds take a week")));
+        now.put("Support", new Charter("returns, machines", Optional.empty(), Optional.of("machines last long")));
+        before.put("Billing", answers("invoices"));
+
+        Comparison comparison = test().comparison();
+
+        assertThat(comparison.scores()).filteredOn(score -> score.question().matches("Old . about refunds\\?")).isNotEmpty().allSatisfy(score -> {
+            assertThat(score.owner()).isEqualTo("Billing");
+            assertThat(score.answered()).as("Support had the answer, and Billing doesn't").contains(new Pair(1, 0));
+        });
+        assertThat(comparison.gone()).anyMatch(question -> question.contains("about refunds?"));
+        assertThat(comparison.verdict()).isEqualTo(Verdict.WORSE);
+    }
+
+    @Test
+    void factsAreMissedAlsoIfOnlyTheOldCharterWasEdited() {
+        answeredBy.putAll(Map.of("Support", BindingKind.AGENT, "Billing", BindingKind.AGENT));
+        before.put("Support", new Charter("returns, refunds, machines", Optional.empty(), Optional.of("refunds take a week")));
+        now.put("Support", new Charter("returns, machines", Optional.empty(), Optional.of("machines last long")));
+
+        assertThat(test().comparison().gone()).anyMatch(question -> question.contains("about refunds?"));
+
+        tested.clear();
+        now.put("Billing", new Charter("invoices, refunds", Optional.empty(), Optional.of("refunds take a week")));
+        assertThat(test().comparison().gone()).as("Billing knows it").isEmpty();
+    }
+
+    @Test
+    void ifNobodyCanSayWhoseAQuestionIsNowItIsNotLost() {
+        before.put("Support", answers("returns, refunds, machines"));
+        before.put("Billing", answers("invoices"));
+        fails = request -> request.output().name().equals("names_topic");
+
+        Edits edits = test();
+
+        assertThat(edits.comparison().scores()).extracting(Score::question).noneMatch(question -> question.startsWith("Old 1 about refunds"));
+        assertThat(edits.comparison().verdict()).isEqualTo(Verdict.CANNOT_TELL);
+        assertThat(edits.settled()).as("the next run tests it again").isFalse();
+    }
+
+    @Test
+    void whatIsMissingCountsAlsoIfTheReviewMissedTheSame() {
+        before.put("Support", answers("returns, refunds, machines"));
+        int reviewing = reviewed().used().calls();
+
+        review().suggest(before, steps::add, reviews::add, tested::add, reviewing - 1);
+
+        assertThat(reviews.getLast().notChecked()).singleElement().satisfies(missing -> assertThat(missing).startsWith("Stopped at the limit"));
+        assertThat(tested.getLast().notChecked()).isEmpty();
+        assertThat(tested.getLast().complete()).isFalse();
+    }
+
+    @Test
     void whatTheEditedPositionGotBeforeIsNotClaimedByAnybodyElse() {
         before.put("Support", answers("returns, machines"));
         now.put("Support", answers("returns, machines, vouchers"));
@@ -404,6 +459,7 @@ class EditsTest {
 
         assertThat(edits.comparison().verdict()).isEqualTo(Verdict.CANNOT_TELL);
         assertThat(edits.notChecked()).singleElement().satisfies(missing -> assertThat(missing).startsWith("Some questions about your edits: "));
+        assertThat(edits.complete()).isFalse();
         assertThat(reviews.getFirst().notChecked()).isEmpty();
     }
 
@@ -411,7 +467,7 @@ class EditsTest {
     void halfOfTheQuestionsAreNotEnoughToCallItBetter() {
         before.put("Support", answers("returns, refunds, machines"));
         before.put("Billing", answers("invoices"));
-        assertThat(test().comparison().verdict()).isEqualTo(Verdict.BETTER);
+        assertThat(test()).satisfies(edits -> assertThat(edits.complete()).isTrue()).satisfies(edits -> assertThat(edits.comparison().verdict()).isEqualTo(Verdict.BETTER));
         tested.clear();
         fails = request -> request.output().name().equals("edit_questions") && request.input().contains(">returns, refunds, machines</position>");
 

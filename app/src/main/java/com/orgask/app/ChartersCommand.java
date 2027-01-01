@@ -353,9 +353,12 @@ final class ChartersCommand {
                 out.println("\n" + EditsText.of(edits, since));
                 edited.set(edits);
             });
-        } finally {   // what was measured is kept, even if the rest fails
+        } finally {   // what was measured is kept, even if the rest fails, and so the next run doesn't warn again
+            if (edited.get() != null && edited.get().comparison().verdict() == Verdict.WORSE) {
+                out.println("Back: " + since);
+            }
             if (reviewed.get() != null) {
-                recorder.ifPresent(some -> some.measured(yaml, Measured.of(reviewed.get(), routing), Optional.ofNullable(edited.get()).filter(Edits::tested)
+                recorder.ifPresent(some -> some.measured(yaml, Measured.of(reviewed.get(), routing), Optional.ofNullable(edited.get()).filter(Edits::settled)
                         .map(edits -> Measured.of(Tests.editsSince(since), edits.comparison(), routing)), out));
             }
         }
@@ -364,9 +367,6 @@ final class ChartersCommand {
             case Undecided open -> decisions(open, out);
         }
         missing.forEach(one -> out.println("Ask: " + one.title() + "\t" + one.question()));
-        if (edited.get() != null && edited.get().comparison().verdict() == Verdict.WORSE) {
-            out.println("Back: " + since);
-        }
     }
 
     /** The words after "Decide: " are for the person, everything else is for the script that asks them. */

@@ -271,11 +271,15 @@ choose() {
   done
 }
 
+way_back() {   # to before your edits by hand, if they made something worse
+  [ -z "$back" ] || printf '\nYour edits by hand made something worse. To bring back the charters from before them:\n  %s %s restore %s\n' "$0" "$file" "$back"
+}
+
 suggest
-[ "$failed" = 0 ] || exit 1
+back="$(sed -n 's/^Back: //p' "$result")"
+[ "$failed" = 0 ] || { way_back; exit 1; }
 asks="$(sed -n 's/^Ask: //p' "$result")"
 state="$(sed -n 's/^State: //p' "$result")"
-back="$(sed -n 's/^Back: //p' "$result")"   # to before your edits by hand, if they made something worse
 if [ -n "$state" ]; then
   printf '\nOnly you can decide this. Type a number, the title of another position, or just press Enter to leave it as it is.\n'
   sed -n -e '/^Decide: /p' -e '/^Others: /p' -e '/^Choose: /p' "$result" > "$seen"
@@ -293,7 +297,7 @@ if [ -n "$state" ]; then
   while [ "$failed" = 1 ]; do
     printf '\nTry again with the same decisions? [Y/n] '
     read -r answer || answer=n
-    case "$answer" in ""|y|Y|yes) echo ;; *) exit 1 ;; esac
+    case "$answer" in ""|y|Y|yes) echo ;; *) way_back; exit 1 ;; esac
     suggest "$state" "$@"
   done
 fi
@@ -331,7 +335,7 @@ LIST
     [ -n "$wrote" ] || echo "No answer was written down."
   fi
 fi
-[ -z "$back" ] || printf '\nYour edits by hand made something worse. To bring back the charters from before them:\n  %s %s restore %s\n' "$0" "$file" "$back"
+way_back
 load="Load"
 [ -z "${unknown:-}" ] || load="Add the missing addresses, then load"
 [ -z "$changed" ] || printf '\n%s the new file with ./deploy/org.sh %s\n' "$load" "$file"

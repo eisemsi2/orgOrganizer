@@ -168,6 +168,26 @@ class CharterHistoryTest {
     }
 
     @Test
+    void aResultAlsoCoversTheEditsBeforeANewPosition() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Lab", "tests"), MONDAY).withEdits(charters("Lab", "repairs"), TUESDAY)
+                .withEdits(charters("Lab", "repairs", "Desk", "visitors"), TUESDAY);
+
+        assertThat(history.untested()).contains(new CharterHistory.Untested(1, 3, charters("Lab", "tests")));
+        assertThat(history.withComparison(3, HAND_EDIT).untested()).as("they were tested together").isEmpty();
+    }
+
+    /** You take it out so that a new one gets written. When you say yes to the test, nobody can tell you that the old one would be sent. */
+    @Test
+    void aCharterThatWasTakenOutIsNotComparedWithTheNewOne() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Support", "ring Ida", "Lab", "tests"), MONDAY)
+                .withEdits(charters("Lab", "repairs"), TUESDAY);
+        CharterHistory.Untested lab = new CharterHistory.Untested(1, 2, charters("Lab", "tests"));
+        assertThat(history.untested()).contains(lab);
+
+        assertThat(history.withAssistant(charters("Support", "returns", "Lab", "repairs"), TUESDAY, List.of("first charters"), List.of()).untested()).contains(lab);
+    }
+
+    @Test
     void afterGoingBackOnlyNewEditsAreUntested() {
         CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Lab", "tests"), MONDAY).withEdits(charters("Lab", "repairs"), TUESDAY);
 

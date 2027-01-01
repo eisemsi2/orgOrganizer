@@ -27,13 +27,24 @@ final class BeforeAfter {
     /**
      * One question before and after a change.
      *
-     * @param topic   whether it was written for what the change is about
-     * @param answers whether the owner's charter has the answer, asked again and again: before and after
+     * @param topic         whether it was written for what the change is about
+     * @param answered      whose charter had to have the answer before the change
+     * @param answersBefore whether that charter has it, asked again and again
+     * @param answersAfter  the same for the charter of whoever should get it after the change
      */
-    record Case(Asked before, Asked after, boolean topic, List<Boolean> answersBefore, List<Boolean> answersAfter) {
+    record Case(Asked before, Asked after, boolean topic, Position answered, List<Boolean> answersBefore, List<Boolean> answersAfter) {
 
         Case(Asked before, Asked after, boolean topic) {
-            this(before, after, topic, new ArrayList<>(), new ArrayList<>());
+            this(before, after, topic, before.owner(), new ArrayList<>(), new ArrayList<>());
+        }
+
+        /**
+         * The same question for another owner, before and after. If an agent answered it until now, its facts have to be there for the new
+         * owner, too.
+         */
+        Case now(Position ownerBefore, Position ownerAfter) {
+            return new Case(new Asked(before.question(), ownerBefore, before.byRun()), new Asked(after.question(), ownerAfter, after.byRun()), topic,
+                    answered.answersFromCharter() ? answered : ownerBefore, new ArrayList<>(), new ArrayList<>());
         }
 
         /** Whether it reaches its position, or only that one, less often than before. */
@@ -126,11 +137,13 @@ final class BeforeAfter {
         List<Check> checks = new ArrayList<>();
         for (Test test : tests) {
             for (Case one : test.cases()) {
-                Position before = one.before().owner();
-                if (before.answersFromCharter() && test.changed().contains(before.title())
+                Position before = one.answered();
+                Position after = test.after().position(one.after().owner().title());
+                if (before.answersFromCharter() && after.answersFromCharter()
+                        && (test.changed().contains(before.title()) || test.changed().contains(after.title()))
                         && (first || one.score(test.before()).answered().filter(Comparison::looksLost).isPresent())) {
                     for (int i = 0; i < times; i++) {
-                        checks.add(new Check(one, test.after().position(before.title()), one.answersAfter()));
+                        checks.add(new Check(one, after, one.answersAfter()));
                         if (first) {
                             checks.add(new Check(one, before, one.answersBefore()));
                         }

@@ -68,6 +68,7 @@ class ChartersCommandTest {
     private LlmException failure;
     /** The model fails when it gets a request with this name. */
     private String failFor = "";
+    private String unusable = "";
     private boolean noQuestions;
     private String printed;
     private String messages;
@@ -631,6 +632,45 @@ class ChartersCommandTest {
     }
 
     @Test
+    void anEditWhoseTestIsIncompleteIsTestedTheNextTime() {
+        recorded("", WITH_COSTS, "edits");
+        unusable = "edit_questions";
+
+        assertThat(recorded(printed, FILE, "suggest")).isZero();
+
+        assertThat(printed).contains("   CAN'T TELL: ", "   Part of this test is missing, so the next run does it again.");
+        assertThat(changes(marked()).getLast().tests()).extracting(Tests::about).containsExactly("review");
+        unusable = "";
+        assertThat(recorded(marked(), FILE, "suggest")).isZero();
+        assertThat(changes(marked()).getLast().tests()).extracting(Tests::about).containsExactly("review", "edits by hand since change 1");
+    }
+
+    @Test
+    void theWayBackIsThereEvenIfItStopsLater() {
+        recorded("", WITH_COSTS, "edits");
+        failFor = "charter_suggestions";
+
+        assertThat(recorded(printed, FILE, "suggest")).isEqualTo(1);
+
+        assertThat(printed.lines()).contains("Back: 1");
+        assertThat(changes(marked()).getLast().tests()).extracting(Tests::about).as("so the next run doesn't say it").contains("edits by hand since change 1");
+    }
+
+    @Test
+    void aCharterThatYouTookOutNeverGoesToTheModel() {
+        String support = FILE.substring(FILE.indexOf("      answers: refunds"));
+        recorded("", FILE, "edits");
+        recorded(printed, FILE.replace(support, ""), "estimate");
+        assertThat(printed).contains("1 position has no charter yet").doesNotContain("You edited");
+
+        recorded("", FILE, "edits");
+        assertThat(recorded(printed, FILE.replace(support, ""), "draft", base64("returns"))).isZero();
+        assertThat(recorded(history(), file(), "suggest")).isZero();
+
+        assertThat(requests).isNotEmpty().noneMatch(request -> request.input().contains("14 days"));
+    }
+
+    @Test
     void anEditThatNoQuestionCouldTestStaysUntested() {
         recorded("", WITH_COSTS, "edits");
         noQuestions = true;
@@ -901,6 +941,9 @@ class ChartersCommandTest {
             }
             if (request.output().name().equals(failFor)) {
                 throw new LlmException(LlmException.Kind.PERMANENT, "HTTP 401");
+            }
+            if (request.output().name().equals(unusable)) {
+                throw new LlmException(LlmException.Kind.INVALID_OUTPUT, "no JSON");
             }
             return new LlmResult(switch (request.output().name()) {
                 case "test_questions" -> Map.of("questions", noQuestions ? List.of() : List.of(

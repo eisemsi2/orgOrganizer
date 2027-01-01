@@ -29,7 +29,8 @@ took another way. That says nothing about parking.
 
 **5. A question from an old charter belongs to whoever the charters name now.** Say refunds move from Support to Billing. A question about refunds that now goes to
 Billing isn't lost. It counts for Billing, before and after, and is shown as "Now goes to Billing, as the charters say". The model decides whether
-Billing's charter names it, by two of three answers. A question that nobody's charter names any more stays with the old position, and so it counts as lost.
+Billing's charter names it, by two of three answers. If it can't say, the question is left out. If both are agents, Billing's charter needs the answer that
+Support's had. Otherwise the facts got lost on the way, and that is worse. A question that nobody's charter names any more stays with the old position, and so it counts as lost.
 So does one that gets stuck with a manager above: a manager's charter names what those below answer.
 
 **6. What another charter claims as well doesn't make your edit better.** Say you give refunds to Support, and Billing still has them. Of course more of those
@@ -39,13 +40,15 @@ questions reach Support now. But you've made an overlap. It says "Billing answer
 nobody else*. And it's better if an agent's charter has answers that it didn't have before, because facts are what people often add by hand.
 
 **8. It warns, and you decide.** It names what got worse and prints the command that brings the old charters back. It never changes anything by itself.
-Perhaps you meant it: the bakery takes no more orders.
+Perhaps you meant it: the bakery takes no more orders. Each edit is tested once, and the warning comes once, even if the run stops right after it.
+If a part of the test is missing, for example because the model gave no usable answer, only "worse" is kept. Otherwise the next run tests the edit again.
 
 **9. The old charters of the edited positions go to your model provider for this.** Until now they never did. It says so before you say yes. If one of them has
 something that the provider must not see, erase it first ([ADR-0036](0036-erasing-what-a-charter-says.md)). What was erased is never sent, and such a position isn't compared.
 
 **10. Not compared:**
 - a position without a charter before, such as a new or a renamed one. There is nothing to compare with. The review covers it.
+- a position whose charter you took out, so that the assistant writes a new one. When you say yes, there is no charter that it could name, so the old one isn't sent.
 - the top: it asks, so its charter decides nothing.
 - the org itself: who reports to whom, who answers, and where an agent answers. Both sides use the file as it is now, so only charters make a difference.
 

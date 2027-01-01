@@ -36,6 +36,7 @@ final class EditTrial {
     Edits run(Collection<Asked> reviewed, Consumer<String> progress) {
         progress.accept("Testing what you edited by hand: " + String.join(", ", edited));
         List<String> missingBefore = work.notChecked();
+        int unansweredBefore = work.unanswered();
         List<Case> cases = new ArrayList<>();
         Set<String> taken = new HashSet<>();
         for (Asked one : reviewed) {   // where nobody reads an edited charter, this costs nothing: the calls are the same
@@ -52,7 +53,8 @@ final class EditTrial {
             contested.addAll(whatOthersClaimToo(cases, fromOldCharters));
             moved.addAll(whoseTheyAreNow(cases, fromOldCharters));
         }).getFirst();
-        return new Edits(edited, comparison, List.copyOf(moved), List.copyOf(contested), work.notChecked().stream().filter(missing -> !missingBefore.contains(missing)).toList());
+        boolean complete = work.unanswered() == unansweredBefore;
+        return new Edits(edited, complete ? comparison : comparison.unfinished(), List.copyOf(moved), List.copyOf(contested), work.notChecked().stream().filter(missing -> !missingBefore.contains(missing)).toList(), complete);
     }
 
     /**
@@ -130,21 +132,19 @@ final class EditTrial {
 
     /**
      * A question from an old charter belongs to whoever the charters name now: if refunds are Billing's now, a question about refunds
-     * that Support used to get isn't lost.
+     * that Support used to get isn't lost. If the model can't say whose it is, it's left out: nobody knows whether it's lost.
      */
     private List<Edits.Moved> whoseTheyAreNow(List<Case> cases, Set<String> fromOldCharters) {
         List<Case> elsewhere = cases.stream().filter(one -> fromOldCharters.contains(one.after().question()) && !others(one.after()).isEmpty()).toList();
-        List<Optional<String>> owners = work.all(elsewhere, one -> work.attempt("Whether some questions belong to another position now",
-                () -> others(one.after()).stream().filter(title -> names(title, one.after().question())).findFirst())
-                .flatMap(owner -> owner));
+        List<Optional<Optional<String>>> owners = work.all(elsewhere, one -> work.attempt("Whether some questions belong to another position now",
+                () -> others(one.after()).stream().filter(title -> names(title, one.after().question())).findFirst()));
         List<Edits.Moved> moved = new ArrayList<>();
         for (int i = 0; i < elsewhere.size(); i++) {
             Case one = elsewhere.get(i);
-            owners.get(i).ifPresent(owner -> {
-                cases.set(cases.indexOf(one), new Case(new Asked(one.before().question(), before.position(owner), one.before().byRun()),
-                        new Asked(one.after().question(), now.position(owner), one.after().byRun()), one.topic()));
+            owners.get(i).ifPresentOrElse(known -> known.ifPresent(owner -> {
+                cases.set(cases.indexOf(one), one.now(before.position(owner), now.position(owner)));
                 moved.add(new Edits.Moved(one.after().question(), owner));
-            });
+            }), () -> cases.remove(one));
         }
         return moved;
     }
