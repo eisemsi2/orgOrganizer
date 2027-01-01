@@ -19,7 +19,7 @@ class EditsTextTest {
     void aBetterEditWithWhatMovedAlong() {
         Edits edits = new Edits(List.of("Support", "Billing"), new Comparison(Verdict.BETTER, List.of(score("a", true, NOW, NOW, Optional.empty()),
                 score("b", true, ALWAYS, NOW, Optional.of(NOW)), score("c", false, ALWAYS, ALWAYS, Optional.empty())), List.of(), List.of(), List.of()),
-                List.of(new Moved("a", "Billing"), new Moved("x", "Desk"), new Moved("b", "Billing")), List.of());
+                List.of(new Moved("a", "Billing"), new Moved("x", "Desk"), new Moved("b", "Billing")), List.of(new Moved("c", "Sales")), List.of());
 
         assertThat(EditsText.of(edits, 4)).isEqualTo("""
                 Your edits by hand since change 4: Support and Billing
@@ -33,13 +33,15 @@ class EditsTextTest {
                        "b"
                      Now goes to Desk, as the charters say:
                        "x"
+                     Sales answers this as well, by its charter:
+                       "c"
                 """);
     }
 
     @Test
     void aWorseEditNamesTheQuestionsAndLeavesTheDecisionToYou() {
         Edits edits = new Edits(List.of("Support"), new Comparison(Verdict.WORSE, List.of(score("a", true, NO_MORE, NO_MORE, Optional.empty())),
-                List.of("a"), List.of(), List.of()), List.of(), List.of("Some questions about your edits: no JSON"));
+                List.of("a"), List.of(), List.of()), List.of(), List.of(), List.of("Some questions about your edits: no JSON"));
 
         assertThat(EditsText.of(edits, 1)).isEqualTo("""
                 Your edits by hand since change 1: Support
@@ -58,14 +60,14 @@ class EditsTextTest {
     @Test
     void theSameInOtherWords() {
         Edits edits = new Edits(List.of("Support"), new Comparison(Verdict.CANNOT_TELL, List.of(score("a", false, ALWAYS, ALWAYS, Optional.empty())),
-                List.of(), List.of(), List.of()), List.of(), List.of());
+                List.of(), List.of(), List.of()), List.of(), List.of(), List.of());
 
         assertThat(EditsText.of(edits, 1)).contains("   CAN'T TELL: 1 test question, none of them about what you edited. With");
     }
 
     @Test
     void withoutQuestionsThereIsNoVerdict() {
-        Edits edits = new Edits(List.of("Support"), new Comparison(Verdict.CANNOT_TELL, List.of(), List.of(), List.of(), List.of()), List.of(),
+        Edits edits = new Edits(List.of("Support"), new Comparison(Verdict.CANNOT_TELL, List.of(), List.of(), List.of(), List.of()), List.of(), List.of(),
                 List.of("Stopped at the limit of 3 calls."));
 
         assertThat(EditsText.of(edits, 1)).isEqualTo("""

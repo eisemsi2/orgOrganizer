@@ -3,6 +3,7 @@ package com.orgask.orchestration.charters;
 import com.orgask.orchestration.charters.Edits.Moved;
 import java.util.List;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /** {@link Edits} in words for the person who made them. */
 public final class EditsText {
@@ -22,8 +23,7 @@ public final class EditsText {
                     .append(line(scores.stream().filter(score -> score.answered().isPresent()).toList(), score -> score.answered().orElseThrow(),
                             "of those for agents have their answer in the charter"))
                     .append(SuggestionText.gotWorse(comparison));
-            edits.moved().stream().map(Moved::to).distinct().forEach(title -> text.append("     Now goes to %s, as the charters say:\n".formatted(title))
-                    .append(SuggestionText.quoted(edits.moved().stream().filter(moved -> moved.to().equals(title)).map(Moved::question).toList())));
+            text.append(byPosition(edits.moved(), "Now goes to %s, as the charters say:")).append(byPosition(edits.contested(), "%s answers this as well, by its charter:"));
             if (comparison.verdict() == Verdict.WORSE) {
                 text.append("   If you wanted that, leave it as it is.\n");
             }
@@ -35,6 +35,11 @@ public final class EditsText {
             edits.notChecked().forEach(missing -> text.append("     ").append(missing).append('\n'));
         }
         return text.toString();
+    }
+
+    private static String byPosition(List<Moved> questions, String headline) {
+        return questions.stream().map(Moved::to).distinct().map(title -> "     " + headline.formatted(title) + "\n"
+                + SuggestionText.quoted(questions.stream().filter(one -> one.to().equals(title)).map(Moved::question).toList())).collect(Collectors.joining());
     }
 
     private static String line(List<Score> scores, Function<Score, Score.Pair> value, String what) {

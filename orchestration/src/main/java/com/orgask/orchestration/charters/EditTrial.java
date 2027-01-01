@@ -11,7 +11,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
-import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * Compares charters that somebody edited by hand with the ones before (ADR-0037). Unlike a suggestion, nobody says what an edit
@@ -51,9 +51,23 @@ final class EditTrial {
         boolean allWritten = write(taken, cases, fromOldCharters);
         work.follow(before, cases.stream().map(Case::before).toList(), 0, RUNS);
         List<Edits.Moved> moved = new ArrayList<>();
-        Comparison comparison = new BeforeAfter(work, true).run(List.of(new BeforeAfter.Test(before, now, Set.copyOf(edited), cases, allWritten)),
-                () -> moved.addAll(whoseTheyAreNow(cases, fromOldCharters))).getFirst();
-        return new Edits(edited, comparison, List.copyOf(moved), work.notChecked().stream().filter(missing -> !missingBefore.contains(missing)).toList());
+        List<Edits.Moved> contested = new ArrayList<>();
+        Comparison comparison = new BeforeAfter(work, true).run(List.of(new BeforeAfter.Test(before, now, Set.copyOf(edited), cases, allWritten)), () -> {
+            cases.removeIf(one -> !involved(one));
+            contested.addAll(whatOthersClaimToo(cases, fromOldCharters));
+            moved.addAll(whoseTheyAreNow(cases, fromOldCharters));
+        }).getFirst();
+        return new Edits(edited, comparison, List.copyOf(moved), List.copyOf(contested), work.notChecked().stream().filter(missing -> !missingBefore.contains(missing)).toList());
+    }
+
+    /**
+     * Every new word in a prompt can send a question that is a close call somewhere else. So it only counts if an edited position is
+     * responsible for it, leads the one that is, or gets it before or after.
+     */
+    private boolean involved(Case one) {
+        String owner = one.before().owner().title();
+        return edited.stream().anyMatch(title -> now.inBranch(owner, title) || Stream.of(one.before(), one.after())
+                .flatMap(asked -> asked.runs().stream()).anyMatch(trip -> trip.seen().contains(title)));
     }
 
     private Case asked(String question, String title, boolean topic) {
@@ -65,10 +79,8 @@ final class EditTrial {
         record Wanted(Position position, Position other, boolean old) {}
         List<Wanted> wanted = new ArrayList<>();
         for (String title : edited) {
-            if (now.position(title) != now.top()) {   // questions start there, so none is meant for it
-                wanted.add(new Wanted(now.position(title), before.position(title), false));
-                wanted.add(new Wanted(before.position(title), now.position(title), true));
-            }
+            wanted.add(new Wanted(now.position(title), before.position(title), false));
+            wanted.add(new Wanted(before.position(title), now.position(title), true));
         }
         List<Optional<List<String>>> written = work.all(wanted, one -> work.attempt("Some questions about your edits",
                 () -> work.reviewer.questionsOnlyIn(one.position(), one.other().charter())));
@@ -86,14 +98,50 @@ final class EditTrial {
     }
 
     /**
+     * If Support takes on refunds but Billing's charter still has them as well, more questions about refunds at Support aren't better. So
+     * such a question only speaks for the edit if no charter of those who got it before names it any more.
+     */
+    private List<Edits.Moved> whatOthersClaimToo(List<Case> cases, Set<String> fromOldCharters) {
+        List<Case> fromElsewhere = cases.stream().filter(one -> one.topic() && !fromOldCharters.contains(one.before().question())
+                && !others(one.before()).isEmpty()).toList();
+        record Found(boolean clear, Optional<String> claims) {}
+        List<Found> found = work.all(fromElsewhere, one -> work.attempt("Whether another position answers some questions as well", () ->
+                others(one.before()).stream().filter(title -> names(title, one.before().question())).findFirst())
+                .map(claims -> new Found(claims.isEmpty(), claims)).orElse(new Found(false, Optional.empty())));
+        List<Edits.Moved> contested = new ArrayList<>();
+        for (int i = 0; i < fromElsewhere.size(); i++) {
+            Case one = fromElsewhere.get(i);
+            if (!found.get(i).clear()) {
+                cases.set(cases.indexOf(one), new Case(one.before(), one.after(), false));
+                found.get(i).claims().ifPresent(title -> contested.add(new Edits.Moved(one.before().question(), title)));
+            }
+        }
+        return contested;
+    }
+
+    /** Two of three, because one wrong answer would be enough to call a question lost that isn't, or the other way round. */
+    private boolean names(String title, String question) {
+        int yes = 0;
+        int no = 0;
+        while (yes < 2 && no < 2) {
+            if (work.reviewer.namesIt(question, now.position(title))) {
+                yes++;
+            } else {
+                no++;
+            }
+        }
+        return yes == 2;
+    }
+
+    /**
      * A question from an old charter belongs to whoever the charters name now: if refunds are Billing's now, a question about refunds
-     * that Support used to get isn't lost. The model has to say that twice, because it hides a loss.
+     * that Support used to get isn't lost.
      */
     private List<Edits.Moved> whoseTheyAreNow(List<Case> cases, Set<String> fromOldCharters) {
-        List<Case> elsewhere = cases.stream().filter(one -> fromOldCharters.contains(one.after().question()) && !others(one).isEmpty()).toList();
+        List<Case> elsewhere = cases.stream().filter(one -> fromOldCharters.contains(one.after().question()) && !others(one.after()).isEmpty()).toList();
         List<Optional<String>> owners = work.all(elsewhere, one -> work.attempt("Whether some questions belong to another position now",
-                () -> others(one).stream().filter(title -> IntStream.range(0, RUNS).allMatch(i -> work.reviewer.belongsToSecond(
-                        one.after().question(), one.after().owner(), now.position(title)))).findFirst()).flatMap(owner -> owner));
+                () -> others(one.after()).stream().filter(title -> names(title, one.after().question())).findFirst())
+                .flatMap(owner -> owner));
         List<Edits.Moved> moved = new ArrayList<>();
         for (int i = 0; i < elsewhere.size(); i++) {
             Case one = elsewhere.get(i);
@@ -107,13 +155,13 @@ final class EditTrial {
     }
 
     /**
-     * Who else gets it now, the one that gets it most often first. Without the managers above: their charters name what those below
+     * Who else gets it, the one that gets it most often first. Without the managers above: their charters name what those below
      * them answer, so with them a question is stuck.
      */
-    private List<String> others(Case one) {
-        String owner = one.after().owner().title();
+    private List<String> others(Asked one) {
+        String owner = one.owner().title();
         Map<String, Integer> times = new TreeMap<>();
-        one.after().runs().forEach(trip -> trip.ends().stream().filter(title -> !now.inBranch(title, owner) && !now.inBranch(owner, title))
+        one.runs().forEach(trip -> trip.ends().stream().filter(title -> !now.inBranch(title, owner) && !now.inBranch(owner, title))
                 .forEach(title -> times.merge(title, 1, Integer::sum)));
         return times.entrySet().stream().sorted(Comparator.comparingInt(entry -> -entry.getValue())).map(Map.Entry::getKey).toList();
     }

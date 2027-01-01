@@ -174,10 +174,9 @@ public final class CharterReview {
                 new TokenUsage(Math.round(calls * tokensInPerCall), (long) calls * TOKENS_OUT, 0)));
     }
 
-    /** Positions that had another charter, in the order of the org. Nobody reads the charter of one that no question reaches. */
+    /** Those that had another charter, in the order of the org. */
     private List<String> comparable(Map<String, Charter> before) {
-        return chart.all().stream().filter(position -> chart.reachable(position.title()))
-                .filter(position -> before.containsKey(position.title()) && !before.get(position.title()).equals(position.charter()))
+        return tested.stream().filter(position -> before.containsKey(position.title()) && !before.get(position.title()).equals(position.charter()))
                 .map(Position::title).toList();
     }
 

@@ -7,9 +7,10 @@ import java.util.List;
  *
  * @param titles     the edited positions, in the order of the org
  * @param moved      questions from an old charter that go to another position now, as the charters say; they count for that one
+ * @param contested  questions about what was added that another charter still claims as well; they don't speak for the edit
  * @param notChecked what is missing from the test, in words
  */
-public record Edits(List<String> titles, Comparison comparison, List<Moved> moved, List<String> notChecked) {
+public record Edits(List<String> titles, Comparison comparison, List<Moved> moved, List<Moved> contested, List<String> notChecked) {
 
     public boolean tested() {
         return !comparison.scores().isEmpty();
