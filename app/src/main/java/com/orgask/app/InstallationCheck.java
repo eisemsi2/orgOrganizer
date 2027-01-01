@@ -10,6 +10,7 @@ import com.orgask.persistence.TenantTransactions;
 import java.net.URI;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import javax.sql.DataSource;
@@ -29,7 +30,7 @@ final class InstallationCheck {
     static final String MODEL = "Model";
     static final String SLACK = "Slack";
     static final String PEOPLE = "People";
-    /** OrgAsk tells SpiceDB about a change every two seconds. */
+    /** For what may be true only just now: OrgAsk tells SpiceDB about a change every two seconds. */
     private static final Duration A_MOMENT = Duration.ofSeconds(3);
 
     record Company(TenantId id, String name, int positions) {}
@@ -52,9 +53,14 @@ final class InstallationCheck {
         if (stopped) {
             tell.accept(Finding.wrong("OrgAsk", "isn't running, or isn't ready yet", "docker compose up -d --wait. If that doesn't help, docker compose logs orgask says why"));
         }
+        List<Company> companies = new ArrayList<>();
         boolean[] ready = {false};
-        carefully(DATABASE, () -> ready[0] = database());
-        List<Company> companies = ready[0] ? companies() : List.of();
+        carefully(DATABASE, () -> {
+            if (database()) {
+                companies.addAll(companies());
+                ready[0] = true;
+            }
+        });
         carefully(PERMISSIONS, () -> permissions(companies));
         carefully(QUESTIONS, () -> questions(stopped));
         carefully(ORG, () -> org(ready[0], companies));
@@ -175,6 +181,11 @@ final class InstallationCheck {
     private void questions(boolean stopped) {
         TemporalProperties temporal = settings.getBean(TemporalProperties.class);
         WorkflowServer.State state = outside.questions().apply(temporal.target(), temporal.namespace());
+        // For some seconds after its start, Temporal is there but can't answer yet.
+        for (int again = 0; again < 2 && (state == WorkflowServer.State.UNREACHABLE || state == WorkflowServer.State.NOBODY_WORKS && !stopped); again++) {
+            outside.pause().accept(A_MOMENT);
+            state = outside.questions().apply(temporal.target(), temporal.namespace());
+        }
         if (stopped && (state == WorkflowServer.State.WORKING || state == WorkflowServer.State.NOBODY_WORKS)) {   // Temporal remembers it for a while
             tell.accept(Finding.ok(QUESTIONS, "Temporal keeps them until OrgAsk is running"));
             return;

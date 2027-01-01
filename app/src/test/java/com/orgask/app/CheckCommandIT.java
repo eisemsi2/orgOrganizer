@@ -203,6 +203,25 @@ class CheckCommandIT {
     }
 
     @Test
+    void temporalGetsAMomentAfterItsStart() {
+        load(ACME);
+        for (WorkflowServer.State atFirst : List.of(WorkflowServer.State.UNREACHABLE, WorkflowServer.State.NOBODY_WORKS)) {
+            questions = atFirst;
+            onPause = () -> questions = WorkflowServer.State.WORKING;
+            assertThat(check()).as(atFirst.name()).isZero();
+        }
+        List<String> pauses = new ArrayList<>();
+        onPause = () -> pauses.add("");
+        check("stopped");
+        questions = WorkflowServer.State.NOBODY_WORKS;
+        check("stopped");
+        assertThat(pauses).as("without an OrgAsk, nobody will begin to work").isEmpty();
+        questions = WorkflowServer.State.UNREACHABLE;
+        check();
+        assertThat(pauses).as("it gives up").hasSize(2);
+    }
+
+    @Test
     void somebodyHasToWorkOnQuestions() {
         load(ACME);
         questions = WorkflowServer.State.NOBODY_WORKS;
@@ -400,6 +419,17 @@ class CheckCommandIT {
 
         assertThat(line("Slack")).isEqualTo("?      Slack        couldn't be checked (IllegalStateException)");
         assertThat(line("Model")).startsWith("ok ");
+    }
+
+    @Test
+    void aDatabaseThatWontSayWhichCompaniesThereAre() {
+        load(ACME);
+        jdbc().sql("revoke select on tenants from current_user").update();
+
+        assertThat(check()).isEqualTo(1);
+
+        assertThat(lines()).anyMatch(line -> line.startsWith("?      Database     couldn't be checked ("))
+                .contains("?      Your org     can't be checked without the database", "ok     Slack        the workspace Acme, and both tokens may do what they have to");
     }
 
     @Test

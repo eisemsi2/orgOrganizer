@@ -6,6 +6,6 @@
 # Without Docker: ORGASK_JAR=app/build/libs/app.jar, and ORGASK_DB_URL and the other settings as for OrgAsk itself.
 set -eu
 if [ -n "${ORGASK_JAR:-}" ] && [ -n "${ORGASK_DB_URL:-}" ]; then exec java -jar "$ORGASK_JAR" check; fi
-state="$(docker compose ps --all --format '{{.Health}}' orgask)"
+state="$(docker compose ps --format '{{.Health}}' orgask)"
 if [ "$state" = healthy ]; then exec docker compose exec -T orgask java -jar app.jar check; fi
 exec docker compose run --rm --no-deps -T orgask check stopped
