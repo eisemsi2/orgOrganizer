@@ -10,7 +10,7 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
- * Better, worse or can't tell (ADR-0029 §5).
+ * Better, worse or can't tell (ADR-0029 §5, and for edits by hand ADR-0037 §5).
  *
  * @param lost    questions that don't reach their position any more
  * @param gone    questions whose answer is no longer in the charter
@@ -31,8 +31,11 @@ public record Comparison(Verdict verdict, List<Score> scores, List<String> lost,
      *
      * @param reachedLater  whether the question reaches its position when it's asked more often
      * @param answeredLater whether the charter has the answer when that's asked more often
+     * @param byHand        whether somebody edited the charters. Nobody knows what for, so it's only better if the questions go to nobody
+     *                      else: one that now reaches its position and another one means two charters claim it. Or if an agent's
+     *                      charter has more answers, because people add facts as well.
      */
-    static Comparison of(List<Score> scores, Predicate<Score> reachedLater, Predicate<Score> answeredLater) {
+    static Comparison of(List<Score> scores, Predicate<Score> reachedLater, Predicate<Score> answeredLater, boolean byHand) {
         List<Score> lost = scores.stream().filter(score -> looksLost(score.right())).filter(reachedLater.negate()).toList();
         List<Score> gone = scores.stream().filter(score -> score.answered().filter(Comparison::looksLost).isPresent())
                 .filter(answeredLater.negate()).toList();
@@ -40,8 +43,8 @@ public record Comparison(Verdict verdict, List<Score> scores, List<String> lost,
                 .filter(score -> pairs(score).anyMatch(pair -> pair.after() < pair.before())).toList();
         List<Score> topic = scores.stream().filter(Score::aboutTopic).toList();
         boolean worse = !lost.isEmpty() || !gone.isEmpty() || changed(scores, Score::right) < 0 || changed(scores, Score::only) < 0
-                || changed(scores.stream().filter(score -> score.answered().isPresent()).toList(), score -> score.answered().orElseThrow()) < 0;
-        boolean better = changed(topic, Score::right) > 0 || changed(topic, Score::only) > 0;
+                || changedAnswers(scores) < 0;
+        boolean better = changed(topic, Score::only) > 0 || (byHand ? changedAnswers(topic) : changed(topic, Score::right)) > 0;
         return new Comparison(worse ? Verdict.WORSE : better ? Verdict.BETTER : Verdict.CANNOT_TELL, List.copyOf(scores),
                 questions(lost), questions(gone), questions(shakier));
     }
@@ -69,6 +72,10 @@ public record Comparison(Verdict verdict, List<Score> scores, List<String> lost,
 
     private static Stream<Pair> pairs(Score score) {
         return Stream.of(Optional.of(score.right()), Optional.of(score.only()), score.answered()).flatMap(Optional::stream);
+    }
+
+    private static int changedAnswers(List<Score> scores) {
+        return changed(scores.stream().filter(score -> score.answered().isPresent()).toList(), score -> score.answered().orElseThrow());
     }
 
     /** 1 or -1 if the questions improved or got worse on average, whichever of them you happen to ask; otherwise 0. */

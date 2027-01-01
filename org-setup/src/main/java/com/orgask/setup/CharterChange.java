@@ -33,6 +33,10 @@ public record CharterChange(int number, OffsetDateTime at, String who, How how, 
         tests = List.copyOf(tests);
     }
 
+    CharterChange and(Tests more) {
+        return new CharterChange(number, at, who, how, why, charters, Stream.concat(tests.stream(), Stream.of(more)).toList());
+    }
+
     /** Why it was made, and the topics that were tested for that. */
     List<String> reasons() {
         return Stream.concat(why.stream(), tests.stream().filter(Tests::ofATopic).map(Tests::about)).toList();
@@ -49,7 +53,8 @@ public record CharterChange(int number, OffsetDateTime at, String who, How how, 
     /**
      * Numbers from different tests can't be compared, because their questions differ.
      *
-     * @param about    what was tested: {@link #REVIEW}, {@link #EARLIER_REVIEW}, or the topic of an edit, which can be {@link #ERASED}
+     * @param about    what was tested: {@link #REVIEW}, {@link #EARLIER_REVIEW}, {@link #editsSince}, or the topic of a suggestion, which can be
+     *                 {@link #ERASED}
      * @param model    the one that chose whom to ask
      * @param right    how often the questions reached the right position
      * @param only     how often they reached nobody else
@@ -63,6 +68,12 @@ public record CharterChange(int number, OffsetDateTime at, String who, How how, 
         /** The same run has changed charters after it, so it says nothing about how they are now. */
         public static final String EARLIER_REVIEW = "review before the last step";
         public static final String ERASED = "erased";
+        private static final String EDITS = "edits by hand since change ";
+
+        /** What was edited by hand after this change, and how it compares with the charters then (ADR-0037). */
+        public static String editsSince(int number) {
+            return EDITS + number;
+        }
 
         Tests butChartersChangedLater() {
             return about.equals(REVIEW) ? about(EARLIER_REVIEW) : this;
@@ -73,7 +84,7 @@ public record CharterChange(int number, OffsetDateTime at, String who, How how, 
         }
 
         private boolean ofATopic() {
-            return !List.of(REVIEW, EARLIER_REVIEW).contains(about);
+            return !List.of(REVIEW, EARLIER_REVIEW).contains(about) && !about.matches(EDITS + "\\d+");
         }
 
         private Tests about(String other) {

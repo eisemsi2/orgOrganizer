@@ -54,4 +54,5 @@ Decisions are recorded as ADRs in [adr/](adr/) using [the template](adr/0000-tem
 | [0033](adr/0033-org-from-a-list.md) | A pasted list becomes the org file | Accepted |
 | [0034](adr/0034-charter-history.md) | A history file next to the org file | Accepted |
 | [0035](adr/0035-charter-versions-in-the-database.md) | Every loaded charter knows its change, and every decision its charters | Accepted |
-| [0036](adr/0036-erasing-what-a-charter-says.md) | What an old charter says can be erased | Proposed |
+| [0036](adr/0036-erasing-what-a-charter-says.md) | What an old charter says can be erased | Accepted |
+| [0037](adr/0037-edits-by-hand-are-tested.md) | What you edit by hand is compared with the charters before it | Proposed |

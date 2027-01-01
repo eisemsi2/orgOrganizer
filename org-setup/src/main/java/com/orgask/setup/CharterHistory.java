@@ -28,6 +28,15 @@ public record CharterHistory(List<CharterChange> changes) {
      */
     public record Restored(CharterHistory history, Map<String, Charter> charters, List<String> stay, List<String> erased, List<String> gone) {}
 
+    /**
+     * Edits by hand that haven't been compared with what was there before (ADR-0037).
+     *
+     * @param since  the change before the first of them
+     * @param newest the newest of them
+     * @param before the charters after change {@code since}, of those positions that have another one now
+     */
+    public record Untested(int since, int newest, Map<String, Charter> before) {}
+
     /** @throws OrgFileException if the numbers aren't 1, 2, 3, ... */
     public CharterHistory {
         changes = List.copyOf(changes);
@@ -101,9 +110,51 @@ public record CharterHistory(List<CharterChange> changes) {
         if (changes.isEmpty() || !changes.getLast().tests().stream().allMatch(tests -> tests.about().equals(Tests.EARLIER_REVIEW))) {
             return this;
         }
-        CharterChange last = changes.getLast();
-        return new CharterHistory(changes.subList(0, changes.size() - 1)).and(new CharterChange(last.number(), last.at(), last.who(), last.how(), last.why(),
-                last.charters(), Stream.concat(last.tests().stream(), Stream.of(review)).toList()));
+        return new CharterHistory(changes.subList(0, changes.size() - 1)).and(changes.getLast().and(review));
+    }
+
+    /**
+     * A charter that somebody took out, so that a new one gets written, isn't compared with the new one: before that run nobody could say
+     * that the old one would go to the model.
+     *
+     * @return empty if there is none, or nothing to compare it with
+     */
+    public Optional<Untested> untested() {
+        int since = changes.size();
+        int newest = 0;
+        for (int number = changes.size(); number > 1; number--) {
+            CharterChange change = changes.get(number - 1);
+            boolean byHand = change.how() == How.HAND;
+            if (byHand && change.tests().stream().anyMatch(tests -> tests.verdict().isPresent())) {
+                break;   // tested, together with the edits before it
+            }
+            if (byHand) {
+                since = number - 1;
+                newest = Math.max(newest, number);
+            } else if (!onlyFirstCharters(number)) {
+                break;
+            }
+        }
+        Map<String, Charter> now = latest();
+        Map<String, Charter> before = after(since);
+        changes.subList(since, changes.size()).forEach(change -> change.charters().forEach((title, charter) -> {
+            if (charter.isEmpty()) {
+                before.remove(title);
+            }
+        }));
+        before.entrySet().removeIf(then -> !hasCharter(then.getValue()) || !now.containsKey(then.getKey()) || now.get(then.getKey()).equals(then.getValue()));
+        return before.isEmpty() ? Optional.empty() : Optional.of(new Untested(since, newest, before));
+    }
+
+    /** They are there before and after an edit alike, so they don't get into the comparison. */
+    private boolean onlyFirstCharters(int number) {
+        Map<String, Charter> before = after(number - 1);
+        return changes.get(number - 1).charters().keySet().stream().noneMatch(before::containsKey);
+    }
+
+    /** @param number of the change whose charters were compared with earlier ones */
+    public CharterHistory withComparison(int number, Tests tests) {
+        return new CharterHistory(changes.stream().map(change -> change.number() == number ? change.and(tests) : change).toList());
     }
 
     /**

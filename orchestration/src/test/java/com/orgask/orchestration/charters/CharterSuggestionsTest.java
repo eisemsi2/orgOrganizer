@@ -1,5 +1,7 @@
 package com.orgask.orchestration.charters;
 
+import static com.orgask.orchestration.charters.ByWords.POSITION;
+import static com.orgask.orchestration.charters.ByWords.first;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -9,7 +11,6 @@ import com.orgask.llm.LlmRequest;
 import com.orgask.orchestration.FakeLlmClient;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,22 +18,13 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntPredicate;
-import java.util.regex.MatchResult;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
-/**
- * ADR-0029 with a scripted model. Its router passes a question to every report whose "answers" has a word of the question,
- * unless the topic is left to others there. So a changed charter really changes where questions go.
- */
+/** ADR-0029 with a scripted model, which routes {@link ByWords}. */
 class CharterSuggestionsTest {
 
-    private static final Pattern REPORT = Pattern.compile("<report id=\"([^\"]+)\" title=\"([^\"]+)\">([^<]*)</report>");
-    private static final Pattern QUESTION = Pattern.compile("<question>(.*?)</question>");
-    private static final Pattern POSITION = Pattern.compile("<(?:node id=\"[^\"]*\"|position) title=\"([^\"]+)\"");
     private static final Pattern TOPIC = Pattern.compile("<topic>(.*?)</topic>");
 
     private Position support = person("Support", "returns, refunds, machines");
@@ -502,7 +494,7 @@ class CharterSuggestionsTest {
     void decisionsComeBeforeEverythingElseAndOnlyOnce() {
         Undecided open = twoDecisions();
         Undecided more = new Undecided(open.decisions(), 0, List.of(new Problem(2, "something else", "", List.of("Cloud"), Set.of("Cloud", "Tech"),
-                List.of())), open.questions(), open.used());
+                List.of())), open.questions(), open.used(), 0);
         IntStream.range(0, 5).forEach(i -> suggested.add(suggestion(3, "other " + i, "Cloud", edit("Cloud", "answers", "", "other " + i))));
         suggested.add(suggestion(2, "x", "Billing", edit("Support", "answers", "returns, ", "")));
         suggested.add(suggestion(1, "x", "Support", edit("Billing", "answers", "refunds, ", "")));
@@ -551,10 +543,10 @@ class CharterSuggestionsTest {
         int most = new CharterReview(model, "router", ceo, 4, 8, Duration.ZERO).estimate().mostCallsWithSuggestions();
 
         Suggestions suggestions = decide(new Undecided(open.decisions(), 0, open.others(), open.questions(),
-                new Usage(most - 3, open.used().tokens())), "Billing");
+                new Usage(20 + most - 3, open.used().tokens()), 20), "Billing");
 
-        assertThat(suggestions.used().calls()).isEqualTo(most);
-        assertThat(suggestions.notChecked()).contains("Stopped at the limit of %d calls, so some questions were followed less often or not at all.".formatted(most));
+        assertThat(suggestions.used().calls()).as("20 were for edits by hand").isEqualTo(20 + most);
+        assertThat(suggestions.notChecked()).contains("Stopped at the limit of %d calls, so some questions were followed less often or not at all.".formatted(20 + most));
     }
 
     @Test
@@ -768,33 +760,12 @@ class CharterSuggestionsTest {
             case "topic_questions" -> Map.of("questions", IntStream.range(0, 6).mapToObj(i -> "Topic %s %d?".formatted(first(TOPIC, input), i)).toList());
             case "charter_suggestions" -> Map.of("suggestions", suggested);
             case "shared_topics" -> Map.of("topics", topics);
-            case "routing_decision" -> route(input);
+            case "routing_decision" -> ByWords.route(input);
             case "about_topic" -> Map.of("isAboutTopic", aboutTheTopic.test(askedAboutTopic.merge(input, 1, Integer::sum)));
             case "needs_several" -> Map.of("needsSeveral", false);
             case "has_answer" -> Map.of("hasAnswer", !input.contains(withoutAnswer));
             case "contradictions" -> Map.of("contradictions", List.of());
             default -> throw new AssertionError("unexpected request " + request.output().name());
         };
-    }
-
-    private static Map<String, Object> route(String input) {
-        String question = first(QUESTION, input);
-        Set<String> words = Arrays.stream(question.toLowerCase().split("\\W+")).collect(Collectors.toSet());
-        List<Map<String, Object>> targets = REPORT.matcher(input).results().filter(report -> answers(report, words))
-                .map(report -> Map.<String, Object>of("nodeId", report.group(1), "question", question)).toList();
-        return Map.of("action", !targets.isEmpty() ? "delegate" : first(POSITION, input).equals("CEO") ? "decline" : "ask_holder",
-                "targets", targets, "reason", "scripted", "notAsked", List.of());
-    }
-
-    private static boolean answers(MatchResult report, Set<String> words) {
-        String[] parts = report.group(3).toLowerCase().split("leaves to others: ");
-        return Arrays.stream(parts[0].split("\\W+")).anyMatch(words::contains)
-                && (parts.length == 1 || Arrays.stream(parts[1].split("\\W+")).noneMatch(words::contains));
-    }
-
-    private static String first(Pattern pattern, String input) {
-        Matcher matcher = pattern.matcher(input);
-        assertThat(matcher.find()).as(pattern + " in " + input).isTrue();
-        return matcher.group(1);
     }
 }

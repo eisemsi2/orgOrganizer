@@ -1,8 +1,9 @@
 # Try it: what changed, and back again
 
-Hands-on check of [ADR-0034](../adr/0034-charter-history.md), [ADR-0035](../adr/0035-charter-versions-in-the-database.md) and
-[ADR-0036](../adr/0036-erasing-what-a-charter-says.md). You let OrgAsk change a charter, change one yourself, look at both in the history, and go back.
-Then you load it, see which charters a question was routed with, and erase a phone number that should never have been there. About 20 minutes and 3 cents.
+Hands-on check of [ADR-0034](../adr/0034-charter-history.md), [ADR-0035](../adr/0035-charter-versions-in-the-database.md),
+[ADR-0036](../adr/0036-erasing-what-a-charter-says.md) and [ADR-0037](../adr/0037-edits-by-hand-are-tested.md). You let OrgAsk change a charter, break one
+yourself and see it noticed, look at both in the history, and go back. Then you load it, see which charters a question was routed with, and erase a phone
+number that should never have been there. About 20 minutes and 5 cents.
 
 ## 0. What you need
 
@@ -66,14 +67,29 @@ two numbers within one line can tell you, because they come from the same questi
 
 ## 2. A change by hand
 
-You know better, and give the Kitchen a topic that makes no sense there:
+You tidy up the Office, and a topic goes missing:
 
 ```bash
-sed -i.bak 's/answers: bread/answers: invoices, bread/' bakery.yaml
+sed -i.bak 's/answers: orders, /answers: /' bakery.yaml
 ./deploy/charters.sh bakery.yaml history
 ```
 
-*Prediction:* is it in the history already? No, but the last line says that the Kitchen was edited by hand.
+*Prediction:* is it in the history already? No, but the last line says that the Office was edited by hand.
+
+Nobody else answers questions about orders. *Prediction:* would a review of the new file notice? Say `y` and see. If it suggests something, press Enter for none:
+
+```bash
+./deploy/charters.sh bakery.yaml
+```
+
+*Expect:*
+- Before you say `y`, it names the Office, and says that its old charter goes to your model provider for this.
+- The review itself finds nothing about orders. It writes its questions from the charters, and none of them names orders any more.
+- Right after it: `Your edits by hand since change 2: Office`, and `WORSE`, with questions about orders that don't reach the Office any more, or less often.
+- At the end, the command that brings the old charters back.
+
+*To think about:* it can't know whether you meant it. Perhaps the bakery takes no more orders. That's why it only tells you
+([ADR-0037](../adr/0037-edits-by-hand-are-tested.md), 6).
 
 ## 3. Back
 
@@ -81,13 +97,14 @@ sed -i.bak 's/answers: bread/answers: invoices, bread/' bakery.yaml
 ./deploy/charters.sh bakery.yaml restore 2
 ```
 
-*Expect:* it says that your own edit becomes change 3 first, and that change 4 takes `invoices` away again. After `y`:
+*Expect:* your own edit is change 3 already, and change 4 brings `orders` back. After `y`:
 
 ```bash
 ./deploy/charters.sh bakery.yaml history
 ```
 
-*Expect:* four changes. Nothing was removed: `restore 3` would bring your edit back. No model was asked.
+*Expect:* four changes. Change 3 is "edited by hand", with its numbers before and after, and "worse". Nothing was removed: `restore 3` would bring your
+edit back. This time no model was asked.
 
 ## 4. In the running OrgAsk
 
@@ -102,8 +119,8 @@ sed -i.bak 's/answers: bread/answers: recipes, bread/' bakery.yaml
 ./deploy/org.sh bakery.yaml
 ```
 
-*Expect:* below the positions, it says where their charters come from: those of the Owner and the Office from change 1, and that of the Kitchen from
-no change yet. After `y`, your edit is change 5, though you never ran `charters.sh`.
+*Expect:* below the positions, it says where their charters come from: that of the Owner from change 1, that of the Office from
+change 4, and that of the Kitchen from no change yet. After `y`, your edit is change 5, though you never ran `charters.sh`.
 
 Now ask something, and look at what the decision was made with:
 
@@ -184,5 +201,4 @@ docker compose down -v       # only if you started section 4: this deletes the w
 
 ## Not built yet
 
-An edit by hand isn't compared with the charters before it, only reviewed. The running OrgAsk doesn't point out a change that goes wrong with real
-questions (#51).
+The running OrgAsk doesn't point out a change that goes wrong with real questions (#51).

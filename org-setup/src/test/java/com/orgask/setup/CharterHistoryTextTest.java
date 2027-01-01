@@ -103,6 +103,20 @@ class CharterHistoryTextTest {
     }
 
     @Test
+    void anEditByHandShowsHowItCompares() {
+        CharterHistory edited = history.withEdits(Map.of("Sales", new Charter("offers", Optional.empty(), Optional.empty())), new Run(AT.plusDays(6), "Tom"))
+                .withComparison(5, new Tests(Tests.editsSince(4), "small", 14, share(1, 0.5), share(0.9, 0.45), Optional.empty(), Optional.of("worse")));
+
+        assertThat(CharterHistoryText.of(edited)).contains("\n5   3 Jan 2027, 09:05    Tom    2 charters   100% → 50%       90% → 45%     worse    edited by hand\n");
+        assertThat(CharterHistoryText.of(edited, 5)).endsWith("""
+
+                Edits by hand since change 4: tested with 14 questions, with the old and the new charters:
+                     100% → 50%    reached the right position
+                      90% → 45%    reached nobody else
+                     Worse. Asked with small.""");
+    }
+
+    @Test
     void aNameOnTwoLinesStaysInItsRow() {
         CharterHistory odd = CharterHistory.EMPTY.withEdits(Map.of("Sales", prices), new Run(AT, "Maya\nBerg"));
 

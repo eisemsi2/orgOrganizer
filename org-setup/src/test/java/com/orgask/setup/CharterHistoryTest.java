@@ -27,6 +27,7 @@ class CharterHistoryTest {
 
     private static final Tests EDIT = new Tests("tests", "small", 9, new Share(OptionalDouble.of(0.5), 0.9), new Share(OptionalDouble.of(0.4), 0.7),
             Optional.empty(), Optional.of("better"));
+    private static final Tests HAND_EDIT = new Tests(Tests.editsSince(1), "small", 9, EDIT.right(), EDIT.only(), Optional.empty(), Optional.of("worse"));
 
     @Test
     void aFileWithoutAHistoryStartsWithItsFirstVersion() {
@@ -122,6 +123,95 @@ class CharterHistoryTest {
         assertThat(tested.withReview(new Tests("review", "small", 9, new Share(OptionalDouble.empty(), 0.1), new Share(OptionalDouble.empty(), 0.1), Optional.empty(),
                 Optional.empty()))).as("a later review of the same charters asks other questions, so it doesn't replace the first").isEqualTo(tested);
         assertThat(CharterHistory.EMPTY.withReview(REVIEW)).isEqualTo(CharterHistory.EMPTY);
+    }
+
+    // ------------------------------------------------------------------ edits by hand that nobody has tested yet (ADR-0037)
+
+    @Test
+    void anEditByHandIsUntestedUntilItsResultIsThere() {
+        CharterHistory first = CharterHistory.EMPTY.withEdits(charters("Sales", "prices", "Lab", "tests", "Office", "mail"), MONDAY);
+        assertThat(first.untested()).as("a first version has nothing to compare with").isEmpty();
+
+        CharterHistory edited = first.withEdits(charters("Sales", "prices", "Lab", "tests, repairs", "Desk", "visitors"), TUESDAY).withReview(REVIEW);
+
+        assertThat(edited.untested()).as("only what had a charter before and has another one now; a review doesn't compare")
+                .contains(new CharterHistory.Untested(1, 2, charters("Lab", "tests")));
+        CharterHistory tested = edited.withComparison(2, HAND_EDIT);
+        assertThat(tested.untested()).isEmpty();
+        assertThat(tested.changes().getLast().tests()).containsExactly(REVIEW, HAND_EDIT);
+        assertThat(tested.changes().getFirst()).isEqualTo(edited.changes().getFirst());
+    }
+
+    @Test
+    void severalEditsInARowAreTestedTogether() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Sales", "prices", "Lab", "tests"), MONDAY)
+                .withAssistant(charters("Sales", "offers", "Lab", "tests"), MONDAY, List.of("x"), List.of(EDIT))
+                .withEdits(charters("Sales", "offers", "Lab", "repairs"), TUESDAY)
+                .withEdits(charters("Sales", "contracts", "Lab", "repairs, tests"), TUESDAY);
+
+        assertThat(history.untested()).contains(new CharterHistory.Untested(2, 4, charters("Sales", "offers", "Lab", "tests")));
+        assertThat(history.withComparison(4, HAND_EDIT).withEdits(charters("Sales", "contracts", "Lab", "x"), TUESDAY).untested())
+                .as("only since the last test").contains(new CharterHistory.Untested(4, 5, charters("Lab", "repairs, tests")));
+        assertThat(history.withEdits(charters("Sales", "offers", "Lab", "tests"), TUESDAY).untested()).as("all taken back").isEmpty();
+    }
+
+    @Test
+    void firstChartersInBetweenDoNotHideAnEdit() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Lab", "tests"), MONDAY)
+                .withEdits(charters("Lab", "repairs"), TUESDAY)
+                .withAssistant(charters("Lab", "repairs", "Desk", "visitors"), TUESDAY, List.of("first charters"), List.of());
+
+        assertThat(history.untested()).contains(new CharterHistory.Untested(1, 2, charters("Lab", "tests")));
+        assertThat(history.withComparison(2, HAND_EDIT).changes().get(1).tests()).containsExactly(HAND_EDIT);
+        assertThat(history.withAssistant(charters("Lab", "offers", "Desk", "visitors"), TUESDAY, List.of("x"), List.of(EDIT)).untested())
+                .as("what the assistant changed since would be compared as well").isEmpty();
+    }
+
+    @Test
+    void aResultAlsoCoversTheEditsBeforeANewPosition() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Lab", "tests"), MONDAY).withEdits(charters("Lab", "repairs"), TUESDAY)
+                .withEdits(charters("Lab", "repairs", "Desk", "visitors"), TUESDAY);
+
+        assertThat(history.untested()).contains(new CharterHistory.Untested(1, 3, charters("Lab", "tests")));
+        assertThat(history.withComparison(3, HAND_EDIT).untested()).as("they were tested together").isEmpty();
+    }
+
+    /** You take it out so that a new one gets written. When you say yes to the test, nobody can tell you that the old one would be sent. */
+    @Test
+    void aCharterThatWasTakenOutIsNotComparedWithTheNewOne() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Support", "ring Ida", "Lab", "tests"), MONDAY)
+                .withEdits(charters("Lab", "repairs"), TUESDAY);
+        CharterHistory.Untested lab = new CharterHistory.Untested(1, 2, charters("Lab", "tests"));
+        assertThat(history.untested()).contains(lab);
+
+        assertThat(history.withAssistant(charters("Support", "returns", "Lab", "repairs"), TUESDAY, List.of("first charters"), List.of()).untested()).contains(lab);
+    }
+
+    @Test
+    void afterGoingBackOnlyNewEditsAreUntested() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Lab", "tests"), MONDAY).withEdits(charters("Lab", "repairs"), TUESDAY);
+
+        assertThat(history.restore(1, charters("Lab", "repairs"), TUESDAY).history().untested()).isEmpty();
+    }
+
+    @Test
+    void whatWasErasedIsNotComparedWith() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Support", "ring Ida", "Lab", "tests"), MONDAY)
+                .withEdits(charters("Support", "returns", "Lab", "repairs"), TUESDAY).without(new Words("Ida"));
+
+        assertThat(history.untested()).contains(new CharterHistory.Untested(1, 2, charters("Lab", "tests")));
+        assertThat(CharterHistory.EMPTY.withEdits(charters("Support", "ring Ida"), MONDAY).withEdits(charters("Support", "returns"), TUESDAY)
+                .without(new Words("Ida")).untested()).as("nothing is left to compare with").isEmpty();
+    }
+
+    @Test
+    void theNameOfSuchATestIsNobodysWord() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Lab", "tests"), MONDAY).withEdits(charters("Lab", "repairs"), TUESDAY)
+                .withComparison(2, HAND_EDIT);
+
+        assertThat(HAND_EDIT.about()).isEqualTo("edits by hand since change 1");
+        assertThat(history.without(new Words("change"))).isEqualTo(history);
+        assertThat(CharterHistoryText.saying(history, new Words("change"))).isEmpty();
     }
 
     @Test

@@ -21,6 +21,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -35,6 +36,7 @@ final class Work {
     private final ExecutorService workers;
     private final Usage before;
     private volatile boolean atLimit;
+    private final AtomicInteger unanswered = new AtomicInteger();
     private final Set<String> notChecked = Collections.synchronizedSet(new LinkedHashSet<>());
     private final Map<Call, LlmResult> routed = new ConcurrentHashMap<>();
 
@@ -81,6 +83,11 @@ final class Work {
     /** Whether something is missing because no more calls were allowed. */
     boolean atLimit() {
         return atLimit;
+    }
+
+    /** How many answers are missing so far. Unlike {@link #notChecked()}, it also counts what was missing before for the same reason. */
+    int unanswered() {
+        return unanswered.get();
     }
 
     /** What is missing from the result, in words. */
@@ -131,6 +138,7 @@ final class Work {
         try {
             return Optional.of(work.get());
         } catch (NoAnswer e) {
+            unanswered.incrementAndGet();
             if (e.atLimit()) {
                 atLimit = true;
             }

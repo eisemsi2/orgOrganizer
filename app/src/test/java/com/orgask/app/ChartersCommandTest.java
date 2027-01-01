@@ -66,7 +66,10 @@ class ChartersCommandTest {
     private final List<LlmRequest> requests = Collections.synchronizedList(new ArrayList<>());
     private final List<String> urls = new ArrayList<>();
     private LlmException failure;
-    private boolean failAfterTheReview;
+    /** The model fails when it gets a request with this name. */
+    private String failFor = "";
+    private String unusable = "";
+    private boolean noQuestions;
     private String printed;
     private String messages;
     private List<Map<String, Object>> suggestions = List.of();
@@ -434,7 +437,7 @@ class ChartersCommandTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
 
         ChartersCommand.decisions(new Undecided(List.of(new Undecided.Decision(1, "news", List.of(new Undecided.Candidate("A\tB", ""),
-                new Undecided.Candidate("C\nState: x", "")), List.of("D\r\nE", "F"), List.of())), 3, List.of(), List.of(), new Usage(1, TokenUsage.NONE)),
+                new Undecided.Candidate("C\nState: x", "")), List.of("D\r\nE", "F"), List.of())), 3, List.of(), List.of(), new Usage(1, TokenUsage.NONE), 0),
                 new PrintStream(out, true, StandardCharsets.UTF_8));
 
         assertThat(out.toString(StandardCharsets.UTF_8).lines()).contains("Others: D E\tF", "Choose: A B\tC State: x",
@@ -446,7 +449,7 @@ class ChartersCommandTest {
         Undecided open = new Undecided(List.of(new Undecided.Decision(2, "Rückgaben \"heute\"", List.of(new Undecided.Candidate("A, B", "x"),
                 new Undecided.Candidate("C", "")), List.of("D"), List.of(new Problem.Line("Q\\?", "C", "A, B, C")))), 3, List.of(
                         new Problem(1, "what", "", List.of("A, B"), java.util.Set.of("C"), List.of())), List.of(new Undecided.Question("Q?", "C")),
-                new Usage(7, new TokenUsage(3, 2, 1)));
+                new Usage(7, new TokenUsage(3, 2, 1)), 4);
 
         assertThat(UndecidedCode.read(UndecidedCode.of(open))).isEqualTo(open);
     }
@@ -486,7 +489,7 @@ class ChartersCommandTest {
 
     @Test
     void whatTheReviewMeasuredIsKeptEvenIfItStopsLater() {
-        failAfterTheReview = true;
+        failFor = "charter_suggestions";
 
         assertThat(recorded("", FILE, "suggest")).isEqualTo(1);
 
@@ -568,7 +571,144 @@ class ChartersCommandTest {
 
         recorded("", FILE, "apply", code(List.of(change("Sales", "costs"))), "all");
         assertThat(recorded(history(), FILE, "estimate")).isZero();
-        assertThat(printed).endsWith("\nEdited by hand since the last change: Sales. That becomes a change of its own in the history.\n");
+        assertThat(printed).contains("\nYou edited Sales by hand. It compares that with the charter from before, so the old text goes to your model provider, too.\n")
+                .endsWith("\nEdited by hand since the last change: Sales. That becomes a change of its own in the history.\n");
+        assertThat(requests).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ edits by hand are tested (ADR-0037)
+
+    private static final String WITH_COSTS = FILE.replace("answers: prices\n", "answers: prices, what things cost\n");
+
+    @Test
+    void suggestComparesWhatWasEditedByHandAndKeepsTheResult() {
+        recorded("", WITH_COSTS, "edits");
+
+        assertThat(recorded(printed, FILE, "suggest")).isZero();
+
+        assertThat(printed).containsSubsequence("reached the right position", "Your edits by hand since change 1: Sales\n\n   WORSE: ",
+                "     No longer reaches its position:\n       \"Is it expensive?\"\n", "No change to suggest");
+        assertThat(printed.lines()).contains("Back: 1");
+        List<CharterChange> changes = changes(marked());
+        assertThat(changes).hasSize(2);
+        assertThat(changes.getFirst().tests()).isEmpty();
+        assertThat(changes.getLast().tests()).extracting(Tests::about).containsExactly("review", "edits by hand since change 1");
+        assertThat(changes.getLast().tests().getLast()).satisfies(tests -> {
+            assertThat(tests.model()).isEqualTo("small-model");
+            assertThat(tests.verdict()).contains("worse");
+            assertThat(tests.right().after()).isLessThan(tests.right().before().getAsDouble());
+        });
+
+        String history = marked();
+        requests.clear();
+        assertThat(recorded(history, FILE, "suggest")).isZero();
+        assertThat(printed).as("once is enough").doesNotContain("Your edits by hand", "Back: ");
+        assertThat(marked()).isEqualTo(history);
+        assertThat(requests).noneMatch(request -> request.input().contains("what things cost"));
+    }
+
+    @Test
+    void anEditThatIsNotWorseNeedsNoWayBack() {
+        recorded("", FILE, "edits");
+
+        assertThat(recorded(printed, WITH_COSTS, "suggest")).isZero();
+
+        assertThat(printed).contains("Your edits by hand since change 1: Sales\n\n   CAN'T TELL: ").doesNotContain("Back: ");
+        assertThat(changes(marked()).getLast().tests().getLast().verdict()).contains("can't tell");
+    }
+
+    @Test
+    void anEditWhoseTestFailedIsTestedTheNextTime() {
+        recorded("", WITH_COSTS, "edits");
+        failFor = "edit_questions";
+
+        assertThat(recorded(printed, FILE, "suggest")).isEqualTo(1);
+
+        assertThat(printed).contains("HTTP 401");
+        assertThat(changes(marked()).getLast().tests()).as("what the review measured is kept").extracting(Tests::about).containsExactly("review");
+        failFor = "";
+        assertThat(recorded(marked(), FILE, "suggest")).isZero();
+        assertThat(changes(marked()).getLast().tests()).extracting(Tests::about).containsExactly("review", "edits by hand since change 1");
+    }
+
+    @Test
+    void anEditWhoseTestIsIncompleteIsTestedTheNextTime() {
+        recorded("", WITH_COSTS, "edits");
+        unusable = "edit_questions";
+
+        assertThat(recorded(printed, FILE, "suggest")).isZero();
+
+        assertThat(printed).contains("   CAN'T TELL: ", "   Part of this test is missing, so the next run does it again.");
+        assertThat(changes(marked()).getLast().tests()).extracting(Tests::about).containsExactly("review");
+        unusable = "";
+        assertThat(recorded(marked(), FILE, "suggest")).isZero();
+        assertThat(changes(marked()).getLast().tests()).extracting(Tests::about).containsExactly("review", "edits by hand since change 1");
+    }
+
+    @Test
+    void theWayBackIsThereEvenIfItStopsLater() {
+        recorded("", WITH_COSTS, "edits");
+        failFor = "charter_suggestions";
+
+        assertThat(recorded(printed, FILE, "suggest")).isEqualTo(1);
+
+        assertThat(printed.lines()).contains("Back: 1");
+        assertThat(changes(marked()).getLast().tests()).extracting(Tests::about).as("so the next run doesn't say it").contains("edits by hand since change 1");
+    }
+
+    @Test
+    void aCharterThatYouTookOutNeverGoesToTheModel() {
+        String support = FILE.substring(FILE.indexOf("      answers: refunds"));
+        recorded("", FILE, "edits");
+        recorded(printed, FILE.replace(support, ""), "estimate");
+        assertThat(printed).contains("1 position has no charter yet").doesNotContain("You edited");
+
+        recorded("", FILE, "edits");
+        assertThat(recorded(printed, FILE.replace(support, ""), "draft", base64("returns"))).isZero();
+        assertThat(recorded(history(), file(), "suggest")).isZero();
+
+        assertThat(requests).isNotEmpty().noneMatch(request -> request.input().contains("14 days"));
+    }
+
+    @Test
+    void anEditThatNoQuestionCouldTestStaysUntested() {
+        recorded("", WITH_COSTS, "edits");
+        noQuestions = true;
+
+        assertThat(recorded(printed, FILE, "suggest")).isZero();
+
+        assertThat(printed).contains("   Not tested, because there was no question");
+        assertThat(changes(marked()).getLast().tests()).isEmpty();
+    }
+
+    @Test
+    void theResultBelongsToTheEditEvenIfFirstChartersCameAfterIt() {
+        String support = FILE.substring(FILE.indexOf("      answers: refunds"));
+        recorded("", WITH_COSTS.replace(support, ""), "edits");
+        recorded(printed, FILE.replace(support, ""), "edits");
+        assertThat(recorded(printed, FILE.replace(support, ""), "draft", base64("refunds"))).isZero();
+
+        assertThat(recorded(history(), file(), "suggest")).isZero();
+
+        List<CharterChange> changes = changes(marked());
+        assertThat(changes).extracting(CharterChange::how).containsExactly(CharterChange.How.HAND, CharterChange.How.HAND, CharterChange.How.ASSISTANT);
+        assertThat(changes.get(1).tests()).extracting(Tests::about).containsExactly("edits by hand since change 1");
+        assertThat(changes.get(2).tests()).extracting(Tests::about).containsExactly("review");
+    }
+
+    @Test
+    void withoutAHistoryOrWithAFirstVersionThereIsNothingToCompare() {
+        assertThat(recorded("", FILE, "suggest")).isZero();
+        assertThat(printed).doesNotContain("by hand");
+
+        assertThat(run(FILE, Map.of("MODEL_API_KEY", "k"), "charters", "suggest")).isZero();
+        assertThat(printed).doesNotContain("by hand");
+        assertThat(requests).noneMatch(request -> request.output().name().equals("edit_questions"));
+    }
+
+    /** The history between the other lines that suggest prints. */
+    private String marked() {
+        return printed.lines().filter(line -> line.startsWith("History: ")).map(line -> line.substring(9) + "\n").collect(Collectors.joining());
     }
 
     @Test
@@ -799,11 +939,14 @@ class ChartersCommandTest {
             if (failure != null) {
                 throw failure;
             }
-            if (failAfterTheReview && request.output().name().equals("charter_suggestions")) {
+            if (request.output().name().equals(failFor)) {
                 throw new LlmException(LlmException.Kind.PERMANENT, "HTTP 401");
             }
+            if (request.output().name().equals(unusable)) {
+                throw new LlmException(LlmException.Kind.INVALID_OUTPUT, "no JSON");
+            }
             return new LlmResult(switch (request.output().name()) {
-                case "test_questions" -> Map.of("questions", List.of(
+                case "test_questions" -> Map.of("questions", noQuestions ? List.of() : List.of(
                         request.input().contains("title=\"Sales\"") ? "What does it cost?" : "How long does a refund take?"));
                 case "routing_decision" -> request.input().contains("<question>Is it expensive?") && request.input().contains("what things cost")
                         ? to("Sales", request) : request.input().matches("(?s).*<question>(What does it cost|Is it expensive).*") ? Map.of("action", "decline", "targets", List.of(), "reason", "r", "notAsked", List.of())
@@ -814,6 +957,8 @@ class ChartersCommandTest {
                         request.input().replaceAll("(?s).*<said>(.*)</said>.*", "$1"))), "leavesToOthers", List.of(), "facts", List.of());
                 case "charter_suggestions" -> Map.of("suggestions", suggestions);
                 case "shared_topics" -> Map.of("topics", topics);
+                case "edit_questions" -> Map.of("questions", !noQuestions && request.input().replaceAll("(?s)<other_version>.*", "").contains("what things cost")
+                        ? List.of("Is it expensive?") : List.of());
                 case "needs_several" -> Map.of("needsSeveral", false);
                 case "about_topic" -> Map.of("isAboutTopic", true);
                 case "topic_questions" -> Map.of("questions", List.of(request.input().contains("<topic>refunds") ? "Can I get my money back?" : "Is it expensive?"));

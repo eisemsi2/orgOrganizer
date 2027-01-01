@@ -1,7 +1,7 @@
 # ADR-0036: What an old charter says can be erased
 
-- **Status:** Proposed. The user decided on 2027-01-01 that there is a command that empties the text and notes it in the audit log (Q21). How it finds the
-  text, and what else it empties, is proposed here. Changes [ADR-0035](0035-charter-versions-in-the-database.md), 3 and 4. First part of FR-H4.
+- **Status:** Accepted (2027-01-01). The user decided the same day that there is a command that empties the text and notes it in the audit log
+  (Q21). Changes [ADR-0035](0035-charter-versions-in-the-database.md), 3 and 4. First part of FR-H4.
 - **Date:** 2027-01-01
 
 ## Context
