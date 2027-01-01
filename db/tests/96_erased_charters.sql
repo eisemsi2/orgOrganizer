@@ -39,6 +39,7 @@ select test.assert_fails($q$update charter_versions set spec = '{}', source_text
 -- For good
 select test.assert_fails($q$update charter_versions set spec = '{"answers": "x"}', summary = 'x', erased_at = null where id = test.id('v1')$q$, '42501', 'it cannot be filled again');
 select test.assert_fails($q$update charter_versions set erased_at = null where id = test.id('v1')$q$, '42501', 'nor lose its note');
+select test.assert_fails($q$update charter_versions set erased_at = now() + interval '1 day' where id = test.id('v1')$q$, '42501', 'nor change it');
 select test.assert_fails($q$update charter_versions set embedding = '[1]', embedding_model = 'm' where id = test.id('v1')$q$, '23514', 'nor get a search index');
 select test.assert_fails($q$delete from charter_versions where id = test.id('v1')$q$, '42501', 'nor be deleted');
 

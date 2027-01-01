@@ -203,6 +203,7 @@ class CharterHistoryTest {
         for (Charter charter : List.of(charter("Ida"), new Charter("x", Optional.of("Ida"), Optional.empty()), new Charter("x", Optional.empty(), Optional.of("Ida")))) {
             assertThat(CharterHistory.EMPTY.withEdits(Map.of("Lab", charter), MONDAY).without(new Words("ida")).latest()).isEqualTo(Map.of("Lab", CharterChange.ERASED));
         }
+        assertThat(new Words("Zoe\u0308 Berg").in("ZO\u00cb\u00a0BERG")).as("typed and pasted letters and spaces look the same").isTrue();
         assertThatThrownBy(() -> new Words(" \n ")).as("everything would say that").isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -219,6 +220,9 @@ class CharterHistoryTest {
         assertThat(erased.changes().get(1)).isEqualTo(new CharterChange(2, TUESDAY.at(), "Tom", ASSISTANT, List.of(),
                 Map.of("Lab", Optional.of(charter("tests, shifts"))),
                 List.of(new Tests(Tests.ERASED, "small", 9, EDIT.right(), EDIT.only(), Optional.empty(), EDIT.verdict()), REVIEW)));
+        assertThat(history.without(new Words("review"))).as("that's our own word for a test").isEqualTo(history);
+        CharterHistory onlyTested = CharterHistory.EMPTY.withAssistant(charters("Lab", "tests"), MONDAY, List.of("x"), List.of(ofTopic));
+        assertThat(CharterHistoryText.saying(onlyTested, new Words("Ida"))).containsExactly("why change 1 of 28 Dec 2026 was made");
     }
 
     @Test

@@ -597,7 +597,7 @@ if [ "$(id -u)" != 0 ]; then
   LOCKED=yes; org new '0151 234\ny\n' '{"x":"0151 234"}'; unset LOCKED
   is "if the history can't be written, it stops at once" " 1" "$calls $code"
 fi
-COPY='knows: |\n  ring 0151\n  234 now\n'; org 'new # 0151 234' '0151 234\ny\n' '{"x":"0151 234"}'
+COPY='knows: |\n  ring Ida\n  0151 234 now\n'; org 'new # ida 0151 234' 'IDA 0151 234\ny\n' '{"x":"0151 234"}'
 says "files that still say it are named" "These files still say it. Change or delete them yourself:
   $work/setup/org.yaml
   $work/setup/org.yaml.20261230-154212

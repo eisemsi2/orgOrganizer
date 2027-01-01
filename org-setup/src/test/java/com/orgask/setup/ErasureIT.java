@@ -124,7 +124,7 @@ class ErasureIT {
                     who made change 1 of 28 Dec 2026
                     why change 2 of 29 Dec 2026 was made
                 """);
-        erasure.erase(more, ida, preview.code(), history);
+        assertThat(erasure.erase(more, ida, preview.code(), history)).isEqualTo("Erased 2 texts in the database.");
 
         assertThat(rows("select number || ' ' || coalesce(made_by, '-') || ' ' || reasons::text from charter_changes order by number"))
                 .containsExactly("1 - {\"first version\"}", "2 Tom {}");
@@ -164,14 +164,16 @@ class ErasureIT {
     void theSourceAndOtherPartsOfACharterCount() {
         load(CharterHistory.EMPTY, clean, MONDAY);
         UUID support = transactions.inTenant(tenant, tx -> tx.sql("select id from nodes where title = 'Support'").query(UUID.class).single());
-        version(support, 2, "{\"answer_style\": {\"lines\": [\"ring \\\"0151\\n234\\\"\"]}}", null);
-        version(support, 3, "{}", "knows: 0151 234");
-        version(support, 4, "{}", null);
+        version(support, 2, "{\"answer_style\": {\"lines\": [\"ring \\\"0151\\n234\\\"\"]}}", null, "x");
+        version(support, 3, "{}", "knows: 0151 234", "x");
+        version(support, 4, "{}", null, "0151 234");
+        version(support, 5, "{}", null, "x");
 
         Erasure.Preview preview = erasure.preview(clean, PHONE, CharterHistory.EMPTY);
 
-        assertThat(preview.text()).contains("    Support, version 2 of " + today + "\n    Support, version 3 of " + today + "\n\n").doesNotContain("version 1 ", "version 4", "history next to");
-        assertThat(erasure.erase(clean, PHONE, preview.code(), CharterHistory.EMPTY)).isEqualTo("Erased 2 texts in the database.");
+        assertThat(preview.text()).contains("    Support, version 2 of " + today + "\n    Support, version 3 of " + today
+                + "\n    Support, version 4 of " + today + "\n\n").doesNotContain("version 1 ", "version 5", "history next to");
+        assertThat(erasure.erase(clean, PHONE, preview.code(), CharterHistory.EMPTY)).isEqualTo("Erased 3 texts in the database.");
         assertThat(everything()).noneMatch(row -> row.contains("0151"));
     }
 
@@ -185,8 +187,10 @@ class ErasureIT {
                     + "from users u, nodes n where n.title = 'Support'").param(graph).update();
             tx.sql("insert into nodes (id, tenant_id, graph_id, title) values (?, ?, ?, 'Secret')").params(node, tenant.value(), graph).update();
         });
-        version(node, 1, "{}", "0151 234");
-        version(node, 2, "{}", null);
+        version(node, 1, "{}", "0151 234", "x");
+        version(node, 2, "{}", null, "x");
+        transactions.runInTenant(tenant, tx -> tx.sql("insert into charter_changes (id, tenant_id, graph_id, number, made_at, made_by, how, reasons) "
+                + "values (?, ?, ?, 1, now(), '0151 234', 'hand', array['0151 234'])").params(Uuid7.generate(), tenant.value(), graph).update());
         TenantId other = TenantId.generate();
         company(other, "Another " + other);
 
@@ -209,9 +213,9 @@ class ErasureIT {
         assertThat(erasure.erase(OrgFileReader.read(clean), Optional.empty(), PHONE, preview.code(), history)).isEqualTo("Nothing in the database said it.");
     }
 
-    private void version(UUID node, int version, String spec, String source) {
+    private void version(UUID node, int version, String spec, String source, String summary) {
         transactions.runInTenant(tenant, tx -> tx.sql("insert into charter_versions (id, tenant_id, node_id, version, spec, source_text, summary) "
-                + "values (?, ?, ?, ?, ?::jsonb, ?, 'x')").params(Uuid7.generate(), tenant.value(), node, version, spec, source).update());
+                + "values (?, ?, ?, ?, ?::jsonb, ?, ?)").params(Uuid7.generate(), tenant.value(), node, version, spec, source, summary).update());
     }
 
     /** As deploy/org.sh does it: the edit goes into the history first. */
