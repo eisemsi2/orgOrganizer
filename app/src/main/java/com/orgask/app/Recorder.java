@@ -130,7 +130,7 @@ final class Recorder {
             messages.println("The file has edits that are in no change yet. They become change %d, so that you can bring them back, too.\n".formatted(last - 1));
         }
         messages.println("Change %d brings back the charters as they were after change %d:\n\n%s".formatted(last, number, CharterHistoryText.difference(
-                charters(yaml), restored.history().changes().getLast().charters())));
+                restored.history().after(last - 1), restored.history().changes().getLast().charters())));
         if (!others.isEmpty()) {
             messages.println();
             others.forEach(messages::println);

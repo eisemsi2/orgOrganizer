@@ -126,7 +126,7 @@ Most guarantees are **structural**: the database refuses invalid states regardle
 | What an old version says can be erased, but only all of it, search index included, and for good. Its number, position and change stay | `erased_at`, the `charter_versions_erased` constraint and the same trigger |
 | The version in use can't be erased: the newest one of an active node | The same trigger |
 | A version is deleted only together with its node, when a private graph is purged | The same trigger, and `charter_versions_no_truncate` |
-| A change never changes. Its author's name and its reasons can be emptied, because a person can ask for that, and a run that goes on adds reasons | `charter_changes_immutable` trigger |
+| A change never changes. Its author's name and its reasons can be emptied, because a person can ask for that, and a run that goes on adds reasons, unless they were erased | `charter_changes_immutable` trigger, `reasons_erased_at` and the `charter_changes_reasons_erased` constraint |
 | A version comes from a change of its own graph (FR-D2) | `charter_versions_same_graph` trigger |
 | The same change is stored once; a history that was started anew has another change 1 | `unique (graph_id, number, made_at)` |
 

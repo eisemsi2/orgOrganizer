@@ -84,7 +84,7 @@ class OrgCommandIT {
         history = loaded(history);
 
         assertThat(recorded(history, "erase", base64("zoës nummer"))).isZero();
-        assertThat(printed).startsWith("These say it:\n\n  in the database\n    CEO, version 1 of ").contains("\n    CEO, change 1 of 30 Dec 2026\n");
+        assertThat(printed).startsWith("These say it:\n\n  in the database\n    CEO, version 1 of ").contains("\n    CEO, change 1 of 30 Dec 2026: strategy, Zoës Nummer 0151\n");
         assertThat(summaries()).as("nothing has gone yet").containsExactly("strategy, Zoës Nummer 0151", "strategy");
         String code = printed.lines().filter(line -> line.startsWith(OrgCommand.CODE)).findFirst().orElseThrow().substring(OrgCommand.CODE.length());
         assertThat(recorded(history, "erase", base64("zoës nummer"), "wrong")).isEqualTo(1);

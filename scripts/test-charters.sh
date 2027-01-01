@@ -605,6 +605,8 @@ says "files that still say it are named" "These files still say it. Change or de
 org clean '0151 234\n' '{"one":1}'
 says "also if nothing else does" "yourself:
   $work/setup/org.yaml.20261230-154212"
+COPY='answers: 20151 234, 0151 2345\n'; org clean '0151 234\n' '{"one":1}'
+is "another number isn't meant" "0" "$(printf '%s\n' "$shown" | grep -c yourself || true)"
 COPY='nothing\n'; org new '0151 234\ny\n' '{"x":"0151 234 and 0151 234"}'; unset COPY
 says "the history, too" "yourself:
   $kept

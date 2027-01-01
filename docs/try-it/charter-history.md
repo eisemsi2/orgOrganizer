@@ -153,7 +153,7 @@ and try again:
 ./deploy/org.sh bakery.yaml erase
 ```
 
-*Expect:* a list with one version in the database and one change in the history. After `y`, both are empty. At the end it names a file that still has the
+*Expect:* a list with one version in the database and one change in the history, each with a quote. After `y`, both are empty. At the end it names a file that still has the
 number, `bakery.yaml.bak`: your own copy, from `sed`.
 
 ```bash

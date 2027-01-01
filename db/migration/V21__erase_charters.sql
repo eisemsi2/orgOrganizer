@@ -2,10 +2,12 @@
 --
 --   charter_versions.erased_at   when its text was emptied: all of it, for good, and never that of the charter in use
 --   charter_changes.reasons      can be emptied, too, because a reason can repeat what a charter says
+--   charter_changes.reasons_erased_at   when; from then on nothing is added, because somebody's older history still has the reasons
 --
 -- Reverse (what was erased stays erased, and then looks like a charter that says nothing):
 --   create or replace function charter_versions_immutable() and charter_changes_immutable() as in V20;
 --   alter table charter_versions drop column erased_at;   -- and its constraint with it
+--   alter table charter_changes drop column reasons_erased_at;
 
 alter table charter_versions
     add column erased_at timestamptz,
@@ -14,6 +16,10 @@ alter table charter_versions
 
 comment on column charter_versions.erased_at is
     'When somebody erased what this version said. Its number, position and change stay, so that decisions still point to something.';
+
+alter table charter_changes
+    add column reasons_erased_at timestamptz,
+    add constraint charter_changes_reasons_erased check (reasons_erased_at is null or reasons = '{}');
 
 create or replace function charter_versions_immutable() returns trigger
     language plpgsql
@@ -53,8 +59,9 @@ begin
         return old;
     end if;
     if new.made_by is distinct from old.made_by and new.made_by is not null
-       or new.reasons[1:cardinality(old.reasons)] is distinct from old.reasons and new.reasons <> '{}'
-       or to_jsonb(new) - 'made_by' - 'reasons' is distinct from to_jsonb(old) - 'made_by' - 'reasons' then
+       or new.reasons[1:cardinality(old.reasons)] is distinct from old.reasons and new.reasons_erased_at is null
+       or new.reasons_erased_at is distinct from old.reasons_erased_at and old.reasons_erased_at is not null
+       or to_jsonb(new) - array['made_by', 'reasons', 'reasons_erased_at'] is distinct from to_jsonb(old) - array['made_by', 'reasons', 'reasons_erased_at'] then
         raise exception using errcode = '42501', message = 'a change only gets further reasons, and its author and its reasons can be erased';
     end if;
     return new;

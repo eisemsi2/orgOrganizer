@@ -655,6 +655,8 @@ class ChartersCommandTest {
 
         assertThat(file()).contains("knows: Vouchers never expire.\n").doesNotContain("refunds");
         assertThat(changes(history())).hasSize(5);
+        recorded(history, FILE.replace("      answers: refunds\n      knows: Refunds take 14 days.\n", ""), "restore", "1");
+        assertThat(messages).contains("     Support, answers\n       + refunds\n").as("nobody has erased anything").doesNotContain("erased");
     }
 
     @Test

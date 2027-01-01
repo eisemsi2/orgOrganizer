@@ -52,8 +52,12 @@ select test.assert((select erased_at is not null from charter_versions where id 
 
 -- Why something changed can say it, too
 select test.assert_fails($q$update charter_changes set reasons = array['x'] where id = test.id('v1 change')$q$, '42501', 'single reasons cannot be taken out');
-select test.assert_fails($q$update charter_changes set reasons = '{}', number = 8 where id = test.id('v1 change')$q$, '42501', 'nothing changes along with it');
-update charter_changes set reasons = '{}' where id = test.id('v1 change');
+select test.assert_fails($q$update charter_changes set reasons = '{}', reasons_erased_at = now(), number = 8 where id = test.id('v1 change')$q$, '42501', 'nothing changes along with it');
+select test.assert_fails($q$update charter_changes set reasons = '{}' where id = test.id('v1 change')$q$, '42501', 'not without a note');
+select test.assert_fails($q$update charter_changes set reasons_erased_at = now() where id = test.id('v1 change')$q$, '23514', 'nor a note without it');
+update charter_changes set reasons = '{}', reasons_erased_at = now() where id = test.id('v1 change');
+select test.assert_fails($q$update charter_changes set reasons = array['Phones: Sales answers', 'x'] where id = test.id('v1 change')$q$, '23514', 'they cannot come back');
+select test.assert_fails($q$update charter_changes set reasons = array['x'], reasons_erased_at = null where id = test.id('v1 change')$q$, '42501', 'not even without the note');
 select test.assert((select reasons = '{}' and number = 1 and made_by = 'Maya' from charter_changes where id = test.id('v1 change')), 'all of them can be erased');
 
 -- Nobody else's

@@ -72,11 +72,11 @@ class ErasureIT {
                 These say it:
 
                   in the database
-                    Support, version 1 of %1$s
-                    Support, version 2 of %1$s
+                    Support, version 1 of %1$s: returns, 0151 234
+                    Support, version 2 of %1$s: At night, ring 0151 234.
                   in the history next to the file
-                    Support, change 1 of 28 Dec 2026
-                    Support, change 2 of 29 Dec 2026
+                    Support, change 1 of 28 Dec 2026: returns, 0151 234
+                    Support, change 2 of 29 Dec 2026: At night, ring 0151 234.
 
                 All that each of them says goes, not only these words. The numbers and dates stay. Nobody can bring it back, and "restore" can't either.""".formatted(today));
         assertThat(versions()).as("a preview changes nothing").containsExactly("CEO 1 strategy", "Support 1 returns, 0151 234",
@@ -118,11 +118,11 @@ class ErasureIT {
         Erasure.Preview preview = erasure.preview(more, ida, history);
         assertThat(preview.text()).contains("""
                   in the database
-                    who made change 1 of 28 Dec 2026
-                    why change 2 of 29 Dec 2026 was made
+                    who made change 1 of 28 Dec 2026: Ida Berg
+                    why change 2 of 29 Dec 2026 was made: Ida's shifts: Support answers
                   in the history next to the file
-                    who made change 1 of 28 Dec 2026
-                    why change 2 of 29 Dec 2026 was made
+                    who made change 1 of 28 Dec 2026: Ida Berg
+                    why change 2 of 29 Dec 2026 was made: Ida's shifts: Support answers
                 """);
         assertThat(erasure.erase(more, ida, preview.code(), history)).isEqualTo("Erased 2 texts in the database.");
 
@@ -136,6 +136,12 @@ class ErasureIT {
         load(history.without(ida), more.replace("strategy", "plans"), new Run(TUESDAY.at().plusHours(1), "Tom"));
         assertThat(rows("select number || ' ' || coalesce(made_by, '-') || ' ' || reasons::text from charter_changes order by number"))
                 .as("loading the file again brings nothing back").containsExactly("1 - {\"first version\"}", "2 Tom {}", "3 Tom {\"edited by hand\"}");
+        // Somebody else loads the file with a history from before. The charter comes back as a new one, but change 2 stays as it is
+        OrgSetup setup = new OrgSetup(transactions);
+        setup.apply(clean, setup.preview(clean, Optional.of(history)).code(), history);
+        setup.apply(more, setup.preview(more, Optional.of(history)).code(), history);
+        assertThat(rows("select number || ' ' || coalesce(made_by, '-') || ' ' || reasons::text || ' ' || (select count(*) from charter_versions where change_id = c.id) "
+                + "from charter_changes c where number = 2")).containsExactly("2 Tom {} 2");
     }
 
     @Test
@@ -159,6 +165,21 @@ class ErasureIT {
         assertThat(versions()).contains("Support 1 returns\nKnows: At night, ring 0151\n234.");
     }
 
+    @Test
+    void partsOfOtherWordsStayAndAreNamed() {
+        CharterHistory history = load(load(CharterHistory.EMPTY, clean.replace("returns", "holidays, Friday, Idas Nummer"), MONDAY), clean.replace("returns", "Ida"), TUESDAY);
+        CharterHistory now = load(history, clean.replace("returns", "holidays"), new Run(TUESDAY.at().plusHours(1), "Tom"));
+        String yaml = clean.replace("returns", "holidays");
+
+        Erasure.Preview preview = erasure.preview(yaml, new Words("Ida"), now);
+
+        assertThat(preview.text()).contains("    Support, version 2 of " + today + ": Ida\n").doesNotContain("version 1", "version 3")
+                .endsWith("\n\nOnly whole words count, so these stay: Friday, Idas, holidays. If one of them has to go, run this again with it.");
+        assertThat(erasure.preview(yaml, new Words("Numm"), now).text()).startsWith("Nothing old says this.").endsWith("\n\nOnly whole words count, so these stay: Nummer. "
+                + "If one of them has to go, run this again with it.");
+        assertThat(erasure.preview(yaml, new Words("holiday"), now).code()).as("nor is the charter in use in the way").isEmpty();
+    }
+
     /** SQL can store what an org file never says. */
     @Test
     void theSourceAndOtherPartsOfACharterCount() {
@@ -171,8 +192,8 @@ class ErasureIT {
 
         Erasure.Preview preview = erasure.preview(clean, PHONE, CharterHistory.EMPTY);
 
-        assertThat(preview.text()).contains("    Support, version 2 of " + today + "\n    Support, version 3 of " + today
-                + "\n    Support, version 4 of " + today + "\n\n").doesNotContain("version 1 ", "version 5", "history next to");
+        assertThat(preview.text()).contains("    Support, version 2 of " + today + ": ring \"0151 234\"\n    Support, version 3 of " + today
+                + ": knows: 0151 234\n    Support, version 4 of " + today + ": 0151 234\n\n").doesNotContain("version 1 ", "version 5", "history next to");
         assertThat(erasure.erase(clean, PHONE, preview.code(), CharterHistory.EMPTY)).isEqualTo("Erased 3 texts in the database.");
         assertThat(everything()).noneMatch(row -> row.contains("0151"));
     }
@@ -209,7 +230,7 @@ class ErasureIT {
 
         Erasure.Preview preview = erasure.preview(OrgFileReader.read(clean), Optional.empty(), PHONE, history);
 
-        assertThat(preview.text()).contains("These say it:\n\n  in the history next to the file\n    Support, change 1 of 28 Dec 2026\n\n");
+        assertThat(preview.text()).contains("These say it:\n\n  in the history next to the file\n    Support, change 1 of 28 Dec 2026: At night, ring 0151 234.\n\n");
         assertThat(erasure.erase(OrgFileReader.read(clean), Optional.empty(), PHONE, preview.code(), history)).isEqualTo("Nothing in the database said it.");
     }
 

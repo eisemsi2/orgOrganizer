@@ -90,29 +90,24 @@ public final class CharterHistoryText {
         return String.join("\n", lines);
     }
 
-    /** Where a history says these words. */
+    /** Where a history says these words, each with a quote. */
     static List<String> saying(CharterHistory history, Words words) {
         List<String> places = new ArrayList<>();
         for (CharterChange change : history.changes()) {
-            CharterChange without = change.without(words);
-            without.charters().forEach((title, charter) -> {
-                if (!charter.equals(change.charters().get(title))) {
-                    places.add("%s, change %d of %s".formatted(oneLine(title), change.number(), day(change.at())));
-                }
-            });
-            places.addAll(whoAndWhy(change.number(), change.at(), !without.who().equals(change.who()),
-                    !without.why().equals(change.why()) || !without.tests().equals(change.tests())));
+            change.charters().forEach((title, charter) -> charter.filter(words::in).ifPresent(some -> places.add(
+                    "%s, change %d of %s: %s".formatted(oneLine(title), change.number(), day(change.at()), words.quote(some)))));
+            places.addAll(whoAndWhy(change.number(), change.at(), change.who(), change.reasons(), words));
         }
         return places;
     }
 
-    static List<String> whoAndWhy(int number, OffsetDateTime at, boolean who, boolean why) {
+    static List<String> whoAndWhy(int number, OffsetDateTime at, String who, List<String> why, Words words) {
         List<String> places = new ArrayList<>();
-        if (who) {
-            places.add("who made change %d of %s".formatted(number, day(at)));
+        if (words.in(who)) {
+            places.add("who made change %d of %s: %s".formatted(number, day(at), words.quote(List.of(who))));
         }
-        if (why) {
-            places.add("why change %d of %s was made".formatted(number, day(at)));
+        if (why.stream().anyMatch(words::in)) {
+            places.add("why change %d of %s was made: %s".formatted(number, day(at), words.quote(why)));
         }
         return places;
     }

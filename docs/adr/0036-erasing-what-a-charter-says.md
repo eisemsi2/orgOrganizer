@@ -16,8 +16,11 @@ file, so nobody who asks gets it any more. But charter 2 and charter 3 still hav
 **1. You type the words, and OrgAsk finds every old charter that says them.** `./deploy/org.sh org.yaml erase` asks "What has to go?". Ida's number is
 in two versions in the database and in two changes in the history, which have other numbers. Nobody should have to find all four, and forget one.
 Capital letters, line breaks and the number of spaces don't matter. Apart from that the words must be exact: `0151 234` doesn't find `0151-234`, and it says so.
+They only count as whole words, because whoever erases Ida doesn't mean Friday. But "Idas Nummer" could be meant, and only a person knows that. So it names
+the longer words that it leaves alone.
 
-**2. It shows the list and asks first.** Without a clear yes nothing happens. If something has changed between the list and the yes, it refuses.
+**2. It shows the list and asks first.** Every place comes with a quote, so you see whether it's the right Ida. Without a clear yes nothing happens. If something
+has changed between the list and the yes, it refuses.
 
 **3. The whole text of such a charter goes, not only the words.** So every stored version is either exactly what it was, or empty. If single words could go, nobody
 could rely on any old charter any more. What stays is that it existed: number, position, date and change. Old decisions still point to it.
@@ -26,7 +29,8 @@ could rely on any old charter any more. What stays is that it existed: number, p
 too. The last charter of a position that is gone isn't in use.
 
 **5. Reasons and names count as well.** "Ida's night shifts: Support answers" can be the reason for a change, and Ida can have made one herself. If one
-of them has the words, all reasons of that change are emptied, or its author.
+of them has the words, all reasons of that change are emptied, or its author. That's for good, too: if somebody loads the file with an older copy of the history,
+the database doesn't take the reasons back.
 
 **6. The audit log keeps that something was erased,** when, and from which version or change: `charter.erased`, `charter_change.reasons_erased`,
 `charter_change.author_erased`. It doesn't keep what was erased or what was typed.

@@ -21,7 +21,7 @@ one_line() { tr -s '[:space:]' ' ' | sed -e 's/^ //' -e 's/ $//'; }
 name_files() {
   still=""
   for other in "$file"* "$history"; do
-    if [ -f "$other" ] && one_line < "$other" | grep -qiF -e "$(printf '%s' "$said" | one_line)"; then still="$still
+    if [ -f "$other" ] && one_line < "$other" | grep -qiwF -e "$(printf '%s' "$said" | one_line)"; then still="$still
   $other"; fi
   done
   [ -z "$still" ] || printf '\nThese files still say it. Change or delete them yourself:%s\n' "$still"

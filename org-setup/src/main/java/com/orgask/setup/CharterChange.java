@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.stream.Stream;
 
 /**
  * What one run did to the charters of an org file (ADR-0034).
@@ -30,6 +31,11 @@ public record CharterChange(int number, OffsetDateTime at, String who, How how, 
         why = List.copyOf(why);
         charters = Collections.unmodifiableMap(new LinkedHashMap<>(charters));   // in the order of the org
         tests = List.copyOf(tests);
+    }
+
+    /** Why it was made, and the topics that were tested for that. */
+    List<String> reasons() {
+        return Stream.concat(why.stream(), tests.stream().filter(Tests::ofATopic).map(Tests::about)).toList();
     }
 
     /** Without what says these words: a charter goes as a whole, and so do the reasons and the author. */
@@ -63,7 +69,11 @@ public record CharterChange(int number, OffsetDateTime at, String who, How how, 
         }
 
         private Tests without(Words words) {
-            return words.in(about) && !List.of(REVIEW, EARLIER_REVIEW).contains(about) ? about(ERASED) : this;
+            return ofATopic() && words.in(about) ? about(ERASED) : this;
+        }
+
+        private boolean ofATopic() {
+            return !List.of(REVIEW, EARLIER_REVIEW).contains(about);
         }
 
         private Tests about(String other) {
