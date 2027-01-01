@@ -169,7 +169,8 @@ public final class CharterReview {
         List<String> titles = comparable(before);
         double routed = decisions() * RUNS * 0.8;   // same calls are free
         double perPosition = 2 + 2 * 2 * Trials.TOPIC_QUESTIONS * routed + 2 * Trials.TOPIC_QUESTIONS;
-        int calls = (int) Math.round(titles.size() * perPosition + 0.5 * questions * routed);
+        long agents = titles.stream().filter(title -> chart.position(title).answersFromCharter()).count();
+        int calls = (int) Math.round(titles.size() * perPosition + agents * 2 * 2 * RUNS * Trials.TOPIC_QUESTIONS + 0.5 * questions * routed);
         return titles.isEmpty() ? Optional.empty() : Optional.of(new Estimate.ForEdits(titles, calls,
                 new TokenUsage(Math.round(calls * tokensInPerCall), (long) calls * TOKENS_OUT, 0)));
     }

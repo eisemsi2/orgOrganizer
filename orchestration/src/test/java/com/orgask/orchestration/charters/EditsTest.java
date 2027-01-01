@@ -325,6 +325,15 @@ class EditsTest {
     }
 
     @Test
+    void anAgentCostsMoreBecauseItsAnswersAreChecked() {
+        before.put("Support", answers("returns, refunds, machines"));
+        int person = review().estimate(before).edits().orElseThrow().calls();
+        answeredBy.put("Support", BindingKind.AGENT);
+
+        assertThat(review().estimate(before).edits().orElseThrow().calls()).isEqualTo(person + 48);
+    }
+
+    @Test
     void questionsThatAreMissingLeaveItOpen() {
         before.put("Support", answers("returns, refunds, machines"));
         before.put("Billing", answers("invoices"));

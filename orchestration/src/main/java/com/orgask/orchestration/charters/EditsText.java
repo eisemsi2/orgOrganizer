@@ -8,6 +8,9 @@ import java.util.stream.Collectors;
 /** {@link Edits} in words for the person who made them. */
 public final class EditsText {
 
+    /** Of questions that are no problem. What got worse is always named. */
+    private static final int EXAMPLES = 3;
+
     private EditsText() {}
 
     /** @param since the change before the edits */
@@ -16,9 +19,11 @@ public final class EditsText {
         List<Score> scores = comparison.scores();
         StringBuilder text = new StringBuilder("Your edits by hand since change %d: %s\n\n".formatted(since, ReviewText.listed(edits.titles(), "and")));
         if (edits.tested()) {
-            long about = scores.stream().filter(Score::aboutTopic).count();
-            text.append("   %s: %s, %s of them about what you edited. With the charters before and now:\n".formatted(
-                            SuggestionText.verdict(comparison.verdict()), ReviewText.count(scores.size(), "test question"), about == 0 ? "none" : about))
+            int claimed = edits.contested().size();
+            long about = claimed + scores.stream().filter(Score::aboutTopic).count();
+            text.append("   %s: %s, %s of them about what you edited.%s With the charters before and now:\n".formatted(
+                            SuggestionText.verdict(comparison.verdict()), ReviewText.count(scores.size(), "test question"), about == 0 ? "none" : about,
+                            claimed == 0 ? "" : " Those that another charter claims as well (%d) don't make it better.".formatted(claimed)))
                     .append(line(scores, Score::right, "reached the right position")).append(line(scores, Score::only, "reached nobody else"))
                     .append(line(scores.stream().filter(score -> score.answered().isPresent()).toList(), score -> score.answered().orElseThrow(),
                             "of those for agents have their answer in the charter"))
@@ -38,8 +43,11 @@ public final class EditsText {
     }
 
     private static String byPosition(List<Moved> questions, String headline) {
-        return questions.stream().map(Moved::to).distinct().map(title -> "     " + headline.formatted(title) + "\n"
-                + SuggestionText.quoted(questions.stream().filter(one -> one.to().equals(title)).map(Moved::question).toList())).collect(Collectors.joining());
+        return questions.stream().map(Moved::to).distinct().map(title -> {
+            List<String> all = questions.stream().filter(one -> one.to().equals(title)).map(Moved::question).toList();
+            return "     " + headline.formatted(title) + "\n" + SuggestionText.quoted(all.stream().limit(EXAMPLES).toList())
+                    + (all.size() > EXAMPLES ? "       and %d more\n".formatted(all.size() - EXAMPLES) : "");
+        }).collect(Collectors.joining());
     }
 
     private static String line(List<Score> scores, Function<Score, Score.Pair> value, String what) {

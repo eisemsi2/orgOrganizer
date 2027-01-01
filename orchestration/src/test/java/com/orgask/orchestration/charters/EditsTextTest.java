@@ -6,6 +6,7 @@ import com.orgask.orchestration.charters.Edits.Moved;
 import com.orgask.orchestration.charters.Score.Pair;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /** ADR-0037: what a person reads about their edits. */
@@ -24,7 +25,7 @@ class EditsTextTest {
         assertThat(EditsText.of(edits, 4)).isEqualTo("""
                 Your edits by hand since change 4: Support and Billing
 
-                   BETTER: 3 test questions, 2 of them about what you edited. With the charters before and now:
+                   BETTER: 3 test questions, 3 of them about what you edited. Those that another charter claims as well (1) don't make it better. With the charters before and now:
                    67% → 100%  reached the right position
                    33% → 100%  reached nobody else
                    0% → 100%  of those for agents have their answer in the charter
@@ -54,6 +55,26 @@ class EditsTextTest {
                    If you wanted that, leave it as it is.
                    Not checked:
                      Some questions about your edits: no JSON
+                """);
+    }
+
+    @Test
+    void afterAWideEditThreeExamplesAreEnough() {
+        List<Moved> many = IntStream.rangeClosed(1, 5).mapToObj(i -> new Moved("q" + i, "Billing")).toList();
+        Edits edits = new Edits(List.of("Support"), new Comparison(Verdict.CANNOT_TELL, List.of(score("a", true, ALWAYS, ALWAYS, Optional.empty())),
+                List.of(), List.of(), List.of()), many, many.subList(0, 4), List.of());
+
+        assertThat(EditsText.of(edits, 1)).endsWith("""
+                     Now goes to Billing, as the charters say:
+                       "q1"
+                       "q2"
+                       "q3"
+                       and 2 more
+                     Billing answers this as well, by its charter:
+                       "q1"
+                       "q2"
+                       "q3"
+                       and 1 more
                 """);
     }
 

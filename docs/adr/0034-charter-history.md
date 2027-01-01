@@ -37,7 +37,8 @@ that of the person who runs the command, and the history says "edited by hand", 
 compared. For edits that were tested, the history keeps how often all test questions of that run reached the right position, and nobody else, with
 the old charters and with the new ones, and the verdict (ADR-0029). If several edits were picked that were only tested one by one, each keeps its own
 numbers, because nobody has measured them together. If the same run changes charters after a review, the history says that those numbers are older.
-Facts that are added after the edits aren't in the numbers of the edits. For first charters and edits by hand there is no before, so it's only what the next review measures.
+Facts that are added after the edits aren't in the numbers of the edits. For first charters there is no before, so it's only what the next review measures. Edits by
+hand are compared with the charters before them since [ADR-0037](0037-edits-by-hand-are-tested.md).
 
 **5. `history`, `history 3`, `restore 2`.** The first lists all changes, the second shows one with its charters before and after. `restore 2` brings back the
 charters as they were after change 2, as a new change:
@@ -48,7 +49,8 @@ charters as they were after change 2, as a new change:
 **6. A history that can't be read stops everything, before it costs anything.** The message names the line. Numbers that are missing or there twice,
 for example after a merge in Git, count as unreadable.
 
-**7. The history goes nowhere.** The model gets neither the names nor old charters. A container can't see your files, so the script passes the history to
+**7. The history goes nowhere.** The model gets neither the names nor old charters. (Since [ADR-0037](0037-edits-by-hand-are-tested.md), it gets the old
+charters of positions that you edited by hand, and you're told before.) A container can't see your files, so the script passes the history to
 OrgAsk together with the org file, and OrgAsk prints both back.
 
 ## Consequences
