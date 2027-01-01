@@ -355,7 +355,9 @@ class CheckCommandIT {
                 insert into llm_providers (id, tenant_id, name, api_style, base_url, secret_ref)
                 select gen_random_uuid(), tenants.id, more.name, 'openai_compatible', 'https://' || more.name || '.test', 'env:MODEL_API_KEY' from tenants, (values ('second'), ('unused')) as more(name)""");
         jdbcIn("Acme", "update node_bindings set model = 'own-model', llm_provider_id = (select id from llm_providers where name = 'second') where kind = 'agent'");
-        jdbcIn("Acme", "update node_bindings set model = 'former-model', llm_provider_id = (select id from llm_providers where name = 'unused') where kind = 'human'");
+        jdbcIn("Acme", """
+                insert into node_bindings (node_id, tenant_id, kind, llm_provider_id, model)
+                select n.id, n.tenant_id, 'human', p.id, 'model-of-a-former-agent' from nodes n, llm_providers p where n.title = 'Kitchen' and p.name = 'unused'""");
 
         assertThat(check()).isZero();
 
