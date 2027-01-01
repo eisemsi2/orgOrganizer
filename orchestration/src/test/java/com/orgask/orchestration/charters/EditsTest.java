@@ -248,6 +248,33 @@ class EditsTest {
     }
 
     @Test
+    void aPersonNeedsNoFactsForATopicThatAnAgentHad() {
+        answeredBy.put("Support", BindingKind.AGENT);
+        before.put("Support", new Charter("returns, refunds, machines", Optional.empty(), Optional.of("refunds take a week")));
+        now.put("Support", new Charter("returns, machines", Optional.empty(), Optional.of("machines last long")));
+        before.put("Billing", answers("invoices"));
+
+        assertThat(test().comparison().scores()).filteredOn(score -> score.owner().equals("Billing")).isNotEmpty()
+                .allSatisfy(score -> assertThat(score.answered()).isEmpty());
+    }
+
+    @Test
+    void withOneAnswerMissingItIsNotCalledBetter() {
+        before.put("Support", answers("returns, machines"));
+        before.put("Billing", answers("invoices, refunds"));
+        now.put("Support", answers("returns, refunds, machines"));
+        now.put("Billing", answers("invoices"));
+        assertThat(test().comparison().verdict()).isEqualTo(Verdict.BETTER);
+        tested.clear();
+        fails = request -> request.output().name().equals("names_topic") && first(QUESTION, request.input()).equals("New 1 about refunds?");
+
+        Edits edits = test();
+
+        assertThat(edits.comparison().scores()).filteredOn(Score::aboutTopic).as("the others would be enough").hasSizeGreaterThan(4);
+        assertThat(edits.comparison().verdict()).isEqualTo(Verdict.CANNOT_TELL);
+    }
+
+    @Test
     void ifNobodyCanSayWhoseAQuestionIsNowItIsNotLost() {
         before.put("Support", answers("returns, refunds, machines"));
         before.put("Billing", answers("invoices"));

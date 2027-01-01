@@ -139,8 +139,7 @@ final class BeforeAfter {
             for (Case one : test.cases()) {
                 Position before = one.answered();
                 Position after = test.after().position(one.after().owner().title());
-                if (before.answersFromCharter() && after.answersFromCharter()
-                        && (test.changed().contains(before.title()) || test.changed().contains(after.title()))
+                if (before.answersFromCharter() && after.answersFromCharter() && test.changed().contains(before.title())
                         && (first || one.score(test.before()).answered().filter(Comparison::looksLost).isPresent())) {
                     for (int i = 0; i < times; i++) {
                         checks.add(new Check(one, after, one.answersAfter()));

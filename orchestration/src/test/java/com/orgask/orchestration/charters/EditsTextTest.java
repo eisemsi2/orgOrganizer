@@ -101,6 +101,7 @@ class EditsTextTest {
                 """);
         assertThat(edits.tested()).isFalse();
         assertThat(edits.settled()).isFalse();
+        assertThat(new Edits(edits.titles(), edits.comparison(), List.of(), List.of(), List.of(), true).settled()).as("nothing was compared").isFalse();
     }
 
     @Test
