@@ -426,7 +426,10 @@ class CheckCommandIT {
 
         assertThat(check()).isZero();
 
-        assertThat(line("Slack")).isEqualTo("note   Slack        is off, so nobody gets a message about a question");
+        assertThat(printed).contains("""
+                note   Slack        is off, so nobody gets a message about a question
+                                    To change it: docs/try-it/slack.md says how to turn it on
+                """);
         assertThat(printed).doesNotContain("People").endsWith("\nNothing is missing.\n");
     }
 
@@ -538,11 +541,17 @@ class CheckCommandIT {
 
     @Test
     void settingsThatCannotBeRead() {
-        settings.put("orgask.slack.tenant-id", "acme");
+        settings.put("orgask.slack.tenant-id", "xoxb-secret");   // in the wrong place
 
         assertThat(check()).isEqualTo(1);
 
-        assertThat(line("Settings")).isEqualTo("WRONG  Settings     orgask.slack.tenant-id can't be read: Invalid UUID string: acme");
+        assertThat(line("Settings")).isEqualTo("WRONG  Settings     orgask.slack.tenant-id has to be a UUID, and isn't");
+        assertThat(printed).doesNotContain("secret");
+
+        settings.clear();
+        settings.put("spring.datasource.url", "jdbc:nothing:secret");
+        check();
+        assertThat(line("Settings")).isEqualTo("WRONG  Settings     can't be read, probably ORGASK_DB_URL (DataSourceBeanCreationException)");
     }
 
     @Test

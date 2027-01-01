@@ -49,6 +49,6 @@ record Finding(Kind kind, String item, String text, String fix) {
     }
 
     String lines() {
-        return "%-7s%-13s%s\n%s".formatted(kind.label, item, text, fix.isEmpty() ? "" : " ".repeat(20) + "To fix it: " + fix + "\n");
+        return "%-7s%-13s%s\n%s".formatted(kind.label, item, text, fix.isEmpty() ? "" : " ".repeat(20) + (kind == Kind.NOTE ? "To change it: " : "To fix it: ") + fix + "\n");
     }
 }

@@ -108,8 +108,7 @@ final class CheckCommand {
                 .properties("logging.level.root=off", "spring.datasource.hikari.connection-timeout=5000").run(settings)) {
             new InstallationCheck(context, outside, tell).run(stopped);
         } catch (RuntimeException e) {
-            tell.accept(Finding.wrong("Settings", setting(e) + "can't be read: " + oneLine(NestedExceptionUtils.getMostSpecificCause(e).getMessage()),
-                    "correct it in .env, then run docker compose up -d"));
+            tell.accept(Finding.wrong("Settings", unreadable(e), "correct it in .env, then run docker compose up -d"));
         }
         long wrong = findings.stream().filter(finding -> finding.kind() == Finding.Kind.WRONG).count();
         long unknown = findings.stream().filter(finding -> finding.kind() == Finding.Kind.UNKNOWN).count();
@@ -123,13 +122,14 @@ final class CheckCommand {
                 : wrong == 0 ? unknown + " couldn't be checked." : things + ", and " + unknown + " couldn't be checked.";
     }
 
-    /** The setting's name and a space, if that's what went wrong. */
-    private static String setting(Throwable e) {
-        return e == null ? "" : e instanceof BindException binding ? binding.getName() + " " : setting(e.getCause());
-    }
-
-    private static String oneLine(String text) {
-        return text == null ? "" : ChartersCommand.oneLine(text).strip();
+    /** Never the value, and no message that could repeat it: somebody may have put a token in the wrong place. */
+    private static String unreadable(RuntimeException failure) {
+        for (Throwable at = failure; at != null; at = at.getCause()) {
+            if (at instanceof BindException setting) {
+                return setting.getName() + " has to be a " + setting.getTarget().getType().resolve(Object.class).getSimpleName() + ", and isn't";
+            }
+        }
+        return "can't be read, probably ORGASK_DB_URL (" + NestedExceptionUtils.getMostSpecificCause(failure).getClass().getSimpleName() + ")";
     }
 
     /** Not a {@code @Configuration}, so that the application itself never picks it up. */

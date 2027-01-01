@@ -36,7 +36,9 @@ provider has. It costs far less than a cent, and the question says nothing about
 **5. It changes nothing.** No message in Slack, no row in the database, and no link between a person and a Slack account. That happens when the first question
 comes. It opens no second Slack connection, because Slack would send it a part of the real questions.
 
-**6. One broken item doesn't hide the others.** If the database is down, it still checks the Slack tokens, and says which items it couldn't check.
+**6. One broken item doesn't hide the others.** If the database is down, it still checks the Slack tokens, and says which items it couldn't check. Those get a `?`
+and not a `WRONG`, and the check doesn't pass. The same goes for what only needs a moment: after `docker compose down` and `up`, Temporal is there but can't say
+anything about questions for up to a minute. The check looks three times within some seconds before it reports anything like that.
 
 **7. It never prints a secret.** It names the setting, such as `SLACK_BOT_TOKEN`, and never its value. It does print names and addresses of people it can't reach, for
 whoever runs it has the org file anyway.
@@ -44,6 +46,7 @@ whoever runs it has the org file anyway.
 **8. Slack that is off isn't an error.** Somebody may want to try the REST API first. It's said, but the check passes.
 
 ## Consequences
+- What it says how to fix is written for Docker (`docker compose up -d`). Without Docker the same things are wrong, but you restart OrgAsk your own way.
 - It can take a while in a big company: Slack answers about 50 address questions a minute. It waits when Slack asks it to.
 - It finds what is wrong now. Nothing tells you when a key stops working next week.
 - Comparing permissions covers the org (company, positions), not every old question, so its length depends on the org and not on its history.

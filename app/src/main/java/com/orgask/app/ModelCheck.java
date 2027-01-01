@@ -42,7 +42,7 @@ final class ModelCheck {
         Map<ProviderConfig, Set<String>> used = transactions.inTenant(company.id(), new LlmProviderQueries()::modelsInUse);
         if (used.isEmpty()) {
             tell.accept(Finding.note(MODEL, of + "there is none, so OrgAsk chooses whom to ask by simple rules, and no agent can answer",
-                    "if you want one, add \"model\" to org.yaml as in deploy/org.example.yaml"));
+                    "add \"model\" to org.yaml as in deploy/org.example.yaml"));
         }
         used.forEach((provider, models) -> ask(of, provider, models));
     }
