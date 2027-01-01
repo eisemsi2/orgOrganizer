@@ -52,7 +52,6 @@ whoever runs it has the org file anyway.
 - It's most useful when OrgAsk doesn't start: a wrong Slack token fills the log with a stack trace, and the check names the token.
 - It finds what is wrong now. Nothing tells you when a key stops working next week.
 - Comparing permissions covers the org (company, positions), not every old question, so its length depends on the org and not on its history.
-
 - What it finds can be repaired with a command that it names. If SpiceDB has lost something, that's `deploy/refill-permissions.sql`: it only puts everything on
   OrgAsk's list again, and OrgAsk compares and corrects, as it does after every change.
 - It has to follow the same rules as the code that sends messages. A test compares the two, so that they can't drift apart.
