@@ -102,11 +102,11 @@ case "$(org </dev/null)" in "Nothing to change"*) pass "an org file is applied, 
   *) fail "applying the same org file again would change something" ;; esac
 # The setup check, here with a real Temporal.
 check() { COMPOSE_PROJECT_NAME=orgask-selftest COMPOSE_ENV_FILES="$ORGASK_ENV_FILE" COMPOSE_FILE=compose.yaml:compose.dev.yaml \
-            ./deploy/check.sh 2>/dev/null; }
+            ./deploy/check.sh 2>"$WORK/check.err"; }
 if FOUND="$(check)"; then fail "the check finds nothing: $FOUND"; fi
 [ "$(printf '%s\n' "$FOUND" | grep -E '^(ok|note|WRONG|[?]) ' | cut -c 1-20 | sed -e 's/  */ /g' -e 's/ $//' | tr '\n' ',')" \
-  = "ok Database,ok Permissions,ok Questions,ok Your org,note Model,note Slack,WRONG Safety," ] \
-  && pass "the check finds the one thing that's wrong: identity headers" || fail "the check says: $FOUND"
+  = "ok Database,ok Permissions,ok Questions,ok Your org,note Model,note Slack,WRONG Safety," ] && [ ! -s "$WORK/check.err" ] \
+  && pass "the check finds the one thing that's wrong: identity headers" || fail "the check says: $FOUND $(cat "$WORK/check.err")"
 id() { echo "select id from $1" | sql postgres orgask; }
 T="$(id tenants)" CEO="$(id "nodes where title = 'CEO'")" MAYA="$(id "users where email = 'maya@acme.test'")"
 SAM="$(id "users where email = 'sam@acme.test'")"
