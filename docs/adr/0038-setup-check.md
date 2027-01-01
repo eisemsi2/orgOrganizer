@@ -31,7 +31,8 @@ because of a wrong Slack token, it starts a container of its own, which ends wit
 | Safety | OrgAsk believes whoever says who they are (`ORGASK_DEV_IDENTITY`) |
 
 **4. It asks each model one tiny question.** Only that shows that the key, the name and the answer format are right, and a list of models isn't something every
-provider has. It costs far less than a cent, and the question says nothing about your company.
+provider has. With Muse Ember 1.1 and Muse Spark 1.3 a check costs
+about a tenth of a cent (measured), and the question says nothing about your company.
 
 **5. It changes nothing.** No message in Slack, no row in the database, and no link between a person and a Slack account. That happens when the first question
 comes. It opens no second Slack connection, because Slack would send it a part of the real questions.
