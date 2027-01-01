@@ -54,17 +54,17 @@ something that the provider must not see, erase it first ([ADR-0036](0036-erasin
 
 ## What the first runs showed
 
-With `muse-ember-1.1`, on 2027-01-01. A made-up company with nine positions, a bakery with three, and our own with eleven, which has long charters. 69 runs:
+With `muse-ember-1.1`, on 2027-01-01. A made-up company with nine positions, a bakery with three, and our own with eleven, which has long charters. 75 runs, the last six after the code review:
 
 | Edit | Result |
 |---|---|
-| a topic taken out by accident | worse, 11 of 11 |
+| a topic taken out by accident | worse, 12 of 12 |
 | a fact taken out of an agent's charter | worse, 4 of 4 |
-| facts added to an agent's charter | better, 2 of 3 |
-| a topic moved to another position | better, 3 of 3 |
+| facts added to an agent's charter | better, 3 of 4 |
+| a topic moved to another position | better, 6 of 6 |
 | an overlap resolved | better, 2 of 3 |
 | an overlap made | can't tell, 8 of 8, and since 6 it names the other position every time (7) |
-| no real change: the same in other words, or a topic that nobody else had | can't tell, 13 of 13 |
+| no real change: the same in other words, or a topic that nobody else had | can't tell, 14 of 14 |
 | a charter made vaguer | can't tell, 5 of 5 |
 | a manager no longer names a topic of those below | worse once, can't tell 4 times |
 
