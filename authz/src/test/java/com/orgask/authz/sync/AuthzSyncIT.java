@@ -16,6 +16,7 @@ import com.orgask.testsupport.TestInfrastructure;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -136,6 +137,33 @@ class AuthzSyncIT {
         assertThat(result.touched()).isZero();
         assertThat(result.deleted()).isZero();
         assertThat(result.zedToken()).isEmpty();
+    }
+
+    @Test
+    void comparingFindsWhatSpiceDbDoesNotKnowAndChangesNothing() {
+        OrgPermissions permissions = new OrgPermissions(transactions, spiceDb);
+        assertThat(permissions.compare(org.tenant)).as("the company, two graphs and seven nodes, and nothing is there yet")
+                .isEqualTo(new OrgPermissions.Comparison(10, 10));
+        assertThat(spiceDb.read(ObjectRef.of("node", org.id("ceo")))).isEmpty();
+
+        org.run(jdbc -> jdbc.sql("""
+                        insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at, ends_at)
+                        values (?, ?, ?, ?, 'delegate', now() - interval '1 hour', now() + interval '3 days 1 second 123456 microseconds')""")
+                .params(Uuid7.generate(), org.tenant.value(), org.id("vp_sales"), org.id("zoe")).update());
+        sync();
+        assertThat(permissions.compare(org.tenant)).isEqualTo(new OrgPermissions.Comparison(10, 0));
+
+        spiceDb.write(List.of(new Relationship(ObjectRef.of("node", org.id("vp_sales")), "holder", user("zoe"), null)), List.of());
+        assertThat(permissions.compare(org.tenant)).as("more than the database says is as wrong as less").isEqualTo(new OrgPermissions.Comparison(10, 1));
+    }
+
+    @Test
+    void comparingStaysInOneCompany() {
+        sync();
+        Org other = Org.seed(TestInfrastructure.database().dataSource());
+
+        assertThat(new OrgPermissions(transactions, spiceDb).compare(org.tenant).different()).isZero();
+        assertThat(new OrgPermissions(transactions, spiceDb).compare(other.tenant).different()).isEqualTo(10);
     }
 
     // ---- helpers -------------------------------------------------------------------------------
