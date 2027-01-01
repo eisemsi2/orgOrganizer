@@ -19,6 +19,7 @@ import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 import org.springframework.boot.Banner;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
@@ -84,6 +85,9 @@ final class CheckCommand {
         }
     }
 
+    /** application.yaml sets this one apart. It would print what a tool server says, which can be anything. */
+    private static final String QUIET = "--logging.level.io.modelcontextprotocol=off";
+
     private CheckCommand() {}
 
     static boolean isMeant(String[] args) {
@@ -107,7 +111,8 @@ final class CheckCommand {
         };
         try (ConfigurableApplicationContext context = new SpringApplicationBuilder(Settings.class)
                 .web(WebApplicationType.NONE).bannerMode(Banner.Mode.OFF).logStartupInfo(false)
-                .properties("logging.level.root=off", "spring.datasource.hikari.connection-timeout=5000").run(settings)) {
+                .properties("logging.level.root=off", "spring.datasource.hikari.connection-timeout=5000")
+                .run(Stream.concat(Stream.of(settings), Stream.of(QUIET)).toArray(String[]::new))) {
             new InstallationCheck(context, outside, tell).run(stopped);
         } catch (RuntimeException e) {
             tell.accept(Finding.wrong("Settings", unreadable(e), "correct it in .env, then run docker compose up -d"));

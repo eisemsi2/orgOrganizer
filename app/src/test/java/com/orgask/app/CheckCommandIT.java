@@ -19,6 +19,7 @@ import com.orgask.llm.LlmResult;
 import com.orgask.llm.TokenUsage;
 import com.orgask.orchestration.agents.ToolCallResult;
 import com.orgask.orchestration.agents.ToolCredential;
+import com.orgask.orchestration.agents.ToolGateway;
 import com.orgask.orchestration.agents.ToolGatewayException;
 import com.orgask.orchestration.agents.ToolServer;
 import com.orgask.orchestration.agents.ToolSession;
@@ -27,9 +28,13 @@ import com.orgask.orchestration.workflow.WorkflowServer;
 import com.orgask.persistence.TenantTransactions;
 import com.orgask.setup.OrgSetup;
 import com.orgask.testsupport.TestInfrastructure;
+import com.orgask.tools.mcp.McpToolGateway;
+import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.lang.reflect.Proxy;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -41,6 +46,9 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** The setup check (ADR-0038) with a real database and SpiceDB. Temporal, the model and Slack are stand-ins. */
@@ -727,6 +735,64 @@ class CheckCommandIT {
         assertThat(connected).isEmpty();
     }
 
+    /** At level 0 the agent of "agent and person" never drafts, so it needs no tools. */
+    @Test
+    void anAgentThatNeverDraftsIsNotAsked() {
+        givenTools();
+        allow("Kitchen", "Jira", "max", "find");
+        check();
+        assertThat(connected).hasSize(1);
+        jdbcIn("Acme", "update node_bindings set autonomy_level = 0 where kind = 'hybrid'");
+        connected.clear();
+
+        check();
+
+        assertThat(tools()).isEmpty();
+        assertThat(connected).isEmpty();
+    }
+
+    @Test
+    void aHeaderWithoutAValueHidesNoOtherServer() {
+        givenTools();
+        allow("Support", "GitHub", "zoe", "list_issues");
+        allow("Kitchen", "Jira", "max", "find");
+        jdbcIn("Acme", "update mcp_servers set config = '{\"headers\": {\"X-Toolsets\": null}}' where name = 'GitHub'");
+
+        check();
+
+        assertThat(tools()).containsExactly("WRONG  Tools        Support can't use GitHub: it's registered in a way that OrgAsk can't use");
+        assertThat(connected).containsExactly("Jira max-secret");
+    }
+
+    /** With the real client, which would log what it doesn't understand. */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void nothingThatAServerSaysIsPrinted(CapturedOutput log) throws IOException {
+        HttpServer page = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        page.createContext("/", exchange -> {
+            byte[] text = "<h1>the server says</h1>".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "text/the-server-says");
+            exchange.sendResponseHeaders(200, text.length);
+            exchange.getResponseBody().write(text);
+            exchange.close();
+        });
+        page.start();
+        try {
+            givenTools();
+            allow("Support", "GitHub", "zoe", "list_issues");
+            jdbcIn("Acme", "update mcp_servers set endpoint = 'http://127.0.0.1:" + page.getAddress().getPort() + "/mcp' where name = 'GitHub'");
+            gateway = new McpToolGateway();
+
+            assertThat(check()).isEqualTo(1);
+
+            assertThat(tools()).containsExactly("WRONG  Tools        Support can't use GitHub: nothing at 127.0.0.1:" + page.getAddress().getPort() + " answers like a tool server");
+            assertThat(printed + log.getAll()).doesNotContain("server-says", "server says", "WARN");
+        } finally {
+            page.stop(0);
+        }
+    }
+
+    private ToolGateway gateway = this::connect;
     private final List<String> connected = new ArrayList<>();
     private final Map<String, RuntimeException> serverFails = new HashMap<>();
     private int open;
@@ -849,7 +915,7 @@ class CheckCommandIT {
                 "orgask.spicedb.preshared-key", TestInfrastructure.spiceDb().presharedKey(), "orgask.spicedb.plaintext", "true"));
         all.putAll(settings);
         int exit = CheckCommand.run(Stream.concat(Stream.of("check"), Stream.of(words)).toList(), new PrintStream(out, true, StandardCharsets.UTF_8),
-                new CheckCommand.Outside(environment::get, endpoint -> model(), slack(), (target, namespace) -> questions, this::connect, time -> onPause.run()),
+                new CheckCommand.Outside(environment::get, endpoint -> model(), slack(), (target, namespace) -> questions, gateway, time -> onPause.run()),
                 all.entrySet().stream().map(one -> "--" + one.getKey() + "=" + one.getValue()).toArray(String[]::new));
         printed = out.toString(StandardCharsets.UTF_8);
         return exit;

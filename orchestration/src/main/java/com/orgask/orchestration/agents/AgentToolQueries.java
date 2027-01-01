@@ -89,12 +89,15 @@ public final class AgentToolQueries {
         return tx.sql(ROWS + "where nt.node_id = ? order by s.name").param(node).query(AgentToolQueries::row).list().stream().map(row -> granted(tx, row)).toList();
     }
 
-    /** The same for all agents of the company's org. Those of private graphs are left out: whoever reads this may not know of them (FR-D2). */
+    /**
+     * The same for all agents of the company's org. At level 0 a hybrid position's agent never drafts, so that one is left out. Those of
+     * private graphs are too: whoever reads this may not know of them (FR-D2).
+     */
     public List<Granted> ofOrg(JdbcClient tx) {
         return tx.sql(ROWS + """
                         join graphs g on g.id = n.graph_id
                         join node_bindings b on b.node_id = n.id
-                        where n.status = 'active' and g.kind = 'canonical' and b.kind in ('agent', 'hybrid')
+                        where n.status = 'active' and g.kind = 'canonical' and (b.kind = 'agent' or b.kind = 'hybrid' and b.autonomy_level >= 1)
                         order by n.title, n.id, s.name""").query(AgentToolQueries::row).list().stream().map(row -> granted(tx, row)).toList();
     }
 
@@ -102,15 +105,15 @@ public final class AgentToolQueries {
         if (graph.currentHolder(tx, row.node()).filter(row.by()::equals).isEmpty()) {
             return without(row, Problem.HOLDER_CHANGED);
         }
+        if (!row.takesUserTokens()) {
+            return without(row, Problem.UNUSABLE);
+        }
         ToolServer server;
         ToolGrant grant;
         try {
             server = new ToolServer(row.server(), row.name(), new URI(row.endpoint()), headers(tx, row.server()));
             grant = new ToolGrant(row.server(), row.name(), Set.copyOf(row.tools()), scopes(tx, row.node(), row.server()), SensitivityLabel.fromDbValue(row.label()));
         } catch (URISyntaxException | IllegalArgumentException e) {   // not in the result: a malformed address may carry a secret
-            return without(row, Problem.UNUSABLE);
-        }
-        if (!row.takesUserTokens()) {
             return without(row, Problem.UNUSABLE);
         }
         if (row.reference().isEmpty()) {
@@ -156,6 +159,9 @@ public final class AgentToolQueries {
                 .param(server)
                 .query((rs, n) -> headers.put(rs.getString("key"), rs.getString("value")))
                 .list();
+        if (headers.containsValue(null)) {
+            throw new IllegalArgumentException("a header has no value");
+        }
         return headers;
     }
 

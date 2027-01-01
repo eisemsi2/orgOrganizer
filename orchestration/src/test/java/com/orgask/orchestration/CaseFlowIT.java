@@ -834,6 +834,8 @@ class CaseFlowIT {
             assertThat(call.token()).isEqualTo("github_pat_zoe");
             assertThat(call.arguments()).containsEntry("repo", "payments-api");
         });
+        assertThat(tools.serversOpened()).as("asks GitHub for tools that only read").allSatisfy(server ->
+                assertThat(server.headers()).containsEntry("X-MCP-Readonly", "true"));
         assertThat(tools.openSessions()).isZero();
         assertThat(org.query("""
                 select tc.ordinal, tc.tool, tc.arguments ->> 'repo' as repo, tc.outcome, tc.fetched_as_user_id,
@@ -879,6 +881,16 @@ class CaseFlowIT {
     @Test
     void aHolderWithoutACredentialOrWhoseSecretIsMissingGetsNoTools() {
         givenGitHubGrantedBy("zoe", "zoe", "env:ORGASK_TOOL_NOT_SET_" + org.tenant().value().toString().replace("-", "").toUpperCase(java.util.Locale.ROOT));
+
+        assertAnsweredFromTheCharterOnly();
+    }
+
+    @Test
+    void aServerThatTakesNoUserTokensIsLeftOutWhateverElseIsWrongWithIt() {
+        givenGitHubGrantedBy("zoe", "zoe", tokenOf("zoe"));
+        org.run(jdbc -> jdbc.sql("""
+                        update mcp_servers set auth_kind = 'static_secret', secret_ref = 'env:X', config = '{"headers": {"X-Toolsets": null}}' where id = ?""")
+                .param(org.id("github")).update());
 
         assertAnsweredFromTheCharterOnly();
     }
