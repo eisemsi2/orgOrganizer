@@ -11,7 +11,6 @@ import com.orgask.graph.BindingKind;
 import com.orgask.graph.GraphNode;
 import com.orgask.graph.NodeBinding;
 import com.orgask.graph.OrgGraphQueries;
-import com.orgask.llm.LlmException;
 import com.orgask.llm.ReasoningEffort;
 import com.orgask.llm.SecretResolver;
 import com.orgask.llm.TokenUsage;
@@ -23,11 +22,9 @@ import com.orgask.orchestration.StoredClaim;
 import com.orgask.orchestration.agents.AgentAnswer;
 import com.orgask.orchestration.agents.AgentAnswerer;
 import com.orgask.orchestration.agents.AgentRequest;
+import com.orgask.orchestration.agents.AgentToolQueries;
 import com.orgask.orchestration.agents.ToolAccess;
 import com.orgask.orchestration.agents.ToolCallRecord;
-import com.orgask.orchestration.agents.ToolCredential;
-import com.orgask.orchestration.agents.ToolGrant;
-import com.orgask.orchestration.agents.ToolServer;
 import com.orgask.orchestration.aggregation.AggregatedAnswer;
 import com.orgask.orchestration.aggregation.Aggregation;
 import com.orgask.orchestration.aggregation.Aggregator;
@@ -58,7 +55,6 @@ import com.orgask.orchestration.routing.RoutingDecision;
 import com.orgask.persistence.TenantTransactions;
 import io.temporal.activity.Activity;
 import java.math.BigDecimal;
-import java.net.URI;
 import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -99,7 +95,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
     private final Aggregators aggregators;
     private final CaseResultNotifier results;
     private final AgentAnswerer agents;
-    private final SecretResolver secrets;
+    private final AgentToolQueries tools;
     private static final Logger log = LoggerFactory.getLogger(CaseActivitiesImpl.class);
     private final HumanTaskNotifier notifier;
     private final OrgGraphQueries graph = new OrgGraphQueries();
@@ -110,7 +106,7 @@ public final class CaseActivitiesImpl implements CaseActivities {
     public CaseActivitiesImpl(TenantTransactions transactions, Authorizer authorizer, Routers routers,
             Aggregators aggregators, AgentAnswerer agents, SecretResolver secrets, HumanTaskNotifier notifier,
             CaseResultNotifier results) {
-        this.secrets = Objects.requireNonNull(secrets);
+        this.tools = new AgentToolQueries(graph, secrets);
         this.transactions = Objects.requireNonNull(transactions);
         this.authorizer = Objects.requireNonNull(authorizer);
         this.visibility = new ReviewVisibility(authorizer);
@@ -788,90 +784,16 @@ public final class CaseActivitiesImpl implements CaseActivities {
     }
 
     /**
-     * The tools a node's agent may use now (ADR-0025 §1): only grants made by the node's current holder (not a
-     * delegate), on servers that take a user token, with that holder's own credential. No holder, no tools. A
-     * credential that has expired or whose secret can't be resolved leaves that server out; the agent then answers
-     * from its charter, as it would with no tools.
+     * The tools a node's agent may use now (ADR-0025 §1). A server it can't use is left out; the agent then answers from its charter, as it
+     * would with no tools.
      */
     private List<ToolAccess> toolAccess(JdbcClient tx, UUID nodeId) {
-        Optional<UUID> holder = graph.currentHolder(tx, nodeId);
-        if (holder.isEmpty()) {
-            return List.of();
-        }
-        record Row(UUID serverId, String name, String endpoint, List<String> tools, String label, String secretRef) {}
-        List<Row> rows = tx.sql("""
-                        select s.id, s.name, s.endpoint, nt.allowed_tools, nt.label, uc.secret_ref
-                        from node_tools nt
-                        join mcp_servers s on s.id = nt.mcp_server_id
-                        join user_credentials uc on uc.mcp_server_id = s.id and uc.user_id = nt.granted_by
-                        where nt.node_id = ? and nt.granted_by = ?
-                          and s.auth_kind = 'user_token' and s.transport = 'streamable_http'
-                          and (uc.expires_at is null or uc.expires_at > now())
-                        order by s.name""")
-                .params(nodeId, holder.get())
-                .query((rs, n) -> new Row(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("endpoint"),
-                        List.of((String[]) rs.getArray("allowed_tools").getArray()), rs.getString("label"),
-                        rs.getString("secret_ref")))
-                .list();
         List<ToolAccess> accesses = new ArrayList<>();
-        for (Row row : rows) {
-            if (!ToolCredential.allowedReference(row.secretRef())) {
-                // Checked again here: a row may predate the rule or come from SQL. Never resolved, so never sent.
-                log.warn("Tool server {} left out for node {}: its credential reference isn't {}*", row.name(), nodeId,
-                        ToolCredential.REFERENCE_PREFIX);
-                continue;
-            }
-            try {
-                ToolServer server = new ToolServer(row.serverId(), row.name(), endpoint(row.endpoint()),
-                        serverHeaders(tx, row.serverId()));
-                ToolGrant grant = new ToolGrant(row.serverId(), row.name(), Set.copyOf(row.tools()),
-                        grantScopes(tx, nodeId, row.serverId()), SensitivityLabel.fromDbValue(row.label()));
-                ToolCredential credential = new ToolCredential(secrets.resolve(row.secretRef()).reveal());
-                accesses.add(new ToolAccess(server, grant, holder.get(), credential));
-            } catch (LlmException | IllegalArgumentException e) {
-                // The message names a reference or a rule, never a secret.
-                log.warn("Tool server {} left out for node {}: {}", row.name(), nodeId, e.getMessage());
-            }
+        for (AgentToolQueries.Granted granted : tools.of(tx, nodeId)) {
+            granted.problem().ifPresent(problem -> log.warn("Tool server {} left out for node {}: {} {}", granted.server(), nodeId, problem, granted.token().orElse("")));
+            granted.access().ifPresent(accesses::add);
         }
         return accesses;
-    }
-
-    /** Parses an endpoint without echoing it: a malformed URL may carry credentials, and the message gets logged. */
-    private static URI endpoint(String text) {
-        try {
-            return new URI(text);
-        } catch (java.net.URISyntaxException e) {
-            throw new IllegalArgumentException("the tool server endpoint is not a valid URL");
-        }
-    }
-
-    /** {@code mcp_servers.config.headers}: extra request headers, never secrets (ADR-0025 §6). */
-    private static Map<String, String> serverHeaders(JdbcClient tx, UUID serverId) {
-        Map<String, String> headers = new LinkedHashMap<>();
-        tx.sql("""
-                        select h.key, h.value from mcp_servers s,
-                             jsonb_each_text(case when jsonb_typeof(s.config -> 'headers') = 'object'
-                                                  then s.config -> 'headers' else '{}'::jsonb end) h
-                        where s.id = ?""")
-                .param(serverId)
-                .query((rs, n) -> headers.put(rs.getString("key"), rs.getString("value")))
-                .list();
-        return headers;
-    }
-
-    /** {@code node_tools.allowed_scopes}, a list of string maps (checked by {@code node_tool_scopes_valid}). */
-    private static List<Map<String, String>> grantScopes(JdbcClient tx, UUID nodeId, UUID serverId) {
-        Map<Long, Map<String, String>> scopes = new java.util.TreeMap<>();
-        tx.sql("""
-                        select e.n, kv.key, kv.value
-                        from node_tools nt, jsonb_array_elements(nt.allowed_scopes) with ordinality as e(scope, n),
-                             jsonb_each_text(e.scope) kv
-                        where nt.node_id = ? and nt.mcp_server_id = ?""")
-                .params(nodeId, serverId)
-                .query((rs, n) -> scopes.computeIfAbsent(rs.getLong("n"), k -> new LinkedHashMap<>())
-                        .put(rs.getString("key"), rs.getString("value")))
-                .list();
-        return List.copyOf(scopes.values());
     }
 
     /** Stores the quotes the claims cite (ADR-0025 §3), for the review; the database re-checks each against its call. */

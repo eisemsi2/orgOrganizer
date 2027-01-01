@@ -28,6 +28,7 @@ because of a wrong Slack token, it starts a container of its own, which ends wit
 | Model | the key is missing or refused, a model doesn't exist, or it can't answer in the form that OrgAsk needs |
 | Slack | a token is missing or refused, or the app lacks a scope |
 | People | somebody holds or covers a position, and Slack has no full member with their address, or that account belongs to somebody else in OrgAsk |
+| Tools *(9)* | an agent doesn't get a tool that somebody switched on for it |
 | Safety | OrgAsk believes whoever says who they are (`ORGASK_DEV_IDENTITY`) |
 
 **4. It asks each model one tiny question.** Only that shows that the key, the name and the answer format are right, and a list of models isn't something every
@@ -46,6 +47,17 @@ whoever runs it has the org file anyway.
 
 **8. Slack that is off isn't an error.** Somebody may want to try the REST API first. It's said, but the check passes.
 
+**9. The tools of agents** *(amendment 2027-01-01, #40, Proposed).* When a tool server refuses the token, an agent answers from its charter alone. Whoever asked
+gets a poorer answer, and nobody is told why. So the check does what the agent does first: it connects to each server with the token of the position's holder and
+lists the tools.
+- **It calls no tool,** so it reads nothing from GitHub or anywhere else. The price: it can't see whether the token may read the one repository that was allowed.
+- **It asks for the tools in the same place as the agent** (`AgentToolQueries`), so the two can't disagree about who may use what.
+- **`WRONG`** is whatever somebody switched on and the agent doesn't get: the token is missing, expired or refused, the server can't be used, it doesn't have the
+  tool, or the tool can't be limited to what the holder allowed.
+- **A `note`** is a tool whose holder has changed. That it stops working is the rule (ADR-0025 §1): the new holder decides again, with a token of their own.
+- Without any tools there's no line, because most companies have none. Servers and tools have the names that people gave them in OrgAsk. Nothing that a server says
+  is printed.
+
 ## Consequences
 - What it says how to fix is written for Docker (`docker compose up -d`). Without Docker the same things are wrong, but you restart OrgAsk your own way.
 - It can take a while in a big company: Slack answers about 50 address questions a minute. It waits when Slack asks it to.
@@ -56,9 +68,6 @@ whoever runs it has the org file anyway.
   OrgAsk's list again, and OrgAsk compares and corrects, as it does after every change.
 - It has to follow the same rules as the code that sends messages. A test compares the two, so that they can't drift apart.
 - Private graphs never show up, not even as a number or as the name of a model that only they use (FR-D2).
-
-## Not built yet
-- The tools of agents (#40): does each tool server answer with the token of the position's holder?
 
 ## Alternatives
 - **Check at every start, and refuse to start:** one wrong address would stop everybody's questions.

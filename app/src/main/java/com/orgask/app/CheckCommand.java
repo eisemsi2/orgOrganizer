@@ -8,7 +8,9 @@ import com.orgask.channel.slack.SlackToken;
 import com.orgask.llm.LlmClient;
 import com.orgask.llm.LlmEndpoint;
 import com.orgask.llm.OpenAiCompatibleLlmClient;
+import com.orgask.orchestration.agents.ToolGateway;
 import com.orgask.orchestration.workflow.WorkflowServer;
+import com.orgask.tools.mcp.McpToolGateway;
 import java.io.PrintStream;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -48,11 +50,11 @@ final class CheckCommand {
      * @param questions the state of Temporal, by address and namespace
      */
     record Outside(UnaryOperator<String> environment, Function<LlmEndpoint, LlmClient> models, SlackAccess slack,
-            BiFunction<String, String, WorkflowServer.State> questions, Consumer<Duration> pause) {
+            BiFunction<String, String, WorkflowServer.State> questions, ToolGateway tools, Consumer<Duration> pause) {
 
         static Outside real() {
             return new Outside(System::getenv, endpoint -> new OpenAiCompatibleLlmClient(endpoint, Duration.ofSeconds(45), 1), new RealSlack(new SlackSetup()),
-                    WorkflowServer::state, Outside::sleep);
+                    WorkflowServer::state, new McpToolGateway(), Outside::sleep);
         }
 
         private static void sleep(Duration time) {
