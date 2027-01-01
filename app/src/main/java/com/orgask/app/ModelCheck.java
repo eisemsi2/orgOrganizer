@@ -24,7 +24,7 @@ import java.util.function.Consumer;
 final class ModelCheck {
 
     private static final String NEW_KEY = "put it into .env, then run docker compose up -d";
-    private static final String ORG_FILE = "correct it in org.yaml, and load it with ./deploy/org.sh";
+    private static final String ORG_FILE = " in org.yaml, and load it with ./deploy/org.sh";
 
     private final TenantTransactions transactions;
     private final CheckCommand.Outside outside;
@@ -56,7 +56,7 @@ final class ModelCheck {
         } catch (LlmException e) {
             String value = outside.environment().apply(key);
             tell.accept(value == null || value.isBlank() ? Finding.wrong(MODEL, of + "the key is missing: " + key + " isn't set", NEW_KEY)
-                    : Finding.wrong(MODEL, of + e.getMessage(), ORG_FILE));
+                    : Finding.wrong(MODEL, of + e.getMessage(), "correct it" + ORG_FILE));
             return;
         }
         List<String> answered = new ArrayList<>();
@@ -82,15 +82,15 @@ final class ModelCheck {
         String code = " (HTTP " + status + ")";
         if (form) {
             return Finding.wrong(MODEL, of + model + " answers, but not in the form that OrgAsk asks for",
-                    "choose a model that can give answers as JSON with a schema. To change it, " + ORG_FILE);
+                    "choose a model that can give answers as JSON with a schema" + ORG_FILE);
         }
         return switch (status) {
             case 0 -> Finding.wrong(MODEL, of + host + " can't be reached", "is the address in org.yaml right, and may this machine reach it?");
             case 401, 403 -> Finding.wrong(MODEL, of + host + " refuses the key in " + key + code, "get a new one from your provider and " + NEW_KEY);
             case 402, 429 -> Finding.wrong(MODEL, of + host + " says it's too much, or your credit is used up" + code, "look into your account there, or try again in a minute");
-            case 404 -> Finding.wrong(MODEL, of + host + " doesn't know " + model + code, "is the name right, and the address? " + ORG_FILE);
+            case 404 -> Finding.wrong(MODEL, of + host + " doesn't know " + model + code, "correct the name or the address" + ORG_FILE);
             case 400, 422 -> Finding.wrong(MODEL, of + host + " refuses what OrgAsk asks " + model + code,
-                    "either there's no such model, or it can't give answers as JSON with a schema. To change it, " + ORG_FILE);
+                    "either there's no such model, or it can't give answers as JSON with a schema. Choose another one" + ORG_FILE);
             default -> Finding.wrong(MODEL, of + host + " has a problem of its own" + code, "try again later");
         };
     }

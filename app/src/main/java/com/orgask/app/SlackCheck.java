@@ -89,7 +89,7 @@ final class SlackCheck {
         if (value == null || value.isBlank()) {
             tell.accept(Finding.wrong(SLACK, variable(reference) + " isn't set", fix));
         } else if (!value.strip().startsWith(prefix)) {
-            tell.accept(Finding.wrong(SLACK, variable(reference) + " has to begin with " + prefix, "the two tokens are easy to mix up. " + fix));
+            tell.accept(Finding.wrong(SLACK, variable(reference) + " has to begin with " + prefix, "the two tokens are easy to mix up. For this one: " + fix));
         } else {
             return Optional.of(new SlackToken(value.strip()));
         }

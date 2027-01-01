@@ -51,7 +51,7 @@ final class InstallationCheck {
 
     void run(boolean stopped) {
         if (stopped) {
-            tell.accept(Finding.wrong("OrgAsk", "isn't running, or isn't ready yet", "docker compose up -d --wait. If that doesn't help, docker compose logs orgask says why"));
+            tell.accept(Finding.wrong("OrgAsk", "isn't running, or isn't ready yet", "first fix what's wrong below, if there is anything. Then docker compose up -d --wait. If that doesn't help, docker compose logs orgask says why"));
         }
         List<Company> companies = new ArrayList<>();
         boolean[] ready = {false};

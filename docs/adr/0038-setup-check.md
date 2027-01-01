@@ -48,6 +48,7 @@ whoever runs it has the org file anyway.
 ## Consequences
 - What it says how to fix is written for Docker (`docker compose up -d`). Without Docker the same things are wrong, but you restart OrgAsk your own way.
 - It can take a while in a big company: Slack answers about 50 address questions a minute. It waits when Slack asks it to.
+- It's most useful when OrgAsk doesn't start: a wrong Slack token fills the log with a stack trace, and the check names the token.
 - It finds what is wrong now. Nothing tells you when a key stops working next week.
 - Comparing permissions covers the org (company, positions), not every old question, so its length depends on the org and not on its history.
 
