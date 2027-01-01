@@ -134,6 +134,28 @@ class SlackIdentitiesIT {
     }
 
     @Test
+    void onlyThisOneLinkMoves() {
+        link("slack", workspace, "U1");
+        link("slack", workspace, "U2");
+        link("slack", workspace + "-OTHER", "U1");
+        link("teams", workspace, "U1");
+        UUID mayaNow = user(tenant, "maya.new@acme.test");
+        deactivate(maya);
+        slack.member(member("U1", "maya.new@acme.test"));
+
+        assertThat(identities.slackUser(tenant, new UserId(mayaNow))).contains("U1");
+
+        assertThat(links()).filteredOn(link -> link.getFirst().equals(mayaNow.toString())).containsExactly(List.of(mayaNow.toString(), "slack", workspace, "U1"));
+        assertThat(links()).filteredOn(link -> link.getFirst().equals(maya.toString())).hasSize(3);
+    }
+
+    private void link(String provider, String workspace, String account) {
+        transactions.runInTenant(tenant, tx -> tx.sql(
+                        "insert into chat_identities (id, tenant_id, user_id, provider, workspace_id, external_user_id) values (?, ?, ?, ?, ?, ?)")
+                .params(Uuid7.generate(), tenant.value(), maya, provider, workspace, account).update());
+    }
+
+    @Test
     void itAlsoMovesWhenSheAsksFirst() {
         slack.member(member("U1", "maya@acme.test"));
         identities.user(tenant, "U1");
