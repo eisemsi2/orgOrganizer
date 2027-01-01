@@ -71,6 +71,9 @@ class SlackPeopleIT {
 
         assertThat(people.look(org.tenant).unreachable()).containsExactly(
                 new Unreachable("Carol", "carol@acme.test", List.of("Frontend lead"), Problem.LINKED_TO_SOMEBODY_ELSE, Optional.of(new SlackPeople.Link("U1", "Carla"))));
+
+        SlackFixture.TRANSACTIONS.runInTenant(org.tenant, tx -> tx.sql("update chat_identities set workspace_id = workspace_id || '-old'").update());
+        assertThat(problems()).as("an account of another workspace with the same id").isEmpty();
     }
 
     /** The check is only worth something if it says the same as the code that sends the messages. */

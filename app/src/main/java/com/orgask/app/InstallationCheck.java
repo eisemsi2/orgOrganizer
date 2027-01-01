@@ -97,7 +97,7 @@ final class InstallationCheck {
             tell.accept(unusable(e));
             return false;
         }
-        Flyway flyway = Flyway.configure().dataSource(database).locations("classpath:db/migration").ignoreMigrationPatterns("*:pending", "*:future").load();
+        Flyway flyway = Flyway.configure().dataSource(database).locations("classpath:db/migration").ignoreMigrationPatterns("*:pending").load();
         MigrationInfoService tables = flyway.info();
         if (List.of(tables.all()).stream().anyMatch(step -> step.getState() == MigrationState.FUTURE_SUCCESS)) {
             tell.accept(Finding.wrong(DATABASE, "was used by a newer OrgAsk than this one", "use that version again. Going back needs a backup from before the update"));
