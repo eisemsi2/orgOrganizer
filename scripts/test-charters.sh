@@ -602,6 +602,9 @@ says "files that still say it are named" "These files still say it. Change or de
   $work/setup/org.yaml
   $work/setup/org.yaml.20261230-154212
 "
+org clean '0151 234\n' '{"one":1}'
+says "also if nothing else does" "yourself:
+  $work/setup/org.yaml.20261230-154212"
 COPY='nothing\n'; org new '0151 234\ny\n' '{"x":"0151 234 and 0151 234"}'; unset COPY
 says "the history, too" "yourself:
   $kept

@@ -17,6 +17,15 @@ orgask() {
 org() { history_and_file | orgask org --history "$(history_size)" "$@"; }
 
 one_line() { tr -s '[:space:]' ' ' | sed -e 's/^ //' -e 's/ $//'; }
+# The files here that say what was typed. Copies of the old file also have people and addresses, so this deletes none of them.
+name_files() {
+  still=""
+  for other in "$file"* "$history"; do
+    if [ -f "$other" ] && one_line < "$other" | grep -qiF -e "$(printf '%s' "$said" | one_line)"; then still="$still
+  $other"; fi
+  done
+  [ -z "$still" ] || printf '\nThese files still say it. Change or delete them yourself:%s\n' "$still"
+}
 if [ "${2:-}" = erase ]; then
   if [ -s "$history" ]; then
     { [ -r "$history" ] && [ -w "$history" ] && [ -w "$(dirname "$history")" ]; } || { echo "Can't change $history" >&2; exit 1; }
@@ -28,7 +37,7 @@ if [ "${2:-}" = erase ]; then
   shown="$(org erase "$words")" || { printf '\n%s\n' "$shown"; exit 1; }
   printf '\n%s\n' "$(printf '%s\n' "$shown" | sed '/^Code: /d')"
   code="$(printf '%s\n' "$shown" | sed -n 's/^Code: //p')"
-  [ -n "$code" ] || exit 0
+  [ -n "$code" ] || { name_files; exit 0; }
   printf '\nErase all of this for good? [y/N] '
   read -r answer || answer=""
   case "$answer" in y|Y|yes) echo ;; *) printf '\nNothing was erased.\n'; exit 0 ;; esac
@@ -42,12 +51,7 @@ if [ "${2:-}" = erase ]; then
     mv -f "$history.new" "$history"
     echo "Erased it in $history, too."
   fi
-  still=""
-  for other in "$file"* "$history"; do
-    if [ -f "$other" ] && one_line < "$other" | grep -qiF -e "$(printf '%s' "$said" | one_line)"; then still="$still
-  $other"; fi
-  done
-  [ -z "$still" ] || printf '\nThese files still say it. Change or delete them yourself:%s\n' "$still"
+  name_files
   printf '\nNot erased: answers that were already given, backups, Git, and copies in other places.\n'
   exit 0
 fi
