@@ -3,8 +3,9 @@
 # one line that you say about each position (ADR-0030). Then it finds overlapping, vague and contradicting ones before anyone asks
 # a question (ADR-0028). If several positions get the same questions, you decide who answers (ADR-0032). It suggests changes and
 # tests each of them, and you pick which ones go into the file (ADR-0029). For questions that an agent can't answer from its
-# charter, it asks you for the answer (ADR-0031). It asks nobody else. What it changes is kept in org.history.jsonl next to the file,
-# with your name from Git, the reason and the test results, so that you can go back (ADR-0034).
+# charter, it asks you for the answer (ADR-0031). It asks nobody else. What you edited by hand is compared with what was there before
+# (ADR-0037). Every change is kept in org.history.jsonl next to the file, with your name from Git, the reason and the test results, so
+# that you can go back (ADR-0034).
 # It needs Docker and the model's key in .env; OrgAsk doesn't have to run.
 #   ./deploy/charters.sh org.yaml              a new file, or one that you have
 #   ./deploy/charters.sh org.yaml list.txt     a new file, with the list from a file instead of pasted
@@ -245,7 +246,7 @@ esac
 # failed, so that is written down, and $failed says it.
 suggest() {
   { recorded suggest "$@" || echo "Failed: "; } | tee "$result" \
-    | sed -e '/^History: /d' -e '/^Code: /d' -e '/^Ask: /d' -e '/^Decide: /d' -e '/^Others: /d' -e '/^Choose: /d' -e '/^State: /d' -e '/^Failed: $/d'
+    | sed -e '/^History: /d' -e '/^Code: /d' -e '/^Ask: /d' -e '/^Decide: /d' -e '/^Others: /d' -e '/^Choose: /d' -e '/^State: /d' -e '/^Back: /d' -e '/^Failed: $/d'
   failed=0
   if grep -q '^Failed: $' "$result"; then failed=1; fi
   if grep -q '^History: ' "$result"; then   # what the review has measured
@@ -270,8 +271,13 @@ choose() {
   done
 }
 
+way_back() {   # to before your edits by hand, if they made something worse
+  [ -z "$back" ] || printf '\nYour edits by hand made something worse. To bring back the charters from before them:\n  %s %s restore %s\n' "$0" "$file" "$back"
+}
+
 suggest
-[ "$failed" = 0 ] || exit 1
+back="$(sed -n 's/^Back: //p' "$result")"
+[ "$failed" = 0 ] || { way_back; exit 1; }
 asks="$(sed -n 's/^Ask: //p' "$result")"
 state="$(sed -n 's/^State: //p' "$result")"
 if [ -n "$state" ]; then
@@ -291,7 +297,7 @@ if [ -n "$state" ]; then
   while [ "$failed" = 1 ]; do
     printf '\nTry again with the same decisions? [Y/n] '
     read -r answer || answer=n
-    case "$answer" in ""|y|Y|yes) echo ;; *) exit 1 ;; esac
+    case "$answer" in ""|y|Y|yes) echo ;; *) way_back; exit 1 ;; esac
     suggest "$state" "$@"
   done
 fi
@@ -329,6 +335,7 @@ LIST
     [ -n "$wrote" ] || echo "No answer was written down."
   fi
 fi
+way_back
 load="Load"
 [ -z "${unknown:-}" ] || load="Add the missing addresses, then load"
 [ -z "$changed" ] || printf '\n%s the new file with ./deploy/org.sh %s\n' "$load" "$file"

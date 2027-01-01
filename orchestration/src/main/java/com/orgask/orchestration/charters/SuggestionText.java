@@ -93,7 +93,7 @@ public final class SuggestionText {
         return "%s: %s answers".formatted(topic.substring(0, 1).toUpperCase() + topic.substring(1), owner);
     }
 
-    private static String verdict(Verdict verdict) {
+    static String verdict(Verdict verdict) {
         return switch (verdict) {
             case BETTER -> "BETTER";
             case CANNOT_TELL -> "CAN'T TELL";
@@ -108,7 +108,7 @@ public final class SuggestionText {
                         share(scores, score -> score.only().before()), share(scores, score -> score.only().after()));
     }
 
-    private static String gotWorse(Comparison comparison) {
+    static String gotWorse(Comparison comparison) {
         StringBuilder text = new StringBuilder();
         if (!comparison.lost().isEmpty()) {
             text.append("     No longer reaches its position:\n").append(quoted(comparison.lost()));
@@ -137,11 +137,11 @@ public final class SuggestionText {
                 + (comparison.verdict() == Verdict.WORSE ? gotWorse(comparison) + "   Take fewer of them, and review the file again.\n" : "");
     }
 
-    private static String share(List<Score> scores, Function<Score, Double> value) {
+    static String share(List<Score> scores, Function<Score, Double> value) {
         return Math.round(100 * scores.stream().mapToDouble(value::apply).average().orElse(0)) + "%";
     }
 
-    private static String quoted(List<String> questions) {
+    static String quoted(List<String> questions) {
         return questions.stream().map(question -> "       \"" + question + "\"\n").collect(Collectors.joining());
     }
 

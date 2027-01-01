@@ -1,5 +1,6 @@
 package com.orgask.orchestration.charters;
 
+import com.orgask.core.Charter;
 import com.orgask.graph.BindingKind;
 import com.orgask.llm.LlmClient;
 import com.orgask.llm.TokenUsage;
@@ -73,6 +74,11 @@ public final class CharterReview {
     }
 
     public Estimate estimate() {
+        return estimate(Map.of());
+    }
+
+    /** @param before the charters from before edits by hand, by title; those that are the same now don't matter */
+    public Estimate estimate(Map<String, Charter> before) {
         int questions = tested.size() * Reviewer.QUESTIONS;
         double routed = 0;
         double tokensIn = 0;
@@ -96,12 +102,12 @@ public final class CharterReview {
         int calls = (int) Math.round(routed + others);
         // New questions run twice before and twice after, and about half of the review's twice more. Same calls are free.
         // Times 2.5 for the positions above that change as well, for asking again, and for all changes together (measured).
-        double decisions = routed / (questions * (RUNS + UNCLEAR * MORE_RUNS));
-        int perSuggestion = (int) Math.round(6 + 2.5 * decisions * RUNS * (2 * 0.8 * (Trials.TOPIC_QUESTIONS + 1.5 * Reviewer.QUESTIONS)
+        int perSuggestion = (int) Math.round(6 + 2.5 * decisions() * RUNS * (2 * 0.8 * (Trials.TOPIC_QUESTIONS + 1.5 * Reviewer.QUESTIONS)
                 + 0.8 * 0.5 * questions));
         return new Estimate(tested.size(), questions, calls, 3 * calls,
                 new TokenUsage(Math.round(tokensIn), (long) calls * TOKENS_OUT, 0), perSuggestion,
-                new TokenUsage(Math.round(perSuggestion * tokensIn / calls), (long) perSuggestion * TOKENS_OUT, 0));
+                new TokenUsage(Math.round(perSuggestion * tokensIn / calls), (long) perSuggestion * TOKENS_OUT, 0),
+                forEdits(before, questions, tokensIn / calls));
     }
 
     /**
@@ -126,17 +132,59 @@ public final class CharterReview {
     }
 
     Step suggest(Consumer<String> progress, Consumer<Review> reviewed, int mostCalls) {
+        return suggest(Map.of(), progress, reviewed, edits -> {}, mostCalls);
+    }
+
+    /**
+     * The same, and compares charters that somebody edited by hand with the ones before (ADR-0037).
+     *
+     * @param before the charters from before the edits, by title; those that are the same now don't matter
+     * @param edited gets the result right after the review, if there is something to compare
+     */
+    public Step suggest(Map<String, Charter> before, Consumer<String> progress, Consumer<Review> reviewed, Consumer<Edits> edited) {
+        return suggest(before, progress, reviewed, edited, estimate(before).mostCallsWithSuggestions());
+    }
+
+    Step suggest(Map<String, Charter> before, Consumer<String> progress, Consumer<Review> reviewed, Consumer<Edits> edited, int mostCalls) {
+        List<String> titles = comparable(before);
         return with(progress, mostCalls, work -> {
             Run run = new Run(work, progress);
             Review review = run.review();
             reviewed.accept(review);
+            if (!titles.isEmpty()) {
+                Chart old = new Chart(chart.top().withCharters(titles.stream().collect(Collectors.toMap(Function.identity(), before::get))), maxDepth, maxFanOut);
+                edited.accept(new EditTrial(old, chart, titles, work).run(run.asked, progress));
+            }
+            int forEdits = work.used().calls() - review.used().calls();
             Decider.Sorted sorted = new Decider(work, model, chart).sort(review);
             if (!sorted.decisions().isEmpty()) {
                 return new Undecided(sorted.decisions(), sorted.more(), sorted.problems(), run.asked.stream()
-                        .map(one -> new Undecided.Question(one.question(), one.owner().title())).toList(), work.used());
+                        .map(one -> new Undecided.Question(one.question(), one.owner().title())).toList(), work.used(), forEdits);
             }
             return new Trials(chart, maxDepth, maxFanOut, work, progress).suggest(sorted.problems(), run.asked);
         });
+    }
+
+    private Optional<Estimate.ForEdits> forEdits(Map<String, Charter> before, int questions, double tokensInPerCall) {
+        List<String> titles = comparable(before);
+        double routed = decisions() * RUNS * 0.8;   // same calls are free
+        double perPosition = 2 + 2 * 2 * Trials.TOPIC_QUESTIONS * routed + 2 * Trials.TOPIC_QUESTIONS;
+        long agents = titles.stream().filter(title -> chart.position(title).answersFromCharter()).count();
+        int calls = (int) Math.round(titles.size() * perPosition + agents * 2 * 2 * RUNS * Trials.TOPIC_QUESTIONS + 0.5 * questions * routed);
+        return titles.isEmpty() ? Optional.empty() : Optional.of(new Estimate.ForEdits(titles, calls,
+                new TokenUsage(Math.round(calls * tokensInPerCall), (long) calls * TOKENS_OUT, 0)));
+    }
+
+    /** Those that had another charter, in the order of the org. */
+    private List<String> comparable(Map<String, Charter> before) {
+        return tested.stream().filter(position -> before.containsKey(position.title()) && !before.get(position.title()).equals(position.charter()))
+                .map(Position::title).toList();
+    }
+
+    /** How many positions choose whom to ask on the way of one question, on average. */
+    private double decisions() {
+        return tested.stream().mapToLong(position -> Stream.concat(chart.above(position.title()).stream(), Stream.of(position))
+                .filter(at -> !at.reports().isEmpty()).count()).average().orElse(0);
     }
 
     /**
@@ -163,7 +211,7 @@ public final class CharterReview {
         }
         problems.addAll(open.others());
         List<Asked> asked = open.questions().stream().map(one -> new Asked(one.text(), chart.position(one.owner()))).toList();
-        return Work.with(client, model, estimate().mostCallsWithSuggestions(), AT_ONCE, pause, progress, open.used(),
+        return Work.with(client, model, estimate().mostCallsWithSuggestions() + open.forEdits(), AT_ONCE, pause, progress, open.used(),
                 work -> new Trials(chart, maxDepth, maxFanOut, work, progress).suggest(problems, asked));
     }
 
