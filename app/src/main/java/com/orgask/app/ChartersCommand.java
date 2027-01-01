@@ -30,6 +30,7 @@ import com.orgask.setup.OrgFile;
 import com.orgask.setup.OrgFileEditor;
 import com.orgask.setup.OrgFileException;
 import com.orgask.setup.OrgFileReader;
+import com.orgask.setup.Words;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
@@ -57,7 +58,7 @@ import java.util.stream.IntStream;
  * finds what is unclear (ADR-0028), {@code suggest} also tests changes for it, and stops if a person has to decide who answers
  * (ADR-0032), {@code apply} prints the file with the changes a person picked (ADR-0029), and {@code know} prints it with the facts
  * that an agent lacked (ADR-0031). With {@code --history} they record what they do, {@code history} shows it and {@code restore}
- * goes back (ADR-0034). It needs only the file and the model's key: no database and no server.
+ * goes back (ADR-0034), and {@code erase} prints it without what some words say (ADR-0036). It needs only the file and the model's key: no database and no server.
  */
 final class ChartersCommand {
 
@@ -72,7 +73,7 @@ final class ChartersCommand {
                    charters apply <code> <all, or numbers such as "1 3"> < org.yaml
                    charters know <position, question and answer, each in base64, as often as needed> < org.yaml
                    charters --history <its size in bytes> <when this run started> <who runs it, in base64> <one of these commands, or
-                       history [number] | restore <number> | edits> < the history, and right after it org.yaml
+                       history [number] | restore <number> | edits | erase <words in base64>> < the history, and right after it org.yaml
             ./deploy/charters.sh does all of it.""";
 
     private static final String FILE = "The file isn't in UTF-8, so changing it could damage other text in it. Save it as UTF-8 first.";
@@ -112,7 +113,7 @@ final class ChartersCommand {
     }
 
     private static boolean printsTheFile(List<String> args) {
-        return args.size() > 2 && List.of("apply", "draft", "know", "org", "emails", "restore").contains(args.get(1));
+        return args.size() > 2 && List.of("apply", "draft", "know", "org", "emails", "restore", "erase").contains(args.get(1));
     }
 
     private static int run(List<String> args, Optional<Recorder> recorder, InputStream file, PrintStream out, PrintStream messages,
@@ -126,7 +127,7 @@ final class ChartersCommand {
         boolean where = args.size() == 3 && args.get(1).equals("where");
         boolean words = draft || know || decided || list || emails || where;
         boolean history = recorder.isPresent() && (args.size() == 2 && List.of("history", "edits").contains(args.get(1))
-                || args.size() == 3 && List.of("history", "restore").contains(args.get(1)));
+                || args.size() == 3 && List.of("history", "restore", "erase").contains(args.get(1)));
         if (!apply && !words && !history && !(args.size() == 2 && List.of("missing", "estimate", "review", "suggest", "org", "emails").contains(args.get(1)))) {
             out.println(USAGE);
             return 2;
@@ -440,8 +441,25 @@ final class ChartersCommand {
         });
     }
 
+    /**
+     * @throws IllegalArgumentException if there are none
+     * @throws ReviewStopped            if they can't be read
+     */
+    static Words words(String base64) {
+        return new Words(text(Base64.getDecoder().decode(base64), LINES));
+    }
+
     private static int history(List<String> args, Recorder recorder, String yaml, PrintStream out, PrintStream messages) {
         Optional<Integer> number;
+        if (args.get(1).equals("erase")) {
+            try {
+                recorder.erase(words(args.get(2)), out);
+                return 0;
+            } catch (IllegalArgumentException e) {
+                messages.println(USAGE);
+                return 2;
+            }
+        }
         try {
             number = args.size() == 3 ? Optional.of(Integer.valueOf(args.get(2))) : Optional.empty();
         } catch (NumberFormatException e) {

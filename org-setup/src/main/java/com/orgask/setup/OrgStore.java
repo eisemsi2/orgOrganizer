@@ -268,7 +268,7 @@ final class OrgStore {
     }
 
     /** @param details never a person's name or email: people can ask to be erased, and the audit log can't change */
-    private void audit(String action, String objectType, UUID object, Map<String, String> details) {
+    void audit(String action, String objectType, UUID object, Map<String, String> details) {
         List<String> keys = details.keySet().stream().sorted().toList();
         tx.sql("""
                         insert into audit_events (tenant_id, actor_kind, action, object_type, object_id, details)

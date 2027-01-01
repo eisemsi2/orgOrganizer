@@ -4,6 +4,7 @@ import com.orgask.core.Charter;
 import com.orgask.setup.CharterChange.How;
 import com.orgask.setup.CharterChange.Share;
 import com.orgask.setup.CharterChange.Tests;
+import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -19,6 +20,7 @@ import java.util.stream.IntStream;
 public final class CharterHistoryText {
 
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("d MMM uuuu, HH:mm", Locale.ENGLISH);
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM uuuu", Locale.ENGLISH);
     private static final int LONGEST_REASON = 90;
 
     private CharterHistoryText() {}
@@ -38,7 +40,7 @@ public final class CharterHistoryText {
             rows.add(List.of(String.valueOf(change.number()), WHEN.format(change.at()), who(change), count(change.charters().size(), "charter"),
                     oneByOne ? "one by one" : shown.map(Tests::right).map(CharterHistoryText::inOneCell).orElse(""),
                     oneByOne ? "" : shown.map(Tests::only).map(CharterHistoryText::inOneCell).orElse(""),
-                    oneByOne ? "" : shown.flatMap(Tests::verdict).orElse(""), shortened(String.join("; ", change.why()))));
+                    oneByOne ? "" : shown.flatMap(Tests::verdict).orElse(""), why(change)));
         }
         return table(rows) + "\n\nEvery change was tested with its own questions, so compare the numbers in one line, not from line to line.";
     }
@@ -52,7 +54,7 @@ public final class CharterHistoryText {
             case How.HAND -> "by hand";
             case How.RESTORE -> "restored";
         }));
-        parts.add(String.join("\n", change.why()));
+        parts.add(change.why().isEmpty() ? "Why this was changed was erased." : String.join("\n", change.why()));
         parts.add(difference(history.after(number - 1), change.charters()));
         parts.add(change.tests().isEmpty() ? "Not tested." : change.tests().stream()
                 .map(CharterHistoryText::tested).collect(Collectors.joining("\n\n")));
@@ -63,9 +65,16 @@ public final class CharterHistoryText {
     public static String difference(Map<String, Charter> before, Map<String, Optional<Charter>> after) {
         List<String> lines = new ArrayList<>();
         after.forEach((title, charter) -> {
+            if (charter.equals(Optional.of(CharterChange.ERASED))) {
+                lines.add("     " + title + ": what it said after this change was erased");
+                return;
+            }
+            if (CharterChange.ERASED.equals(before.get(title))) {
+                lines.add("     " + title + ": what it said before this change was erased");
+            }
             Map<String, String> old = parts(Optional.ofNullable(before.get(title)));
             if (charter.isEmpty()) {
-                lines.add("     " + title + " has no charter any more. It had:");
+                lines.add("     " + title + " has no charter any more." + (old.isEmpty() ? "" : " It had:"));
                 old.forEach((part, text) -> lines.add("       - " + (part.equals("answers") ? "" : part + ": ") + text));
                 return;
             }
@@ -79,6 +88,37 @@ public final class CharterHistoryText {
             }
         });
         return String.join("\n", lines);
+    }
+
+    /** Where a history says these words. */
+    static List<String> saying(CharterHistory history, Words words) {
+        List<String> places = new ArrayList<>();
+        for (CharterChange change : history.changes()) {
+            CharterChange without = change.without(words);
+            without.charters().forEach((title, charter) -> {
+                if (!charter.equals(change.charters().get(title))) {
+                    places.add("%s, change %d of %s".formatted(oneLine(title), change.number(), day(change.at())));
+                }
+            });
+            places.addAll(whoAndWhy(change.number(), change.at(), !without.who().equals(change.who()),
+                    !without.why().equals(change.why()) || !without.tests().equals(change.tests())));
+        }
+        return places;
+    }
+
+    static List<String> whoAndWhy(int number, OffsetDateTime at, boolean who, boolean why) {
+        List<String> places = new ArrayList<>();
+        if (who) {
+            places.add("who made change %d of %s".formatted(number, day(at)));
+        }
+        if (why) {
+            places.add("why change %d of %s was made".formatted(number, day(at)));
+        }
+        return places;
+    }
+
+    static String day(OffsetDateTime at) {
+        return DAY.format(at);
     }
 
     private static Map<String, String> parts(Optional<Charter> charter) {
@@ -126,6 +166,10 @@ public final class CharterHistoryText {
                 ? " ".repeat(widths.get(0) - row.get(0).length()) + row.get(0) : row.get(column) + " ".repeat(widths.get(column) - row.get(column).length()))
                 .collect(Collectors.joining("   ")).stripTrailing();
         return rows.stream().map(line).collect(Collectors.joining("\n"));
+    }
+
+    static String why(CharterChange change) {
+        return change.why().isEmpty() ? "reason erased" : shortened(String.join("; ", change.why()));
     }
 
     /** Whoever asks to be erased has an empty name in the file. */

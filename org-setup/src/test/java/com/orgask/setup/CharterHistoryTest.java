@@ -182,6 +182,60 @@ class CharterHistoryTest {
     }
 
     @Test
+    void erasingEmptiesEveryCharterThatSaysTheWords() {
+        Charter phone = new Charter("returns", Optional.of("prices"), Optional.of("Ring Ida,\n  0151  234, at night."));
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Support", "returns", "Lab", "tests"), MONDAY)
+                .withEdits(Map.of("Support", phone, "Lab", charter("tests, repairs")), TUESDAY)
+                .withEdits(charters("Support", "returns", "Lab", "tests"), new Run(TUESDAY.at().plusHours(1), "Maya"));
+
+        CharterHistory erased = history.without(new Words(" ring IDA, 0151 234"));
+
+        assertThat(erased.changes().get(1)).isEqualTo(new CharterChange(2, TUESDAY.at(), "Tom", HAND, List.of("edited by hand"),
+                Map.of("Support", Optional.of(CharterChange.ERASED), "Lab", Optional.of(charter("tests, repairs"))), List.of()));
+        assertThat(List.of(erased.changes().get(0), erased.changes().get(2))).containsExactly(history.changes().get(0), history.changes().get(2));
+        assertThat(history.without(new Words("0151-234"))).as("nothing says exactly this").isEqualTo(history);
+        assertThat(erased.latest()).isEqualTo(history.latest());
+        assertThat(erased.withEdits(history.latest(), MONDAY)).as("so no edit comes up again").isEqualTo(erased);
+    }
+
+    @Test
+    void wordsInAnyPartOfACharterCount() {
+        for (Charter charter : List.of(charter("Ida"), new Charter("x", Optional.of("Ida"), Optional.empty()), new Charter("x", Optional.empty(), Optional.of("Ida")))) {
+            assertThat(CharterHistory.EMPTY.withEdits(Map.of("Lab", charter), MONDAY).without(new Words("ida")).latest()).isEqualTo(Map.of("Lab", CharterChange.ERASED));
+        }
+        assertThatThrownBy(() -> new Words(" \n ")).as("everything would say that").isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void whyAndByWhomIsErasedIfItSaysTheWordsToo() {
+        Tests ofTopic = new Tests("Ida's shifts", "small", 9, EDIT.right(), EDIT.only(), Optional.empty(), EDIT.verdict());
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Lab", "tests"), new Run(MONDAY.at(), "Ida Berg"))
+                .withAssistant(charters("Lab", "tests, shifts"), TUESDAY, List.of("Ida's shifts: Lab answers", "x"), List.of(ofTopic, REVIEW));
+
+        CharterHistory erased = history.without(new Words("Ida"));
+
+        assertThat(erased.changes().get(0)).isEqualTo(new CharterChange(1, MONDAY.at(), "", HAND, List.of("first version"),
+                Map.of("Lab", Optional.of(charter("tests"))), List.of()));
+        assertThat(erased.changes().get(1)).isEqualTo(new CharterChange(2, TUESDAY.at(), "Tom", ASSISTANT, List.of(),
+                Map.of("Lab", Optional.of(charter("tests, shifts"))),
+                List.of(new Tests(Tests.ERASED, "small", 9, EDIT.right(), EDIT.only(), Optional.empty(), EDIT.verdict()), REVIEW)));
+    }
+
+    @Test
+    void anErasedCharterDoesNotComeBack() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Support", "ring Ida", "Lab", "tests", "Office", "Ida's mail"), MONDAY)
+                .withEdits(charters("Support", "returns", "Lab", "everything"), TUESDAY).without(new Words("Ida"));
+
+        CharterHistory.Restored restored = history.restore(1, charters("Support", "returns", "Lab", "everything", "Desk", "visitors"), TUESDAY);
+
+        assertThat(restored.charters()).as("the others do").isEqualTo(charters("Lab", "tests"));
+        assertThat(restored.erased()).containsExactly("Support");
+        assertThat(restored.stay()).containsExactly("Desk");
+        assertThat(restored.gone()).containsExactly("Office");
+        assertThat(restored.history().latest()).isEqualTo(charters("Support", "returns", "Lab", "tests", "Desk", "visitors"));
+    }
+
+    @Test
     void changesAreNumberedWithoutGaps() {
         CharterChange first = CharterHistory.EMPTY.withEdits(charters("Sales", "prices"), MONDAY).changes().getFirst();
 

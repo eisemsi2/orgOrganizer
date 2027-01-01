@@ -10,10 +10,21 @@ mkdir "$work/bin"
 cat > "$work/bin/java" <<'J'
 #!/bin/sh
 # java -jar app.jar charters <command> [words...] < org.yaml, or with the history before both
-if [ "$3" = org ]; then   # java -jar app.jar org --history <size> preview | apply <code>
+if [ "$3" = org ]; then   # java -jar app.jar org --history <size> preview | apply <code> | erase <words> [code]
   shift 3
   lines="$(dd bs=1 count="$2" 2>/dev/null)"; shift 2
   file="$(cat)"
+  if [ "$1" = erase ]; then
+    printf '%s\n' "erase [$(printf '%s' "$2" | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))')] ${3:-} [$lines]" >> "$CALLS"
+    case "$file ${3:-}" in
+      *inuse*) echo "Nothing was changed."; echo "  Support still says this"; exit 1 ;;
+      *clean*) echo "Nothing old says this." ;;
+      *late*c1) echo "Nothing was changed."; exit 1 ;;
+      *c1) echo "Erased 2 texts in the database." ;;
+      *) echo "These say it:"; echo "Code: c1" ;;
+    esac
+    exit 0
+  fi
   printf '%s\n' "org $* [$lines]" >> "$CALLS"
   case "$1 $file" in
     *broken*) echo "Nothing was changed."; exit 1 ;;
@@ -38,7 +49,7 @@ command="$1"; shift
 record() { if [ -n "$recording" ]; then [ -z "$lines" ] || printf '%s\n' "$lines"; printf '{"%s":"\\n"}\n\n' "$command"; fi; }
 { printf '%s' "$command"
   for word in "$@"; do
-    case "$command $word" in "suggest STATE") printf ' STATE'; continue ;; suggest*|draft*|know*|org*|emails*|where*) ;; *) printf ' [%s]' "$word"; continue ;; esac
+    case "$command $word" in "suggest STATE") printf ' STATE'; continue ;; suggest*|draft*|know*|org*|emails*|where*|erase*) ;; *) printf ' [%s]' "$word"; continue ;; esac
     word="$(printf '%s' "$word" | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))')"
     printf ' [%s]' "$word"
   done; echo; } >> "$CALLS"
@@ -76,6 +87,7 @@ case "$command" in
         record; echo "$file with facts" ;;
   where) echo "it goes there"; [ ! -e "$FAIL" ] || { rm "$FAIL"; exit 1; } ;;
   apply) [ "$2" = 1 ] || { echo "Pick again" >&2; exit 2; }; record; echo "picked"; [ -z "${EMPTY_LINES:-}" ] || printf '\n\n  0\n\nend\n' ;;
+  erase) [ -z "${UNREADABLE:-}" ] || { echo "The history can't be read." >&2; exit 1; }; printf '%s\n' "$lines" | sed 's/0151 *234/gone/' ;;
   edits) [ -z "$lines" ] || printf '%s\n' "$lines"; printf '{"edits":"\\n"}\n' ;;
   history) [ -n "$recording" ] || exit 9; echo "history of $file: $lines" ;;
   restore) [ "$1" != 9 ] || { echo "There is no change 9." >&2; exit 1; }; echo "what comes back" >&2
@@ -482,18 +494,19 @@ code=0; printf 'Maya\ny\n' | ./deploy/charters.sh "$work/crew.yml" restore 1 > /
 is "each file has its own history" "0 yes no" "$code $([ -e "$work/crew.history.jsonl" ] && echo yes) $([ -e "$lines" ] && echo yes || echo no)"
 
 export ORGASK_DB_URL=jdbc:postgresql://nowhere/orgask
-# org <what the file says> <what the person types> [the history]
+# org <what the file says> <what the person types> [the history]; with $COMMAND behind the file, and $COPY as a copy of an old one
 org() {
   rm -rf "$work/setup"; mkdir "$work/setup"
   rm -f "$CALLS"
   echo "$1" > "$work/setup/org.yaml"
   kept="$work/setup/org.history.jsonl"
   [ -z "${3:-}" ] || printf '%s\n' "$3" > "$kept"
+  [ -z "${COPY:-}" ] || printf "$COPY" > "$work/setup/org.yaml.20261230-154212"
   [ -z "${LOCKED:-}" ] || chmod 500 "$work/setup"
   code=0
-  shown="$(printf "$2" | ./deploy/org.sh "$work/setup/org.yaml" 2>&1)" || code=$?
+  shown="$(printf "$2" | ./deploy/org.sh "$work/setup/org.yaml" ${COMMAND:-} 2>&1)" || code=$?
   chmod 700 "$work/setup"
-  calls="$(cat "$CALLS")"
+  calls="$(cat "$CALLS" 2>/dev/null)" || calls=""
 }
 printf '[user]\n\tname = Maya\n' > "$GIT_CONFIG_GLOBAL"
 org new 'y\n' '{"one":1}'
@@ -541,5 +554,59 @@ org new 'y\nTom\n'
 is "without a name from Git it asks, after the yes" "Tom 1" "$(cut -d' ' -f2- "$CALLS.run") $(printf '%s\n' "$shown" | grep -c 'Your name, ')"
 case "$shown" in *"
 Applied it.") echo "PASS and the result has its own line" ;; *) echo "FAIL the result has its own line: $shown"; failed=1 ;; esac
+
+# Erasing what an old charter says
+COMMAND=erase
+org new ' 0151  234\ny\n' '{"ü":"0151  234"}'
+is "what was typed goes from the history and the database, after a look at both" 'erase [0151  234]  [{"ü":"0151  234"}]
+erase [0151  234]
+erase [0151  234] c1 [{"ü":"0151  234"}] {"ü":"gone"} 0' "$calls $(cat "$kept") $code"
+is "and it says what it did, and what it can't reach" "What has to go? Type it as it was written, for example a phone number > 
+These say it:
+
+Erase all of this for good? [y/N] 
+Erased 2 texts in the database.
+Erased it in $kept, too.
+
+Not erased: answers that were already given, backups, Git, and copies in other places." "$shown"
+org new '0151 234\ny\n' '{"one":1}'
+is "a history that never said it isn't mentioned" '{"one":1} 0' "$(cat "$kept") $(printf '%s\n' "$shown" | grep -c 'jsonl' || true)"
+org new '0151 234\ny\n'
+is "without a history it's only the database" "erase [0151 234]  []
+erase [0151 234] c1 [] no 0" "$calls $([ -e "$kept" ] && echo yes || echo no) $code"
+org new '0151 234\nn\n' '{"x":"0151 234"}'
+is "without a yes everything stays" '{"x":"0151 234"} 1 0' "$(cat "$kept") $(printf '%s\n' "$calls" | wc -l | tr -d ' ') $code"
+says "and it says so" "Nothing was erased."
+org new '0151 234\n' '{"x":"0151 234"}'
+is "nobody there is no yes" '{"x":"0151 234"} 1' "$(cat "$kept") $(printf '%s\n' "$calls" | wc -l | tr -d ' ')"
+org new ' \n' '{"one":1}'
+is "without words nothing is looked for" " 0" "$calls $code"
+org clean '0151 234\n' '{"one":1}'
+is "if nothing says it, it doesn't ask" "0 0" "$(printf '%s\n' "$shown" | grep -c 'for good' || true) $code"
+org inuse '0151 234\ny\n' '{"x":"0151 234"}'
+is "a charter in use isn't touched" '{"x":"0151 234"} 1' "$(cat "$kept") $code"
+says "and it says which" "Support still says this"
+org late '0151 234\ny\n' '{"x":"0151 234"}'
+is "if the database refuses, the history stays" '{"x":"0151 234"} 1 0' "$(cat "$kept") $code $(ls "$work/setup" | grep -c new || true)"
+export FULL=yes; org new '0151 234\ny\n' '{"x":"0151 234"}'; unset FULL
+is "with a full disk nothing is erased anywhere" '{"x":"0151 234"} 1 0' "$(cat "$kept") $code $(printf '%s\n' "$calls" | grep -c c1 || true)"
+says "and it says so" "Nothing was erased."
+export UNREADABLE=yes; org new '0151 234\ny\n' '{"x":"0151 234"}'; unset UNREADABLE
+is "nor if the new history can't be made" '{"x":"0151 234"} 1 0' "$(cat "$kept") $code $(printf '%s\n' "$calls" | grep -c c1 || true)"
+if [ "$(id -u)" != 0 ]; then
+  LOCKED=yes; org new '0151 234\ny\n' '{"x":"0151 234"}'; unset LOCKED
+  is "if the history can't be written, it stops at once" " 1" "$calls $code"
+fi
+COPY='knows: |\n  ring 0151\n  234 now\n'; org 'new # 0151 234' '0151 234\ny\n' '{"x":"0151 234"}'
+says "files that still say it are named" "These files still say it. Change or delete them yourself:
+  $work/setup/org.yaml
+  $work/setup/org.yaml.20261230-154212
+"
+COPY='nothing\n'; org new '0151 234\ny\n' '{"x":"0151 234 and 0151 234"}'; unset COPY
+says "the history, too" "yourself:
+  $kept
+"
+COMMAND=ersae; org new 'y\n'; unset COMMAND
+is "a word that it doesn't know changes nothing" " 1" "$calls $code"
 
 exit $failed

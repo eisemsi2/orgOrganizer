@@ -9,6 +9,7 @@ import com.orgask.setup.CharterChange.Share;
 import com.orgask.setup.CharterChange.Tests;
 import com.orgask.setup.CharterHistory;
 import com.orgask.setup.CharterHistory.Run;
+import com.orgask.setup.Words;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,6 +40,18 @@ class HistoryFileTest {
         assertThat(new HistoryFile(lines).history()).isEqualTo(history());
         assertThat(new HistoryFile(lines.stripTrailing()).with(history()).lines()).as("an editor may take the last line break away").isEqualTo(lines);
         assertThat(new HistoryFile("").history()).isEqualTo(CharterHistory.EMPTY);
+    }
+
+    @Test
+    void anErasedCharterIsAnEmptyOne() {
+        HistoryFile file = new HistoryFile(new HistoryFile("").with(history()).lines());
+
+        HistoryFile erased = file.with(file.history().without(new Words("14 days")));
+
+        assertThat(erased.lines().lines().findFirst()).isEqualTo(file.lines().lines().findFirst());
+        assertThat(erased.lines()).contains("\"charters\":{\"Billing\":{\"answers\":\"\"},\"Lab\":null}").doesNotContain("14 days");
+        assertThat(new HistoryFile(erased.lines()).history()).isEqualTo(erased.history());
+        assertThat(new HistoryFile(file.with(file.history().without(new Words("refunds"))).lines()).history().changes().get(1).why()).isEmpty();
     }
 
     @Test
