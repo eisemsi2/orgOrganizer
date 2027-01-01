@@ -230,6 +230,19 @@ class EditsTest {
     }
 
     @Test
+    void thoseBelowAnEditedManagerAreNobodyElse() {
+        before.put("Head", now.get("Head"));
+        now.put("Head", answers("customers, invoices, refunds, returns, machines, vouchers"));
+        now.put("Support", answers("returns, machines, vouchers"));
+        also = " for machines";
+
+        Edits edits = test();
+
+        assertThat(edits.comparison().scores()).filteredOn(Score::aboutTopic).as("Head passes them on to Support").hasSize(6);
+        assertThat(edits.contested()).isEmpty();
+    }
+
+    @Test
     void anOldOverlapIsNotBlamedOnTheEdit() {
         before.put("Support", answers("returns, refunds, machines"));
         now.put("Support", answers("returns, refunds, machines, letters"));
