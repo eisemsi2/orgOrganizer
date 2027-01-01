@@ -8,6 +8,7 @@ import com.orgask.setup.CharterHistory.Run;
 import com.orgask.setup.CharterHistoryText;
 import com.orgask.setup.OrgFileEditor;
 import com.orgask.setup.OrgFileReader;
+import com.orgask.setup.Words;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
@@ -69,6 +70,12 @@ final class Recorder {
         out.flush();
     }
 
+    /** Prints the history without everything that says these words (ADR-0036), and nothing else. */
+    void erase(Words words, PrintStream out) {
+        out.print(file.with(file.history().without(words)).lines());
+        out.flush();
+    }
+
     private void print(CharterHistory history, String yaml, PrintStream out) {
         out.print(file.with(history).lines() + "\n" + yaml);
         out.flush();
@@ -109,8 +116,10 @@ final class Recorder {
     /** Prints like {@link #changed}, and says to a person what that changes. */
     int restore(int number, String yaml, PrintStream out, PrintStream messages) {
         CharterHistory.Restored restored = file.history().restore(existing(number), charters(yaml), run);
-        List<String> others = Stream.concat(restored.stay().stream().map(title -> title + " had no charter then, so it keeps the one it has."),
-                restored.gone().stream().map(title -> title + " isn't in the file any more. Only charters are brought back, not positions.")).toList();
+        List<String> others = Stream.of(restored.stay().stream().map(title -> title + " had no charter then, so it keeps the one it has."),
+                restored.erased().stream().map(title -> "What " + title + " said then was erased, so it keeps the charter it has."),
+                restored.gone().stream().map(title -> title + " isn't in the file any more. Only charters are brought back, not positions."))
+                .flatMap(lines -> lines).toList();
         if (restored.charters().isEmpty()) {
             others.forEach(messages::println);
             messages.println((others.isEmpty() ? "The" : "All other") + " charters are already as they were after change " + number + ".");
@@ -121,7 +130,7 @@ final class Recorder {
             messages.println("The file has edits that are in no change yet. They become change %d, so that you can bring them back, too.\n".formatted(last - 1));
         }
         messages.println("Change %d brings back the charters as they were after change %d:\n\n%s".formatted(last, number, CharterHistoryText.difference(
-                charters(yaml), restored.history().changes().getLast().charters())));
+                restored.history().after(last - 1), restored.history().changes().getLast().charters())));
         if (!others.isEmpty()) {
             messages.println();
             others.forEach(messages::println);

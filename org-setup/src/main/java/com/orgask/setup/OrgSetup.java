@@ -86,7 +86,7 @@ public final class OrgSetup {
         List<String> edited = editedByHand(file, history);
         return (titles.isEmpty() ? "" : "\n\nFrom the history:" + titles.entrySet().stream().map(entry -> "\n  change %d by %s, %s (%s)".formatted(
                 entry.getKey().number(), CharterHistoryText.who(entry.getKey()),
-                CharterHistoryText.shortened(String.join("; ", entry.getKey().why())), few(entry.getValue()))).collect(Collectors.joining()))
+                CharterHistoryText.why(entry.getKey()), few(entry.getValue()))).collect(Collectors.joining()))
                 + (edited.isEmpty() ? "" : "\n\nEdited by hand, and in no change yet: " + String.join(", ", edited) + "."
                         + (plan.changes().isEmpty() ? "" : " If you apply this, that becomes change " + (history.changes().size() + 1) + "."));
     }
@@ -122,7 +122,7 @@ public final class OrgSetup {
     private String apply(OrgFile file, String code, Optional<TenantId> company, CharterHistory history) {
         TenantId tenant = company.orElseGet(TenantId::generate);
         return transactions.inTenant(tenant, tx -> {
-            tx.sql("select pg_advisory_xact_lock(hashtextextended('org-setup', 0))").query((rs, row) -> row).list();
+            lock(tx);
             // While this waited for the lock, somebody else may have created the company.
             if (!companyFor(file.company(), companies(tx)).equals(company)) {
                 throw somethingElse();
@@ -139,6 +139,11 @@ public final class OrgSetup {
             return "Applied %s to %s.".formatted(count(plan), file.company()) + (company.isPresent() ? ""
                     : "%nIf Slack is on, /orgask works now, without a restart.".formatted());
         });
+    }
+
+    /** One at a time, until the transaction ends. */
+    static void lock(JdbcClient tx) {
+        tx.sql("select pg_advisory_xact_lock(hashtextextended('org-setup', 0))").query((rs, row) -> row).list();
     }
 
     private static OrgFileException somethingElse() {
@@ -163,6 +168,10 @@ public final class OrgSetup {
 
     /** {@code tenants} has no row-level security (V7), so any tenant's transaction can list them. */
     private List<Company> companies() {
+        return companies(transactions);
+    }
+
+    static List<Company> companies(TenantTransactions transactions) {
         return transactions.inTenant(TenantId.generate(), OrgSetup::companies);
     }
 
@@ -180,10 +189,14 @@ public final class OrgSetup {
                 .collect(Collectors.joining("\n"));
     }
 
-    /** Stands for exactly the changes that were shown. */
     private static String code(OrgPlan plan) {
+        return code(shown(plan));
+    }
+
+    /** Stands for exactly what was shown. */
+    static String code(String shown) {
         try {
-            byte[] hash = MessageDigest.getInstance("SHA-256").digest(shown(plan).getBytes(StandardCharsets.UTF_8));
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(shown.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(hash, 0, 4);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);   // every Java platform has SHA-256

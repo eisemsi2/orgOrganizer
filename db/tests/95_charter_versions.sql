@@ -34,7 +34,6 @@ select test.assert_fails($q$update charter_versions set embedding_model = 'n', s
 -- A change doesn't change either. A run that goes on adds reasons, and its author can ask to be forgotten
 select test.assert_fails($q$update charter_changes set reasons = array['x']$q$, '42501', 'the reasons of a change cannot change');
 select test.assert_fails($q$update charter_changes set reasons = array['x'] || reasons$q$, '42501', 'nor begin with something else');
-select test.assert_fails($q$update charter_changes set reasons = '{}'$q$, '42501', 'nor go away');
 select test.assert_fails($q$update charter_changes set reasons = reasons || 'x'::text, how = 'hand'$q$, '42501', 'nothing changes along with more reasons');
 update charter_changes set reasons = reasons || 'Support: opening hours'::text;
 select test.assert((select reasons[1] = 'Refunds: Billing answers' and cardinality(reasons) = 2 from charter_changes), 'reasons can be added');

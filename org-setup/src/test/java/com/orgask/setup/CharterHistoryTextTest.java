@@ -35,6 +35,28 @@ class CharterHistoryTextTest {
     }
 
     @Test
+    void whatWasErasedIsSaidAndNotGuessed() {
+        CharterHistory erased = history.withEdits(Map.of("Sales", prices), new Run(AT.plusDays(6), "Tom")).without(new Words("refunds"));
+
+        assertThat(CharterHistoryText.of(erased)).contains("\n3   30 Dec 2026, 09:05   Maya   2 charters   50% → 100%       45% → 90%     better   reason erased\n");
+        assertThat(CharterHistoryText.of(erased, 3)).isEqualTo("""
+                Change 3, 30 Dec 2026, 09:05, Maya, with the assistant
+
+                Why this was changed was erased.
+
+                     Sales: what it said after this change was erased
+                     Billing: what it said after this change was erased
+
+                Erased: tested with 10 questions, with the old and the new charters:
+                      50% → 100%   reached the right position
+                      45% → 90%    reached nobody else
+                       0% → 100%   of those for agents have their answer in the charter
+                     Better. Asked with small.""");
+        assertThat(CharterHistoryText.of(erased, 5)).contains("\n     Sales: what it said before this change was erased\n     Sales, answers\n       + prices\n",
+                "\n     Billing has no charter any more.\n");
+    }
+
+    @Test
     void oneChangeWithEverythingAboutIt() {
         assertThat(CharterHistoryText.of(history, 3)).isEqualTo("""
                 Change 3, 30 Dec 2026, 09:05, Maya, with the assistant

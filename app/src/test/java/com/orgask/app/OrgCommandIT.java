@@ -74,6 +74,57 @@ class OrgCommandIT {
     }
 
     @Test
+    void eraseShowsWhatGoesAndThenErasesIt() {
+        String clean = file;
+        file = clean.replace("strategy", "strategy, Zoës Nummer 0151");
+        String history = loaded("");
+        file = clean;
+        assertThat(recorded(history, "erase", base64("0151"))).isEqualTo(1);
+        assertThat(printed).startsWith("Nothing was changed.\n  CEO still says this in the running OrgAsk.");
+        history = loaded(history);
+
+        assertThat(recorded(history, "erase", base64("zoës nummer"))).isZero();
+        assertThat(printed).startsWith("These say it:\n\n  in the database\n    CEO, version 1 of ").contains("\n    CEO, change 1 of 30 Dec 2026: strategy, Zoës Nummer 0151\n");
+        assertThat(summaries()).as("nothing has gone yet").containsExactly("strategy, Zoës Nummer 0151", "strategy");
+        String code = printed.lines().filter(line -> line.startsWith(OrgCommand.CODE)).findFirst().orElseThrow().substring(OrgCommand.CODE.length());
+        assertThat(recorded(history, "erase", base64("zoës nummer"), "wrong")).isEqualTo(1);
+        assertThat(recorded(history, "erase", base64("zoës nummer"), code)).isZero();
+
+        assertThat(printed).isEqualTo("Erased 1 text in the database.\n");
+        assertThat(summaries()).containsExactly("", "strategy");
+        assertThat(run(file, "org", "erase", base64("zoës nummer"))).as("without a history").isZero();
+        assertThat(printed).startsWith("Nothing old says this.").doesNotContain(OrgCommand.CODE);
+    }
+
+    @Test
+    void eraseNeedsWords() {
+        for (String none : List.of(base64(" "), "%")) {
+            assertThat(run(file, "org", "erase", none)).isEqualTo(2);
+            assertThat(printed).startsWith("Usage: org preview");
+        }
+        assertThat(run(file, "org", "erase")).isEqualTo(2);
+        assertThat(run(file, "org", "erase", "/w==")).isEqualTo(1);
+        assertThat(printed).startsWith("Nothing was changed.\nYour lines aren't in UTF-8.");
+    }
+
+    /** Loads the file as deploy/org.sh does it, and returns the history after that. */
+    private String loaded(String before) {
+        String history = edits(before, file);
+        recorded(history, "preview");
+        String code = printed.lines().filter(line -> line.startsWith(OrgCommand.CODE)).findFirst().orElseThrow().substring(OrgCommand.CODE.length());
+        assertThat(recorded(history, "apply", code)).isZero();
+        return history;
+    }
+
+    private List<String> summaries() {
+        return transactions.inTenant(tenant, tx -> tx.sql("select summary from charter_versions order by version").query(String.class).list());
+    }
+
+    private static String base64(String text) {
+        return Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
     void anUnreadableHistoryChangesNothing() {
         assertThat(recorded("<<<<<<< HEAD\n", "preview")).isEqualTo(1);
         assertThat(printed).startsWith("Nothing was changed.\nThe history can't be read.\n  line 1: ");

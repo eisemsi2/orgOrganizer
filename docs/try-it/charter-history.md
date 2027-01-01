@@ -1,8 +1,8 @@
 # Try it: what changed, and back again
 
-Hands-on check of [ADR-0034](../adr/0034-charter-history.md) and [ADR-0035](../adr/0035-charter-versions-in-the-database.md). You let OrgAsk
-change a charter, change one yourself, look at both in the history, and go back. Then you load it, and see which charters a question was routed with.
-About 15 minutes and 3 cents.
+Hands-on check of [ADR-0034](../adr/0034-charter-history.md), [ADR-0035](../adr/0035-charter-versions-in-the-database.md) and
+[ADR-0036](../adr/0036-erasing-what-a-charter-says.md). You let OrgAsk change a charter, change one yourself, look at both in the history, and go back.
+Then you load it, see which charters a question was routed with, and erase a phone number that should never have been there. About 20 minutes and 3 cents.
 
 ## 0. What you need
 
@@ -129,7 +129,44 @@ sql "update charter_versions set summary = 'everything'"
 
 *Prediction:* you're the database's superuser here. Does it work? No: a stored version never changes.
 
-## 5. When something is wrong with the file
+## 5. Something that must go
+
+This goes on with the running OrgAsk of section 4. Somebody writes a private number into a charter, and you load it:
+
+```bash
+sed -i.bak 's/answers: orders/answers: orders (or ring Ida at 0151 234)/' bakery.yaml
+./deploy/org.sh bakery.yaml
+```
+
+Ida doesn't like that. So take it out again, and erase it. When it asks what has to go, type `0151 234`:
+
+```bash
+sed -i.bak 's/ (or ring Ida at 0151 234)//' bakery.yaml
+./deploy/org.sh bakery.yaml erase
+```
+
+*Prediction:* does it work? Not yet: you have changed the file, but OrgAsk still routes questions with the charter that has the number. Load the file,
+and try again:
+
+```bash
+./deploy/org.sh bakery.yaml
+./deploy/org.sh bakery.yaml erase
+```
+
+*Expect:* a list with one version in the database and one change in the history, each with a quote. After `y`, both are empty. At the end it names a file that still has the
+number, `bakery.yaml.bak`: your own copy, from `sed`.
+
+```bash
+./deploy/charters.sh bakery.yaml history 6
+sql "select n.title, v.version, v.summary, v.erased_at is not null as erased from charter_versions v join nodes n on n.id = v.node_id order by 1, 2"
+sql "select action, details from audit_events where action like '%erased%'"
+```
+
+*Expect:* change 6 is still there, with who and when, but "what it said after this change was erased". The audit log says which version was erased, and not what it said.
+
+*To think about:* why does the whole charter go, and not only the number? [ADR-0036, 3](../adr/0036-erasing-what-a-charter-says.md) says why. What would you miss?
+
+## 6. When something is wrong with the file
 
 ```bash
 echo "<<<<<<< HEAD" >> bakery.history.jsonl      # what Git leaves behind after a conflict
@@ -138,7 +175,7 @@ echo "<<<<<<< HEAD" >> bakery.history.jsonl      # what Git leaves behind after 
 
 *Expect:* it stops before it costs anything, and names the last line.
 
-## 6. Clean up
+## 7. Clean up
 
 ```bash
 rm bakery.yaml* bakery.history.jsonl

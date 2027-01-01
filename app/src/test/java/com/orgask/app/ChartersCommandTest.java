@@ -588,6 +588,30 @@ class ChartersCommandTest {
     }
 
     @Test
+    void erasePrintsTheHistoryWithoutTheCharterAndRestoreSaysSo() {
+        recorded("", FILE.replace("answers: prices", "answers: prices, Zoës Nummer 0151"), "apply", code(List.of(change("Support", "costs"))), "all");
+        String history = history();
+
+        assertThat(recorded(history, FILE, "erase", base64("zoës  nummer"))).isZero();
+
+        assertThat(printed).doesNotContain("0151", FILE).hasLineCount(2);
+        assertThat(changes(printed).getFirst().charters().get("Sales")).contains(CharterChange.ERASED);
+        assertThat(changes(printed).getLast()).isEqualTo(changes(history).getLast());
+        String erased = printed;
+        assertThat(recorded(erased, FILE, "restore", "1")).isEqualTo(1);
+        assertThat(messages).isEqualTo("""
+                What Sales said then was erased, so it keeps the charter it has.
+                All other charters are already as they were after change 1.
+                """);
+        assertThat(recorded(history, FILE, "erase", "%")).isEqualTo(2);
+        assertThat(recorded(history, FILE, "erase", base64(" "))).isEqualTo(2);
+        assertThat(recorded("<<<\n", FILE, "erase", base64("0151"))).isEqualTo(1);
+        assertThat(printed).as("or that would be the new history").isEmpty();
+        assertThat(run(FILE, Map.of(), "charters", "erase", base64("0151"))).as("without a history").isEqualTo(2);
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
     void restorePrintsTheFileAndSaysWhatItWouldDo() {
         recorded("", FILE, "apply", code(List.of(change("Sales", "costs"))), "all");
         String history = history();
@@ -631,6 +655,8 @@ class ChartersCommandTest {
 
         assertThat(file()).contains("knows: Vouchers never expire.\n").doesNotContain("refunds");
         assertThat(changes(history())).hasSize(5);
+        recorded(history, FILE.replace("      answers: refunds\n      knows: Refunds take 14 days.\n", ""), "restore", "1");
+        assertThat(messages).contains("     Support, answers\n       + refunds\n").as("nobody has erased anything").doesNotContain("erased");
     }
 
     @Test

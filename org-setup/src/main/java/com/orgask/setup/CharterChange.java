@@ -8,14 +8,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.stream.Stream;
 
 /**
  * What one run did to the charters of an org file (ADR-0034).
  *
  * @param at       when the run started
- * @param who      who ran the command; with {@link How#HAND} somebody else may have edited the file
- * @param why      what was decided, in words
- * @param charters the ones that changed, as they are afterwards; empty for a position that is gone
+ * @param who      who ran the command, or nothing if that was erased; with {@link How#HAND} somebody else may have edited the file
+ * @param why      what was decided, in words; nothing if that was erased
+ * @param charters the ones that changed, as they are afterwards, or {@link #ERASED}; empty for a position that is gone
  * @param tests    what the run measured; may be empty
  */
 public record CharterChange(int number, OffsetDateTime at, String who, How how, List<String> why, Map<String, Optional<Charter>> charters,
@@ -23,16 +24,32 @@ public record CharterChange(int number, OffsetDateTime at, String who, How how, 
 
     public enum How { ASSISTANT, HAND, RESTORE }
 
+    /** What the charter was before somebody erased it (ADR-0036). A change never has an empty charter otherwise. */
+    public static final Charter ERASED = new Charter("", Optional.empty(), Optional.empty());
+
     public CharterChange {
         why = List.copyOf(why);
         charters = Collections.unmodifiableMap(new LinkedHashMap<>(charters));   // in the order of the org
         tests = List.copyOf(tests);
     }
 
+    /** Why it was made, and the topics that were tested for that. */
+    List<String> reasons() {
+        return Stream.concat(why.stream(), tests.stream().filter(Tests::ofATopic).map(Tests::about)).toList();
+    }
+
+    /** Without what says these words: a charter goes as a whole, and so do the reasons and the author. */
+    CharterChange without(Words words) {
+        Map<String, Optional<Charter>> others = new LinkedHashMap<>(charters);
+        others.replaceAll((title, charter) -> charter.filter(words::in).isPresent() ? Optional.of(ERASED) : charter);
+        return new CharterChange(number, at, words.in(who) ? "" : who, how, why.stream().anyMatch(words::in) ? List.of() : why, others,
+                tests.stream().map(one -> one.without(words)).toList());
+    }
+
     /**
      * Numbers from different tests can't be compared, because their questions differ.
      *
-     * @param about    what was tested: {@link #REVIEW}, {@link #EARLIER_REVIEW}, or the topic of an edit
+     * @param about    what was tested: {@link #REVIEW}, {@link #EARLIER_REVIEW}, or the topic of an edit, which can be {@link #ERASED}
      * @param model    the one that chose whom to ask
      * @param right    how often the questions reached the right position
      * @param only     how often they reached nobody else
@@ -45,9 +62,22 @@ public record CharterChange(int number, OffsetDateTime at, String who, How how, 
         public static final String REVIEW = "review";
         /** The same run has changed charters after it, so it says nothing about how they are now. */
         public static final String EARLIER_REVIEW = "review before the last step";
+        public static final String ERASED = "erased";
 
         Tests butChartersChangedLater() {
-            return about.equals(REVIEW) ? new Tests(EARLIER_REVIEW, model, questions, right, only, answered, verdict) : this;
+            return about.equals(REVIEW) ? about(EARLIER_REVIEW) : this;
+        }
+
+        private Tests without(Words words) {
+            return ofATopic() && words.in(about) ? about(ERASED) : this;
+        }
+
+        private boolean ofATopic() {
+            return !List.of(REVIEW, EARLIER_REVIEW).contains(about);
+        }
+
+        private Tests about(String other) {
+            return new Tests(other, model, questions, right, only, answered, verdict);
         }
     }
 

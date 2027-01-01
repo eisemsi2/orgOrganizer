@@ -248,14 +248,14 @@ final class OrgStore {
 
     /**
      * The change is there once for all charters that it made, also those loaded later. If its run of charters.sh went on in between, it
-     * has further reasons now.
+     * has further reasons now, unless they were erased: this history can be older than that.
      */
     private UUID stored(CharterChange change) {
         tx.sql("""
                         insert into charter_changes (id, tenant_id, graph_id, number, made_at, made_by, how, reasons)
                         values (?, ?, ?, ?, ?, ?, ?, ?::text[])
                         on conflict (graph_id, number, made_at) do update set reasons = excluded.reasons
-                            where excluded.reasons <> charter_changes.reasons
+                            where charter_changes.reasons_erased_at is null and excluded.reasons <> charter_changes.reasons
                             and excluded.reasons[1:cardinality(charter_changes.reasons)] = charter_changes.reasons""")
                 .params(Uuid7.generate(), tenant.value(), graph(), change.number(), change.at(), change.who().isBlank() ? null : change.who(), how(change),
                         change.why().toArray(String[]::new)).update();
@@ -268,7 +268,7 @@ final class OrgStore {
     }
 
     /** @param details never a person's name or email: people can ask to be erased, and the audit log can't change */
-    private void audit(String action, String objectType, UUID object, Map<String, String> details) {
+    void audit(String action, String objectType, UUID object, Map<String, String> details) {
         List<String> keys = details.keySet().stream().sorted().toList();
         tx.sql("""
                         insert into audit_events (tenant_id, actor_kind, action, object_type, object_id, details)

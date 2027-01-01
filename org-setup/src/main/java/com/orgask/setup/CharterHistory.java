@@ -23,9 +23,10 @@ public record CharterHistory(List<CharterChange> changes) {
     /**
      * @param charters what has to change in the file
      * @param stay     positions that came later, so they keep their charter
+     * @param erased   positions whose charter from then was erased, so they keep the one they have
      * @param gone     positions that had a charter then and aren't in the file any more
      */
-    public record Restored(CharterHistory history, Map<String, Charter> charters, List<String> stay, List<String> gone) {}
+    public record Restored(CharterHistory history, Map<String, Charter> charters, List<String> stay, List<String> erased, List<String> gone) {}
 
     /** @throws OrgFileException if the numbers aren't 1, 2, 3, ... */
     public CharterHistory {
@@ -42,7 +43,7 @@ public record CharterHistory(List<CharterChange> changes) {
     }
 
     /**
-     * All charters as they were after this change.
+     * All charters as they were after this change, or {@link CharterChange#ERASED}.
      *
      * @throws IndexOutOfBoundsException if there is no such change
      */
@@ -66,6 +67,11 @@ public record CharterHistory(List<CharterChange> changes) {
     public Optional<CharterChange> origin(String title, Charter charter) {
         return changes.reversed().stream().filter(change -> change.charters().containsKey(title)).findFirst()
                 .filter(change -> change.charters().get(title).equals(Optional.of(charter)));
+    }
+
+    /** What is left when everything that says these words is emptied, for good (ADR-0036). */
+    public CharterHistory without(Words words) {
+        return new CharterHistory(changes.stream().map(change -> change.without(words)).toList());
     }
 
     /** @param now the charters in the file; what the history doesn't know yet was edited by hand */
@@ -110,12 +116,13 @@ public record CharterHistory(List<CharterChange> changes) {
         CharterHistory known = withEdits(now, run);
         Map<String, Charter> then = after(number);
         Map<String, Charter> target = new LinkedHashMap<>(now);
-        target.replaceAll((title, charter) -> then.getOrDefault(title, charter));
+        List<String> erased = now.keySet().stream().filter(title -> CharterChange.ERASED.equals(then.get(title))).toList();
+        target.replaceAll((title, charter) -> erased.contains(title) ? charter : then.getOrDefault(title, charter));
         Map<String, Charter> back = new LinkedHashMap<>();
         different(known.latest(), target).forEach((title, charter) -> back.put(title, charter.orElseThrow()));
         CharterHistory after = back.isEmpty() ? known : known.and(new CharterChange(known.changes().size() + 1, run.at(), run.who(), How.RESTORE,
                 List.of("back to change " + number), different(known.latest(), target), List.of()));
-        return new Restored(after, back, now.keySet().stream().filter(title -> hasCharter(now.get(title)) && !then.containsKey(title)).toList(),
+        return new Restored(after, back, now.keySet().stream().filter(title -> hasCharter(now.get(title)) && !then.containsKey(title)).toList(), erased,
                 then.keySet().stream().filter(title -> !now.containsKey(title)).toList());
     }
 
@@ -139,6 +146,6 @@ public record CharterHistory(List<CharterChange> changes) {
 
     /** Facts alone are worth keeping, too. */
     private static boolean hasCharter(Charter charter) {
-        return !charter.equals(new Charter("", Optional.empty(), Optional.empty()));
+        return !charter.equals(CharterChange.ERASED);
     }
 }

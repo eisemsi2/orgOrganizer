@@ -91,7 +91,7 @@ org:
       answers: customers, launches
 Y
 org() { COMPOSE_PROJECT_NAME=orgask-selftest COMPOSE_ENV_FILES="$ORGASK_ENV_FILE" COMPOSE_FILE=compose.yaml:compose.dev.yaml \
-          ./deploy/org.sh "$WORK/org.yaml"; }
+          ./deploy/org.sh "$WORK/org.yaml" "$@"; }
 APPLIED="$(printf 'y\nKäthe\n' | GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 org)"
 case "$APPLIED" in *"
 Applied 5 changes to Acme"*) ;; *) fail "the org file isn't applied: $APPLIED" ;; esac
@@ -124,6 +124,16 @@ wait_for "Sam's question" "$SAM" inbox 'd[0]["requestId"] if d else None' >/dev/
 pass "the question waits for Sam"
 [ "$(echo "select count(*) from tasks t, jsonb_each_text(t.routing_decision -> 'charters') seen where t.depth = 0 and seen.value = '1'" \
      | sql postgres orgask)" = 2 ] && pass "the decision says which charters it was made with" || fail "the decision has no charter versions"
+
+# What an old charter says is erased in the database, and in the history next to the file.
+cp "$WORK/org.yaml" "$WORK/clean.yaml"
+load() { printf 'y\nKäthe\n' | GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 org >/dev/null; }
+sed 's/answers: strategy/answers: strategy, Käthes Nummer 0151 234/' "$WORK/clean.yaml" > "$WORK/org.yaml"; load
+cp "$WORK/clean.yaml" "$WORK/org.yaml"; load
+ERASED="$(printf 'käthes nummer\ny\n' | org erase)"
+case "$ERASED" in *"Erased 1 text in the database."*"org.history.jsonl, too."*) ;; *) fail "nothing was erased: $ERASED" ;; esac
+[ "$(echo "select string_agg(version || ':' || summary, ' ' order by version) from charter_versions where node_id = '$CEO'" | sql postgres orgask)" = "1:strategy 2: 3:strategy" ] \
+  && ! grep -q 0151 "$WORK/org.history.jsonl" && pass "an old charter is erased in the database and the history" || fail "the old charter is still there"
 
 dev down >/dev/null 2>&1
 charters() { COMPOSE_PROJECT_NAME=orgask-selftest COMPOSE_ENV_FILES="$ORGASK_ENV_FILE" COMPOSE_FILE=compose.yaml:compose.dev.yaml \
