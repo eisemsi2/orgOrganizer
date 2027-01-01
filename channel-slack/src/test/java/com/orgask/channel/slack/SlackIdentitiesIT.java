@@ -1,6 +1,7 @@
 package com.orgask.channel.slack;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.orgask.core.TenantId;
 import com.orgask.core.UserId;
@@ -10,6 +11,12 @@ import com.orgask.testsupport.TestInfrastructure;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -177,6 +184,44 @@ class SlackIdentitiesIT {
 
         assertThat(identities.user(tenant, "U1")).isEmpty();
         assertThat(moves()).isEmpty();
+    }
+
+    /** An org file brings her old entry back while a message goes out to the new one. */
+    @Test
+    void aLinkDoesNotMoveWhileItsOwnerComesBack() throws Exception {
+        slack.member(member("U1", "maya@acme.test"));
+        identities.user(tenant, "U1");
+        UUID mayaNow = user(tenant, "maya.new@acme.test");
+        deactivate(maya);
+        slack.member(member("U1", "maya.new@acme.test"));
+        CountDownLatch back = new CountDownLatch(1);
+        CountDownLatch waiting = new CountDownLatch(1);
+        try (ExecutorService threads = Executors.newFixedThreadPool(2)) {
+            Future<?> file = threads.submit(() -> transactions.runInTenant(tenant, tx -> {
+                tx.sql("update users set status = 'active', deactivated_at = null where id = ?").param(maya).update();
+                back.countDown();
+                await(waiting);
+            }));
+            await(back);
+            Future<Optional<String>> message = threads.submit(() -> identities.slackUser(tenant, new UserId(mayaNow)));
+            assertThatThrownBy(() -> message.get(1, TimeUnit.SECONDS)).as("it waits for the file").isInstanceOf(TimeoutException.class);
+            waiting.countDown();
+            file.get(10, TimeUnit.SECONDS);
+
+            assertThat(message.get(10, TimeUnit.SECONDS)).isEmpty();
+        } finally {
+            waiting.countDown();
+        }
+        assertThat(links()).containsExactly(List.of(maya.toString(), "slack", workspace, "U1"));
+        assertThat(moves()).isEmpty();
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test

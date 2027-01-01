@@ -101,14 +101,17 @@ public final class SlackIdentities {
         });
     }
 
-    /** A link that somebody left behind moves on. Somebody active keeps theirs (ADR-0020, #86). */
+    /**
+     * A link that somebody left behind moves on. Somebody active keeps theirs (ADR-0020, #86), also if they come back at this very moment:
+     * both rows are locked, so Postgres waits for that and looks again.
+     */
     private void takeOver(JdbcClient tx, TenantId tenant, String slackUserId, UUID user) {
         tx.sql("""
                         with former as (
                             select ci.id, ci.user_id from chat_identities ci join users u on u.id = ci.user_id
                             where ci.provider = :provider and ci.workspace_id = :workspace and ci.external_user_id = :account
                               and u.status = 'deactivated'
-                            for update of ci),
+                            for update of ci for share of u),
                         moved as (
                             update chat_identities ci set user_id = :user from former where ci.id = former.id returning ci.id, former.user_id as was)
                         insert into audit_events (tenant_id, actor_kind, action, object_type, object_id, details)
