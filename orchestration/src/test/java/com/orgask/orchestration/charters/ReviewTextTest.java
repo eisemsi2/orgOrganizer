@@ -6,6 +6,7 @@ import com.orgask.llm.TokenUsage;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalDouble;
 import org.junit.jupiter.api.Test;
 
@@ -112,7 +113,7 @@ class ReviewTextTest {
 
     @Test
     void theEstimateSaysWhereTheChartersGoAndWhatItCosts() {
-        Estimate estimate = new Estimate(4, 12, 96, 288, new TokenUsage(81_400, 28_800, 0), 90, new TokenUsage(60_000, 40_000, 0));
+        Estimate estimate = new Estimate(4, 12, 96, 288, new TokenUsage(81_400, 28_800, 0), 90, new TokenUsage(60_000, 40_000, 0), Optional.empty());
 
         assertThat(ReviewText.of(estimate, "muse-ember-1.1", "api.meta.ai")).isEqualTo("""
                 4 positions, about 12 test questions. Nobody in your company is asked.
@@ -124,14 +125,26 @@ class ReviewTextTest {
     }
 
     @Test
+    void theEstimateNamesWhatYouEditedAndWhatGoesToTheProviderForThat() {
+        Estimate estimate = new Estimate(4, 12, 96, 288, new TokenUsage(81_400, 28_800, 0), 90, new TokenUsage(60_000, 40_000, 0),
+                Optional.of(new Estimate.ForEdits(List.of("Support", "Billing"), 100, new TokenUsage(80_000, 45_000, 0))));
+
+        assertThat(ReviewText.of(estimate, "muse-ember-1.1", "api.meta.ai")).contains("""
+                about 1.6 cents.
+                You edited Support and Billing by hand. It compares that with the charters from before, so the old text goes to your model provider, too.
+                It adds about 100 calls to muse-ember-1.1: 80,000 tokens in and 45,000 out, about 2.1 cents.
+                If several""").endsWith("It stops at 1,938 calls. Takes about a minute, and a minute more with changes.");
+    }
+
+    @Test
     void anotherModelsPriceIsNotGuessed() {
-        assertThat(ReviewText.of(new Estimate(4, 12, 96, 288, new TokenUsage(81_400, 28_800, 0), 90, new TokenUsage(60_000, 40_000, 0)), "my-model", "llm.acme.test"))
+        assertThat(ReviewText.of(new Estimate(4, 12, 96, 288, new TokenUsage(81_400, 28_800, 0), 90, new TokenUsage(60_000, 40_000, 0), Optional.empty()), "my-model", "llm.acme.test"))
                 .contains("29,000 out.\n").contains("40,000 out.\n").doesNotContain("cent");
     }
 
     @Test
     void aBigOrgTakesLonger() {
-        assertThat(ReviewText.of(new Estimate(90, 270, 1800, 5400, TokenUsage.NONE, 300, TokenUsage.NONE), "my-model", "llm.acme.test"))
+        assertThat(ReviewText.of(new Estimate(90, 270, 1800, 5400, TokenUsage.NONE, 300, TokenUsage.NONE, Optional.empty()), "my-model", "llm.acme.test"))
                 .contains("About 1,800 calls").contains("It stops at 9,900 calls. Takes about 6 minutes, and 3 minutes more");
     }
 

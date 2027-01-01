@@ -11,6 +11,8 @@ import com.orgask.orchestration.charters.DecisionText;
 import com.orgask.orchestration.charters.Draft;
 import com.orgask.orchestration.charters.DraftText;
 import com.orgask.orchestration.charters.Drafter;
+import com.orgask.orchestration.charters.Edits;
+import com.orgask.orchestration.charters.EditsText;
 import com.orgask.orchestration.charters.Facts;
 import com.orgask.orchestration.charters.FactsText;
 import com.orgask.orchestration.charters.Position;
@@ -24,8 +26,10 @@ import com.orgask.orchestration.charters.Suggestion;
 import com.orgask.orchestration.charters.SuggestionText;
 import com.orgask.orchestration.charters.Suggestions;
 import com.orgask.orchestration.charters.Undecided;
+import com.orgask.orchestration.charters.Verdict;
 import com.orgask.orchestration.workflow.CaseLimits;
 import com.orgask.setup.CharterChange.Tests;
+import com.orgask.setup.CharterHistory.Untested;
 import com.orgask.setup.OrgFile;
 import com.orgask.setup.OrgFileEditor;
 import com.orgask.setup.OrgFileException;
@@ -45,8 +49,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.BiConsumer;
-import java.util.function.Consumer;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
@@ -55,8 +58,8 @@ import java.util.stream.IntStream;
 /**
  * The charters of an org file, which comes on standard input: {@code org} and {@code emails} write a new one from a list of people
  * (ADR-0033), {@code draft} writes the missing ones from a person's words and prints the file with them (ADR-0030), {@code review}
- * finds what is unclear (ADR-0028), {@code suggest} also tests changes for it, and stops if a person has to decide who answers
- * (ADR-0032), {@code apply} prints the file with the changes a person picked (ADR-0029), and {@code know} prints it with the facts
+ * finds what is unclear (ADR-0028), {@code suggest} also tests changes for it and what was edited by hand (ADR-0037), and stops if a
+ * person has to decide who answers (ADR-0032), {@code apply} prints the file with the changes a person picked (ADR-0029), and {@code know} prints it with the facts
  * that an agent lacked (ADR-0031). With {@code --history} they record what they do, {@code history} shows it and {@code restore}
  * goes back (ADR-0034), and {@code erase} prints it without what some words say (ADR-0036). It needs only the file and the model's key: no database and no server.
  */
@@ -181,14 +184,14 @@ final class ChartersCommand {
             switch (args.get(1)) {
                 case "missing" -> missing(OrgFileReader.readUnfinished(yaml), out);
                 case "estimate" -> {
-                    estimate(OrgFileReader.readUnfinished(yaml), out, environment);
+                    estimate(OrgFileReader.readUnfinished(yaml), before(recorder, yaml), out, environment);
                     recorder.flatMap(some -> some.byHand(yaml)).ifPresent(titles ->
                             out.println("\nEdited by hand since the last change: " + titles + ". That becomes a change of its own in the history."));
                 }
                 case "org" -> OrgFromList.before(yaml, out, environment);
                 case "emails" -> OrgFromList.withoutEmail(yaml, out);
-                default -> review(args.get(1), OrgFileReader.readForCharters(yaml), (done, model) ->
-                        recorder.ifPresent(some -> some.reviewed(yaml, Measured.of(done, model), out)), out, environment, clients);
+                case "review" -> review(OrgFileReader.readForCharters(yaml), out, environment, clients);
+                default -> suggest(yaml, recorder, out, environment, clients);
             }
             return 0;
         } catch (OrgFileException e) {
@@ -308,10 +311,15 @@ final class ChartersCommand {
         return new CharterReview(client, model(org).routing().orElseThrow(), position(org.top()), limits.maxDepth(), limits.maxFanOut());
     }
 
-    private static void estimate(OrgFile org, PrintStream out, UnaryOperator<String> environment) {
+    private static Map<String, Charter> before(Optional<Recorder> recorder, String yaml) {
+        return recorder.flatMap(some -> some.untested(yaml)).map(Untested::before).orElse(Map.of());
+    }
+
+    /** @param before what was there before somebody edited it by hand */
+    private static void estimate(OrgFile org, Map<String, Charter> before, PrintStream out, UnaryOperator<String> environment) {
         OrgFile.Model model = model(org);
         endpoint(model, environment);   // a missing key is better known now
-        out.println(ReviewText.of(review(null, org).estimate(), model.routing().orElseThrow(), URI.create(model.url()).getHost()));
+        out.println(ReviewText.of(review(null, org).estimate(before), model.routing().orElseThrow(), URI.create(model.url()).getHost()));
         int missing = Drafter.withoutCharter(position(org.top())).size();
         if (missing > 0) {
             out.println("\n%s no charter yet. You'll be asked for one line about each, and it writes the charters."
@@ -319,28 +327,46 @@ final class ChartersCommand {
         }
     }
 
-    /** @param measured gets the review and the model that it asked */
-    private static void review(String what, OrgFile org, BiConsumer<Review, String> measured, PrintStream out, UnaryOperator<String> environment,
+    private static void review(OrgFile org, PrintStream out, UnaryOperator<String> environment, Function<LlmEndpoint, LlmClient> clients) {
+        OrgFile.Model model = model(org);
+        CharterReview review = review(clients.apply(endpoint(model, environment)), org);
+        out.println("\n" + ReviewText.of(review.run(step -> out.println(step + " ...")), model.routing().orElseThrow()));
+    }
+
+    /** Also compares what was edited by hand with the charters before (ADR-0037). "Back: 4" is for the script: the change to go back to. */
+    private static void suggest(String yaml, Optional<Recorder> recorder, PrintStream out, UnaryOperator<String> environment,
             Function<LlmEndpoint, LlmClient> clients) {
+        OrgFile org = OrgFileReader.readForCharters(yaml);
         OrgFile.Model model = model(org);
         String routing = model.routing().orElseThrow();
-        CharterReview review = review(clients.apply(endpoint(model, environment)), org);
-        Consumer<String> progress = step -> out.println(step + " ...");
-        if (what.equals("review")) {
-            out.println("\n" + ReviewText.of(review.run(progress), routing));
-            return;
-        }
+        int since = recorder.flatMap(some -> some.untested(yaml)).map(Untested::since).orElse(0);
         List<Facts.Told> missing = new ArrayList<>();
-        Step step = review.suggest(progress, done -> {
-            out.println("\n" + ReviewText.of(done, routing) + "\n");
-            measured.accept(done, routing);
-            missing.addAll(Facts.missing(done));
-        });
+        AtomicReference<Review> reviewed = new AtomicReference<>();
+        AtomicReference<Edits> edited = new AtomicReference<>();
+        Step step;
+        try {
+            step = review(clients.apply(endpoint(model, environment)), org).suggest(before(recorder, yaml), progress -> out.println(progress + " ..."), done -> {
+                out.println("\n" + ReviewText.of(done, routing) + "\n");
+                reviewed.set(done);
+                missing.addAll(Facts.missing(done));
+            }, edits -> {
+                out.println("\n" + EditsText.of(edits, since));
+                edited.set(edits);
+            });
+        } finally {   // what was measured is kept, even if the rest fails
+            if (reviewed.get() != null) {
+                recorder.ifPresent(some -> some.measured(yaml, Measured.of(reviewed.get(), routing), Optional.ofNullable(edited.get()).filter(Edits::tested)
+                        .map(edits -> Measured.of(Tests.editsSince(since), edits.comparison(), routing)), out));
+            }
+        }
         switch (step) {
             case Suggestions suggestions -> suggestions(suggestions, routing, out);
             case Undecided open -> decisions(open, out);
         }
         missing.forEach(one -> out.println("Ask: " + one.title() + "\t" + one.question()));
+        if (edited.get() != null && edited.get().comparison().verdict() == Verdict.WORSE) {
+            out.println("Back: " + since);
+        }
     }
 
     /** The words after "Decide: " are for the person, everything else is for the script that asks them. */

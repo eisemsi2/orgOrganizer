@@ -76,6 +76,7 @@ case "$command" in
            echo "a review"
            [ -z "${MEASURED:-}" ] || printf 'History: %s\nHistory: {"review":"\\n"}\n' "$lines"
            [ -z "${STOPS:-}" ] || { echo "no network"; exit 1; }
+           [ -z "${WORSE:-}" ] || echo "Back: 4"
            if [ -n "${DECIDE:-}" ]; then
              printf 'Decide: Who answers *refunds*?\nDecide:   1  Sales \\n team\nOthers: IT desk\tLab\nChoose: Sales \\n team\tSupport\n'
              printf 'Decide: Who answers news?\nOthers: \nChoose: A\tB\nDecide: 3 more.\nState: STATE\n'
@@ -437,6 +438,17 @@ export MEASURED=yes
 run complete 'y\n\n'
 is "what the review measured is recorded without any change to the file" '{"review":"\n"} complete 0' "$(sed 1d "$lines") $(cat "$file") $copies"
 case "$shown" in *History:*) echo "FAIL its lines are for the script only"; failed=1 ;; *) echo "PASS its lines are for the script only" ;; esac
+export WORSE=yes CODE=abc DECIDE=yes
+run complete 'y\nMaya\n\n\n1\n'
+case "$shown" in *Back:*) echo "FAIL the way back is a command, not a line for the script"; failed=1 ;; *) echo "PASS the way back is a command, not a line for the script" ;; esac
+is "it comes last but one, after everything that was decided" "Your edits by hand made something worse. To bring back the charters from before them:
+  ./deploy/charters.sh $file restore 4
+
+Load the new file with ./deploy/org.sh $file" "$(printf '%s\n' "$shown" | tail -4)"
+unset CODE DECIDE
+run complete 'y\nMaya\n'
+is "also if nothing else has changed" "  ./deploy/charters.sh $file restore 4" "$(printf '%s\n' "$shown" | tail -1)"
+unset WORSE
 STOPS=yes; export STOPS
 run complete 'y\n\n'
 is "also if it stops after that" '{"review":"\n"} 1' "$(sed 1d "$lines") $code"

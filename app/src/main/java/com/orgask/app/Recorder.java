@@ -5,6 +5,7 @@ import com.orgask.orchestration.charters.ReviewStopped;
 import com.orgask.setup.CharterChange.Tests;
 import com.orgask.setup.CharterHistory;
 import com.orgask.setup.CharterHistory.Run;
+import com.orgask.setup.CharterHistory.Untested;
 import com.orgask.setup.CharterHistoryText;
 import com.orgask.setup.OrgFileEditor;
 import com.orgask.setup.OrgFileReader;
@@ -58,10 +59,21 @@ final class Recorder {
         print(file.history().withEdits(charters(before), run).withAssistant(charters(after), run, why, tests), after, out);
     }
 
-    /** Prints the history with what a review has measured. Its lines are marked, because the review itself is for a person. */
-    void reviewed(String yaml, Optional<Tests> review, PrintStream out) {
+    /** What was edited by hand and never compared with the charters before (ADR-0037). */
+    Optional<Untested> untested(String yaml) {
+        return file.history().withEdits(charters(yaml), run).untested();
+    }
+
+    /**
+     * Prints the history with what one run has measured. Its lines are marked, because the rest is for a person.
+     *
+     * @param edits how the {@link #untested} edits compare with the charters before
+     */
+    void measured(String yaml, Optional<Tests> review, Optional<Tests> edits, PrintStream out) {
         CharterHistory now = file.history().withEdits(charters(yaml), run);
-        file.with(review.map(now::withReview).orElse(now)).lines().lines().forEach(line -> out.println("History: " + line));
+        CharterHistory reviewed = review.map(now::withReview).orElse(now);
+        CharterHistory all = edits.map(tests -> reviewed.withComparison(untested(yaml).orElseThrow().newest(), tests)).orElse(reviewed);
+        file.with(all).lines().lines().forEach(line -> out.println("History: " + line));
     }
 
     /** Prints the history with what was edited by hand, and nothing else. */

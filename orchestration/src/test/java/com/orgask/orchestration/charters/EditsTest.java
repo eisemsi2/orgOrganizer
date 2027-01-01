@@ -191,7 +191,8 @@ class EditsTest {
         assertThat(tested).isEmpty();
         assertThat(reviews.getFirst().used().calls()).isEqualTo(without);
         assertThat(requests("edit_questions")).isEmpty();
-        assertThat(review().estimate(before)).isEmpty();
+        assertThat(review().estimate(before)).isEqualTo(review().estimate());
+        assertThat(review().estimate().edits()).isEmpty();
     }
 
     @Test
@@ -215,7 +216,7 @@ class EditsTest {
         flat.suggest(before, step -> {}, reviews::add, none::add);
 
         assertThat(none).isEmpty();
-        assertThat(flat.estimate(before)).isEmpty();
+        assertThat(flat.estimate(before).edits()).isEmpty();
     }
 
     @Test
@@ -265,9 +266,11 @@ class EditsTest {
         test();
 
         int calls = model.requests().size() - all - reviewing;
-        Usage estimate = review().estimate(before).orElseThrow();
+        Estimate.ForEdits estimate = review().estimate(before).edits().orElseThrow();
+        assertThat(estimate.titles()).containsExactly("Support", "Billing");
         assertThat(calls).isBetween(estimate.calls() / 5, estimate.calls() * 2);
         assertThat(estimate.tokens().inputTokens()).isPositive();
+        assertThat(review().estimate(before).mostCallsWithSuggestions()).isEqualTo(review().estimate().mostCallsWithSuggestions() + 3 * estimate.calls());
     }
 
     @Test

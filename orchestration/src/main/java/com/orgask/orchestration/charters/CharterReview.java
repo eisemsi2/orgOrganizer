@@ -74,6 +74,11 @@ public final class CharterReview {
     }
 
     public Estimate estimate() {
+        return estimate(Map.of());
+    }
+
+    /** @param before the charters from before edits by hand, by title; those that are the same now don't matter */
+    public Estimate estimate(Map<String, Charter> before) {
         int questions = tested.size() * Reviewer.QUESTIONS;
         double routed = 0;
         double tokensIn = 0;
@@ -101,7 +106,8 @@ public final class CharterReview {
                 + 0.8 * 0.5 * questions));
         return new Estimate(tested.size(), questions, calls, 3 * calls,
                 new TokenUsage(Math.round(tokensIn), (long) calls * TOKENS_OUT, 0), perSuggestion,
-                new TokenUsage(Math.round(perSuggestion * tokensIn / calls), (long) perSuggestion * TOKENS_OUT, 0));
+                new TokenUsage(Math.round(perSuggestion * tokensIn / calls), (long) perSuggestion * TOKENS_OUT, 0),
+                forEdits(before, questions, tokensIn / calls));
     }
 
     /**
@@ -136,7 +142,7 @@ public final class CharterReview {
      * @param edited gets the result right after the review, if there is something to compare
      */
     public Step suggest(Map<String, Charter> before, Consumer<String> progress, Consumer<Review> reviewed, Consumer<Edits> edited) {
-        return suggest(before, progress, reviewed, edited, estimate().mostCallsWithSuggestions() + 3 * estimate(before).map(Usage::calls).orElse(0));
+        return suggest(before, progress, reviewed, edited, estimate(before).mostCallsWithSuggestions());
     }
 
     Step suggest(Map<String, Charter> before, Consumer<String> progress, Consumer<Review> reviewed, Consumer<Edits> edited, int mostCalls) {
@@ -159,18 +165,13 @@ public final class CharterReview {
         });
     }
 
-    /** What comparing edits by hand adds; empty if there is nothing to compare. */
-    public Optional<Usage> estimate(Map<String, Charter> before) {
+    private Optional<Estimate.ForEdits> forEdits(Map<String, Charter> before, int questions, double tokensInPerCall) {
         List<String> titles = comparable(before);
-        if (titles.isEmpty()) {
-            return Optional.empty();
-        }
-        Estimate review = estimate();
         double routed = decisions() * RUNS * 0.8;   // same calls are free
         double perPosition = 2 + 2 * 2 * Trials.TOPIC_QUESTIONS * routed + 2 * Trials.TOPIC_QUESTIONS;
-        int calls = (int) Math.round(titles.size() * perPosition + 0.5 * review.questions() * routed);
-        return Optional.of(new Usage(calls, new TokenUsage(Math.round((double) calls * review.tokens().inputTokens() / review.calls()),
-                (long) calls * TOKENS_OUT, 0)));
+        int calls = (int) Math.round(titles.size() * perPosition + 0.5 * questions * routed);
+        return titles.isEmpty() ? Optional.empty() : Optional.of(new Estimate.ForEdits(titles, calls,
+                new TokenUsage(Math.round(calls * tokensInPerCall), (long) calls * TOKENS_OUT, 0)));
     }
 
     /** Positions that had another charter, in the order of the org. Nobody reads the charter of one that no question reaches. */

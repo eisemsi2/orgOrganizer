@@ -23,12 +23,19 @@ public final class ReviewText {
                 %s, about %d test questions. Nobody in your company is asked.
                 Your charters go to your model provider, %s.
                 About %s.
-                If several positions get the same questions, you may be asked who should answer them.
+                %sIf several positions get the same questions, you may be asked who should answer them.
                 If other words can fix something, it suggests at most %d changes and tests them. Each adds about %s.
                 It stops at %,d calls. Takes about %s, and %s more with changes.""", count(estimate.positions(), "position"),
-                estimate.questions(), provider, usage(tens(estimate.calls()), estimate.tokens(), model), Suggester.MOST,
+                estimate.questions(), provider, usage(tens(estimate.calls()), estimate.tokens(), model), edits(estimate, model), Suggester.MOST,
                 usage(tens(estimate.callsPerSuggestion()), estimate.tokensPerSuggestion(), model),
-                estimate.mostCallsWithSuggestions(), minutes(estimate.calls()), minutes(estimate.callsPerSuggestion() * 3));
+                estimate.mostCallsWithSuggestions(), minutes(estimate.calls() + estimate.edits().map(Estimate.ForEdits::calls).orElse(0)), minutes(estimate.callsPerSuggestion() * 3));
+    }
+
+    private static String edits(Estimate estimate, String model) {
+        return estimate.edits().map(edits -> """
+                You edited %s by hand. It compares that with the charter%s from before, so the old text goes to your model provider, too.
+                It adds about %s.
+                """.formatted(listed(edits.titles(), "and"), edits.titles().size() == 1 ? "" : "s", usage(tens(edits.calls()), edits.tokens(), model))).orElse("");
     }
 
     private static long tens(int calls) {
