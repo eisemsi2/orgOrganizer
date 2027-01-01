@@ -75,6 +75,12 @@ can't type replies that would go nowhere.
   the tenant, case-insensitively. Otherwise the reply is "you are not set up in OrgAsk", and nothing is stored.
 - Every request checks that the linked user is still active. A deactivated user's link stops working without being
   deleted.
+- *Amendment 2027-01-01 (#86, Proposed): a link moves on when its owner has left OrgAsk.* Somebody can get a new address in the org
+  file as if they were a new person. Their Slack account was still linked to the old entry, so the new one got no messages, and nobody
+  was told. Now a link whose owner is **deactivated** no longer counts: if the account passes the check above for an active user, it is
+  linked to that one, and the audit log says so (`chat_identity.moved`). The trust is the same as at the first link: Slack vouches for
+  the address. A link whose owner is **active** never moves by itself. Then two people claim one account, and somebody has to look at it:
+  `./deploy/check.sh` names both.
 - **OrgAsk user → Slack user,** for notifications. Use the stored link, or `users.lookupByEmail` and then link.
 - **Trust assumption:** Slack workspace admins can change members' emails, so they are trusted. That's already
   true, because they install the app.
@@ -180,6 +186,9 @@ Setup and trust
    `chat_identities` row links them, and their next request uses the link without asking Slack again.
 5. **Given** a guest, a bot, a deleted user, an email that matches no one, or a linked OrgAsk user who has been
    deactivated, **then** they get "you are not set up in OrgAsk". Nothing is stored and no case is created.
+   - *(#86)* **Given** a Slack account that is linked to a deactivated user, and its address is now an active user's, **then** the link
+     moves to that one, when they ask as well as when they are asked. **Given** the linked user is active, or belongs to another
+     company, **then** it doesn't move.
 
 Asking
 6. **Given** a linked user who holds one node, **when** they run `/orgask <question>`, **then** a DM "You asked at

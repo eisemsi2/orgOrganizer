@@ -24,7 +24,7 @@ public final class SlackPeople {
         /** A guest, a bot, or somebody who left. */
         NOT_A_FULL_MEMBER,
         OTHER_WORKSPACE,
-        /** The first one with the account's address got it, and a link stays. */
+        /** That one is active, so the link doesn't move by itself. */
         LINKED_TO_SOMEBODY_ELSE,
         /** In OrgAsk, whatever Slack says. */
         DEACTIVATED
@@ -93,11 +93,11 @@ public final class SlackPeople {
                 Optional.of(new Link(member.get().id(), owner))));
     }
 
-    /** Whom a Slack account belongs to. It can't be the one who is being looked up, because that one has no link. */
+    /** Whom a Slack account belongs to, if that one is active. It can't be the one who is being looked up, because that one has no link. */
     private Optional<String> owner(TenantId company, String account) {
         return transactions.inTenant(company, tx -> tx.sql("""
                         select u.display_name from chat_identities ci join users u on u.id = ci.user_id
-                        where ci.provider = 'slack' and ci.workspace_id = ? and ci.external_user_id = ?""")
+                        where ci.provider = 'slack' and ci.workspace_id = ? and ci.external_user_id = ? and u.status = 'active'""")
                 .params(workspaceId, account).query(String.class).optional());
     }
 

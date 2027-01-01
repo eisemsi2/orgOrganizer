@@ -115,6 +115,78 @@ class SlackIdentitiesIT {
         assertThat(identities.slackUser(tenant, new UserId(maya))).isEmpty();
     }
 
+    // ------------------------------------------------------------------ #86: a new address in the org file, as if it were a new person
+
+    @Test
+    void aLinkMovesToTheActiveUserWithTheAddressWhenItsOwnerHasLeft() {
+        slack.member(member("U1", "maya@acme.test"));
+        identities.user(tenant, "U1");
+        UUID mayaNow = user(tenant, "maya.new@acme.test");
+        deactivate(maya);
+        slack.member(member("U1", "Maya.New@acme.test"));
+
+        assertThat(identities.slackUser(tenant, new UserId(mayaNow))).as("when she is asked").contains("U1");
+
+        assertThat(links()).containsExactly(List.of(mayaNow.toString(), "slack", workspace, "U1"));
+        assertThat(moves()).containsExactly("{\"to\": \"%s\", \"from\": \"%s\"}".formatted(mayaNow, maya));
+        assertThat(identities.user(tenant, "U1")).contains(new UserId(mayaNow));
+        assertThat(moves()).as("once").hasSize(1);
+    }
+
+    @Test
+    void itAlsoMovesWhenSheAsksFirst() {
+        slack.member(member("U1", "maya@acme.test"));
+        identities.user(tenant, "U1");
+        UUID mayaNow = user(tenant, "maya.new@acme.test");
+        deactivate(maya);
+        slack.member(member("U1", "maya.new@acme.test"));
+
+        assertThat(identities.user(tenant, "U1")).contains(new UserId(mayaNow));
+        assertThat(moves()).hasSize(1);
+    }
+
+    @Test
+    void aGuestDoesNotGetALinkThatSomebodyLeftBehind() {
+        slack.member(member("U1", "maya@acme.test"));
+        identities.user(tenant, "U1");
+        user(tenant, "maya.new@acme.test");
+        deactivate(maya);
+        slack.member(new SlackUser("U1", workspace, Optional.of("maya.new@acme.test"), false, false, true));
+
+        assertThat(identities.user(tenant, "U1")).isEmpty();
+        assertThat(moves()).isEmpty();
+    }
+
+    @Test
+    void aLinkOfSomebodyActiveDoesNotMove() {
+        slack.member(member("U1", "maya@acme.test"));
+        identities.user(tenant, "U1");
+        UUID other = user(tenant, "other@acme.test");
+        slack.member(member("U1", "other@acme.test"));
+
+        assertThat(identities.slackUser(tenant, new UserId(other))).isEmpty();
+        assertThat(identities.user(tenant, "U1")).contains(new UserId(maya));
+        assertThat(moves()).isEmpty();
+    }
+
+    @Test
+    void aLinkOfAnotherCompanyDoesNotMove() {
+        slack.member(member("U1", "maya@acme.test"));
+        identities.user(tenant, "U1");
+        deactivate(maya);
+        TenantId globex = tenant();
+        UUID there = user(globex, "maya@acme.test");
+
+        assertThat(identities.slackUser(globex, new UserId(there))).isEmpty();
+        assertThat(identities.user(globex, "U1")).isEmpty();
+        assertThat(links()).containsExactly(List.of(maya.toString(), "slack", workspace, "U1"));
+    }
+
+    private List<String> moves() {
+        return transactions.inTenant(tenant, tx -> tx.sql("select details::text from audit_events where action = 'chat_identity.moved' and actor_kind = 'system' order by id")
+                .query(String.class).list());
+    }
+
     @Test
     void anotherTenantsUserWithTheSameEmailIsNeverLinked() {
         TenantId globex = tenant();
