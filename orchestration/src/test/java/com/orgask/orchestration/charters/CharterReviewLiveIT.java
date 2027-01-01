@@ -11,13 +11,14 @@ import com.orgask.llm.OpenAiCompatibleLlmClient;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 /**
- * ADR-0028 and ADR-0029 with a real model: planted problems, and a change that helps. Opt-in like {@code LlmLiveIT}, about
+ * ADR-0028, ADR-0029 and ADR-0037 with a real model: planted problems, a change that helps, and an edit that lost a topic. Opt-in like {@code LlmLiveIT}, about
  * 25 cents: runs when {@code ORGASK_LIVE_LLM=true} and {@code MODEL_API_KEY} is set, and is <b>skipped</b> otherwise.
  */
 @Timeout(300)
@@ -32,15 +33,17 @@ class CharterReviewLiveIT {
     }
 
     @Test
-    void findsWhatWasPlantedAndSuggestsAChangeThatHelps() {
+    void findsWhatWasPlantedAndSuggestsAChangeThatHelpsAndNoticesWhatAnEditLost() {
         String model = System.getenv().getOrDefault("ORGASK_LIVE_LLM_ROUTER_MODEL", "muse-ember-1.1");
         String url = System.getenv().getOrDefault("ORGASK_LIVE_LLM_BASE_URL", "https://api.meta.ai/v1");
         List<Review> reviews = new ArrayList<>();
+        List<Edits> edits = new ArrayList<>();
         Suggestions suggestions;
         try (OpenAiCompatibleLlmClient client = new OpenAiCompatibleLlmClient(new LlmEndpoint(url, new ApiKey(key)),
                 Duration.ofMinutes(2), 4)) {
             CharterReview review = new CharterReview(client, model, founder(), 4, 8);
-            Step step = review.suggest(System.out::println, reviews::add);
+            Charter app = new Charter("the mobile app, app releases, outages of the cloud service, parking permits", Optional.empty(), Optional.empty());
+            Step step = review.suggest(Map.of("App", app), System.out::println, reviews::add, edits::add);
             if (step instanceof Undecided open) {
                 for (int i = 0; i < open.decisions().size(); i++) {
                     System.out.println(DecisionText.of(open.decisions().get(i), i + 1, open.decisions().size()) + "\n");
@@ -53,8 +56,9 @@ class CharterReviewLiveIT {
                 suggestions = (Suggestions) step;
             }
         }
-        System.out.println(ReviewText.of(reviews.getFirst(), model) + "\n\n" + SuggestionText.of(suggestions, model));
+        System.out.println(ReviewText.of(reviews.getFirst(), model) + "\n\n" + EditsText.of(edits.getFirst(), 1) + "\n" + SuggestionText.of(suggestions, model));
 
+        assertThat(edits.getFirst().comparison().verdict()).as("nobody answers for parking permits any more").isEqualTo(Verdict.WORSE);
         assertThat(reviews.getFirst().findings())
                 .anyMatch(found -> found instanceof Finding.Overlap overlap && overlap.titles().containsAll(List.of("Billing", "Support")))
                 .anyMatch(found -> found instanceof Finding.Unnamed unnamed && unnamed.title().equals("Head of Product"))

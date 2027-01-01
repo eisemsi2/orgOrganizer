@@ -3,13 +3,10 @@ package com.orgask.orchestration.charters;
 import com.orgask.orchestration.charters.BeforeAfter.Case;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -41,11 +38,9 @@ final class EditTrial {
         List<String> missingBefore = work.notChecked();
         List<Case> cases = new ArrayList<>();
         Set<String> taken = new HashSet<>();
-        for (Asked one : reviewed) {
+        for (Asked one : reviewed) {   // where nobody reads an edited charter, this costs nothing: the calls are the same
             taken.add(one.question());
-            if (one.runs().stream().anyMatch(trip -> now.read(trip, Set.copyOf(edited)))) {
-                cases.add(asked(one.question(), one.owner().title(), false));
-            }
+            cases.add(asked(one.question(), one.owner().title(), false));
         }
         Set<String> fromOldCharters = new HashSet<>();
         boolean allWritten = write(taken, cases, fromOldCharters);
@@ -154,15 +149,10 @@ final class EditTrial {
         return moved;
     }
 
-    /**
-     * Who else gets it, the one that gets it most often first. Without the managers above: their charters name what those below
-     * them answer, so with them a question is stuck.
-     */
+    /** Who else gets it. Without the managers above: their charters name what those below them answer, so with them a question is stuck. */
     private List<String> others(Asked one) {
         String owner = one.owner().title();
-        Map<String, Integer> times = new TreeMap<>();
-        one.runs().forEach(trip -> trip.ends().stream().filter(title -> !now.inBranch(title, owner) && !now.inBranch(owner, title))
-                .forEach(title -> times.merge(title, 1, Integer::sum)));
-        return times.entrySet().stream().sorted(Comparator.comparingInt(entry -> -entry.getValue())).map(Map.Entry::getKey).toList();
+        return one.runs().stream().flatMap(trip -> trip.ends().stream()).distinct()
+                .filter(title -> !now.inBranch(title, owner) && !now.inBranch(owner, title)).toList();
     }
 }

@@ -24,6 +24,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntPredicate;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -49,7 +50,10 @@ class EditsTest {
     /** What the model says when it is asked the first, second, … time whether a charter names what a question is about. */
     private IntPredicate sure = time -> true;
     private final Map<String, Integer> askedWhose = new ConcurrentHashMap<>();
-    private boolean writes = true;
+    /** For which requests the model gives nothing usable. */
+    private Predicate<LlmRequest> fails = request -> false;
+    /** More words in every question about an edit. */
+    private String also = "";
     /** Goes nowhere before the edit. */
     private String flips = "";
     private final List<Review> reviews = new ArrayList<>();
@@ -202,6 +206,50 @@ class EditsTest {
         assertThat(edits.comparison().verdict()).isEqualTo(Verdict.CANNOT_TELL);
     }
 
+    @Test
+    void aQuestionThatMovedToAnAgentNeedsItsAnswerThere() {
+        answeredBy.put("Billing", BindingKind.AGENT);
+        before.put("Support", answers("returns, refunds, machines"));
+        before.put("Billing", answers("invoices"));
+        now.put("Billing", new Charter("invoices, refunds", Optional.empty(), Optional.of("refunds take a week")));
+
+        assertThat(test().comparison().scores()).filteredOn(score -> score.question().equals("Old 1 about refunds?")).singleElement()
+                .satisfies(score -> assertThat(score.answered()).contains(new Pair(0, 1)));
+    }
+
+    @Test
+    void whatTheEditedPositionGotBeforeIsNotClaimedByAnybodyElse() {
+        before.put("Support", answers("returns, machines"));
+        now.put("Support", answers("returns, machines, vouchers"));
+        also = " for machines";
+
+        Edits edits = test();
+
+        assertThat(edits.comparison().scores()).filteredOn(Score::aboutTopic).as("Support got it before, too").hasSize(6);
+        assertThat(edits.contested()).isEmpty();
+    }
+
+    @Test
+    void anOldOverlapIsNotBlamedOnTheEdit() {
+        before.put("Support", answers("returns, refunds, machines"));
+        now.put("Support", answers("returns, refunds, machines, letters"));
+        written.put("Billing", List.of("Do refunds take long?"));
+
+        Edits edits = test();
+
+        assertThat(edits.comparison().scores()).extracting(Score::question).contains("Do refunds take long?");
+        assertThat(edits.contested()).as("the review finds that one").isEmpty();
+    }
+
+    @Test
+    void aQuestionThatTheReviewHasAlreadyIsAskedOnce() {
+        before.put("Support", answers("returns, machines"));
+        now.put("Support", answers("returns, machines, vouchers"));
+        written.put("Support", List.of("New 1 about vouchers?"));
+
+        assertThat(test().comparison().scores()).filteredOn(score -> score.question().equals("New 1 about vouchers?")).hasSize(1);
+    }
+
     // ------------------------------------------------------------------ what is compared
 
     @Test
@@ -337,13 +385,49 @@ class EditsTest {
     void questionsThatAreMissingLeaveItOpen() {
         before.put("Support", answers("returns, refunds, machines"));
         before.put("Billing", answers("invoices"));
-        writes = false;
+        fails = request -> request.output().name().equals("edit_questions");
 
         Edits edits = test();
 
         assertThat(edits.comparison().verdict()).isEqualTo(Verdict.CANNOT_TELL);
         assertThat(edits.notChecked()).singleElement().satisfies(missing -> assertThat(missing).startsWith("Some questions about your edits: "));
         assertThat(reviews.getFirst().notChecked()).isEmpty();
+    }
+
+    @Test
+    void halfOfTheQuestionsAreNotEnoughToCallItBetter() {
+        before.put("Support", answers("returns, refunds, machines"));
+        before.put("Billing", answers("invoices"));
+        assertThat(test().comparison().verdict()).isEqualTo(Verdict.BETTER);
+        tested.clear();
+        fails = request -> request.output().name().equals("edit_questions") && request.input().contains(">returns, refunds, machines</position>");
+
+        Edits edits = test();
+
+        assertThat(edits.comparison().scores()).as("those about the new charters are there").anyMatch(score -> score.question().equals("New 1 about refunds?"));
+        assertThat(edits.comparison().verdict()).isEqualTo(Verdict.CANNOT_TELL);
+    }
+
+    @Test
+    void whatTheReviewCouldNotCheckIsNotSaidTwice() {
+        before.put("Support", answers("returns, refunds, machines"));
+        fails = request -> request.output().name().equals("test_questions") && first(POSITION, request.input()).equals("Tech");
+
+        assertThat(test().notChecked()).isEmpty();
+        assertThat(reviews.getFirst().notChecked()).hasSize(1);
+    }
+
+    @Test
+    void ifNobodyCanSayWhetherAnotherCharterClaimsItTheQuestionDoesNotSpeakForTheEdit() {
+        before.put("Support", answers("returns, refunds, machines"));
+        before.put("Billing", answers("invoices"));
+        fails = request -> request.output().name().equals("names_topic");
+
+        Edits edits = test();
+
+        assertThat(edits.comparison().scores()).filteredOn(score -> score.question().equals("New 1 about refunds?")).singleElement()
+                .satisfies(score -> assertThat(score.aboutTopic()).isFalse());
+        assertThat(edits.contested()).isEmpty();
     }
 
     @Test
@@ -431,14 +515,12 @@ class EditsTest {
 
     private Map<String, Object> answer(LlmRequest request) {
         String input = request.input();
+        if (fails.test(request)) {
+            throw new LlmException(LlmException.Kind.INVALID_OUTPUT, "no JSON");
+        }
         return switch (request.output().name()) {
             case "test_questions" -> Map.of("questions", written.get(first(POSITION, input)));
-            case "edit_questions" -> {
-                if (!writes) {
-                    throw new LlmException(LlmException.Kind.INVALID_OUTPUT, "no questions");
-                }
-                yield Map.of("questions", aboutWhatIsOnlyIn(first(CHARTER, input), first(OTHER, input), first(POSITION, input)));
-            }
+            case "edit_questions" -> Map.of("questions", aboutWhatIsOnlyIn(first(CHARTER, input), first(OTHER, input), first(POSITION, input)));
             case "routing_decision" -> first(QUESTION, input).equals(flips) && input.contains(">machines, returns<") ? Map.of("action", "decline", "targets", List.of(),
                     "reason", "scripted", "notAsked", List.of()) : ByWords.route(input);
             case "names_topic" -> Map.of("namesIt", sure.test(askedWhose.merge(input, 1, Integer::sum)) && claims(first(CHARTER, input), first(QUESTION, input)));
@@ -463,7 +545,7 @@ class EditsTest {
         topics.removeAll(words(other));
         topics.removeAll(Set.of("knows", "leaves", "to", "others"));
         String kind = charter.equals(PromptText.escape(now.get(title).summary())) ? "New" : "Old";
-        return topics.isEmpty() ? List.of() : IntStream.range(0, 6).mapToObj(i -> "%s %d about %s?".formatted(kind, i + 1,
-                List.copyOf(topics).get(i % topics.size()))).toList();
+        return topics.isEmpty() ? List.of() : IntStream.range(0, 6).mapToObj(i -> "%s %d about %s%s?".formatted(kind, i + 1,
+                List.copyOf(topics).get(i % topics.size()), also)).toList();
     }
 }

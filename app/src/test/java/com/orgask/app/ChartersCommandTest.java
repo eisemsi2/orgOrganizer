@@ -68,6 +68,7 @@ class ChartersCommandTest {
     private LlmException failure;
     /** The model fails when it gets a request with this name. */
     private String failFor = "";
+    private boolean noQuestions;
     private String printed;
     private String messages;
     private List<Map<String, Object>> suggestions = List.of();
@@ -630,6 +631,32 @@ class ChartersCommandTest {
     }
 
     @Test
+    void anEditThatNoQuestionCouldTestStaysUntested() {
+        recorded("", WITH_COSTS, "edits");
+        noQuestions = true;
+
+        assertThat(recorded(printed, FILE, "suggest")).isZero();
+
+        assertThat(printed).contains("   Not tested, because there was no question");
+        assertThat(changes(marked()).getLast().tests()).isEmpty();
+    }
+
+    @Test
+    void theResultBelongsToTheEditEvenIfFirstChartersCameAfterIt() {
+        String support = FILE.substring(FILE.indexOf("      answers: refunds"));
+        recorded("", WITH_COSTS.replace(support, ""), "edits");
+        recorded(printed, FILE.replace(support, ""), "edits");
+        assertThat(recorded(printed, FILE.replace(support, ""), "draft", base64("refunds"))).isZero();
+
+        assertThat(recorded(history(), file(), "suggest")).isZero();
+
+        List<CharterChange> changes = changes(marked());
+        assertThat(changes).extracting(CharterChange::how).containsExactly(CharterChange.How.HAND, CharterChange.How.HAND, CharterChange.How.ASSISTANT);
+        assertThat(changes.get(1).tests()).extracting(Tests::about).containsExactly("edits by hand since change 1");
+        assertThat(changes.get(2).tests()).extracting(Tests::about).containsExactly("review");
+    }
+
+    @Test
     void withoutAHistoryOrWithAFirstVersionThereIsNothingToCompare() {
         assertThat(recorded("", FILE, "suggest")).isZero();
         assertThat(printed).doesNotContain("by hand");
@@ -876,7 +903,7 @@ class ChartersCommandTest {
                 throw new LlmException(LlmException.Kind.PERMANENT, "HTTP 401");
             }
             return new LlmResult(switch (request.output().name()) {
-                case "test_questions" -> Map.of("questions", List.of(
+                case "test_questions" -> Map.of("questions", noQuestions ? List.of() : List.of(
                         request.input().contains("title=\"Sales\"") ? "What does it cost?" : "How long does a refund take?"));
                 case "routing_decision" -> request.input().contains("<question>Is it expensive?") && request.input().contains("what things cost")
                         ? to("Sales", request) : request.input().matches("(?s).*<question>(What does it cost|Is it expensive).*") ? Map.of("action", "decline", "targets", List.of(), "reason", "r", "notAsked", List.of())
@@ -887,7 +914,7 @@ class ChartersCommandTest {
                         request.input().replaceAll("(?s).*<said>(.*)</said>.*", "$1"))), "leavesToOthers", List.of(), "facts", List.of());
                 case "charter_suggestions" -> Map.of("suggestions", suggestions);
                 case "shared_topics" -> Map.of("topics", topics);
-                case "edit_questions" -> Map.of("questions", request.input().replaceAll("(?s)<other_version>.*", "").contains("what things cost")
+                case "edit_questions" -> Map.of("questions", !noQuestions && request.input().replaceAll("(?s)<other_version>.*", "").contains("what things cost")
                         ? List.of("Is it expensive?") : List.of());
                 case "needs_several" -> Map.of("needsSeveral", false);
                 case "about_topic" -> Map.of("isAboutTopic", true);

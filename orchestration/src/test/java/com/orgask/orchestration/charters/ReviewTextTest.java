@@ -134,6 +134,8 @@ class ReviewTextTest {
                 You edited Support and Billing by hand. It compares that with the charters from before, so the old text goes to your model provider, too.
                 It adds about 100 calls to muse-ember-1.1: 80,000 tokens in and 45,000 out, about 2.1 cents.
                 If several""").endsWith("It stops at 1,938 calls. Takes about a minute, and a minute more with changes.");
+        assertThat(ReviewText.of(new Estimate(4, 12, 96, 288, TokenUsage.NONE, 90, TokenUsage.NONE, Optional.of(new Estimate.ForEdits(List.of("Support"), 900,
+                TokenUsage.NONE))), "muse-ember-1.1", "api.meta.ai")).contains("the charter from before").contains("Takes about 3 minutes, and");
     }
 
     @Test
