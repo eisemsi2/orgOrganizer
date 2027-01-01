@@ -27,3 +27,8 @@ dependencies {
     testImplementation(libs.archunit.junit5)
     testImplementation(libs.temporal.testing)
 }
+
+tasks.bootJar {
+    // gRPC loads native code. Without this, Java prints four lines of warning into the output of the commands.
+    manifest { attributes("Enable-Native-Access" to "ALL-UNNAMED") }
+}

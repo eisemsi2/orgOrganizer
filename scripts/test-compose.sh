@@ -100,6 +100,19 @@ Applied 5 changes to Acme"*) ;; *) fail "the org file isn't applied: $APPLIED" ;
   && pass "both charters know the change they came from, and who made it" || fail "the history isn't in the database"
 case "$(org </dev/null)" in "Nothing to change"*) pass "an org file is applied, and the second time changes nothing" ;;
   *) fail "applying the same org file again would change something" ;; esac
+# The setup check, here with a real Temporal.
+check() { COMPOSE_PROJECT_NAME=orgask-selftest COMPOSE_ENV_FILES="$ORGASK_ENV_FILE" COMPOSE_FILE=compose.yaml:compose.dev.yaml \
+            ./deploy/check.sh 2>"$WORK/check.err"; }
+if FOUND="$(check)"; then fail "the check finds nothing: $FOUND"; fi
+[ "$(printf '%s\n' "$FOUND" | grep -E '^(ok|note|WRONG|[?]) ' | cut -c 1-20 | sed -e 's/  */ /g' -e 's/ $//' | tr '\n' ',')" \
+  = "ok Database,ok Permissions,ok Questions,ok Your org,note Model,note Slack,WRONG Safety," ] && [ ! -s "$WORK/check.err" ] \
+  && pass "the check finds the one thing that's wrong: identity headers" || fail "the check says: $FOUND $(cat "$WORK/check.err")"
+# The database changes and SpiceDB doesn't hear of it, as after a restore. The command that the check names has to repair that.
+echo "set session_replication_role = replica; update users set is_admin = true where email = 'sam@acme.test'" | sql postgres orgask
+FOUND="$(check || true)"
+case "$FOUND" in *"WRONG  Permissions  SpiceDB knows something else"*"psql -U postgres orgask < deploy/refill-permissions.sql"*) ;; *) fail "the check says: $FOUND" ;; esac
+dev exec -T postgres psql -U postgres orgask < deploy/refill-permissions.sql >/dev/null
+case "$(check || true)" in *"ok     Permissions "*) pass "SpiceDB gets everything again" ;; *) fail "the repair didn't work: $(check || true)" ;; esac
 id() { echo "select id from $1" | sql postgres orgask; }
 T="$(id tenants)" CEO="$(id "nodes where title = 'CEO'")" MAYA="$(id "users where email = 'maya@acme.test'")"
 SAM="$(id "users where email = 'sam@acme.test'")"
@@ -175,6 +188,14 @@ case "$SAID" in "Everything you paste goes to your model provider, llm.test, exc
 SAID="$(sed 's/email: sam@acme.test/email:/' deploy/org.example.yaml | dev run --rm --no-deps -T orgask charters emails "$(printf sam@acme.test | base64)" 2>/dev/null | diff deploy/org.example.yaml - || true)"
 [ -z "$SAID" ] && pass "a missing address goes into the file, and nothing else changes" || fail "charters emails printed: $SAID"
 [ -z "$(dev ps -q)" ] || fail "the charter review started or left something behind"
+dev up -d --wait --wait-timeout 300
+dev stop orgask >/dev/null 2>&1
+for _ in $(seq 5); do   # after "down", Temporal needs up to a minute
+  FOUND="$(check || true)"
+  case "$FOUND" in *"Temporal has only just started"*) sleep 5 ;; *) break ;; esac
+done
+case "$FOUND" in "WRONG  OrgAsk "*"ok     Permissions "*"Temporal keeps them until OrgAsk is running"*) pass "the check also works while OrgAsk is stopped" ;;
+  *) fail "with OrgAsk stopped the check says: $FOUND" ;; esac
 dev up -d --wait --wait-timeout 300
 REQUEST="$(wait_for "Sam's question after the restart" "$SAM" inbox 'd[0]["requestId"] if d else None')"
 api "$SAM" "inbox/$REQUEST/answer" -d '{"answer": "Yes, Friday."}' >/dev/null

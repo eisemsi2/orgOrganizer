@@ -169,7 +169,7 @@ public final class OpenAiCompatibleLlmClient implements LlmClient, AutoCloseable
         int status = e.statusCode();
         boolean transientStatus = status == 408 || status == 409 || status == 429 || status >= 500;
         return new LlmException(transientStatus ? LlmException.Kind.TRANSIENT : LlmException.Kind.PERMANENT,
-                "model call failed: HTTP %d%s".formatted(status, e.requestId().map(id -> " (request " + id + ")").orElse("")));
+                "model call failed: HTTP %d%s".formatted(status, e.requestId().map(id -> " (request " + id + ")").orElse("")), status);
     }
 
     private static LlmResult result(LlmRequest request, ChatCompletion completion) {

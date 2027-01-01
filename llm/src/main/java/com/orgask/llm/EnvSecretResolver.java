@@ -1,5 +1,6 @@
 package com.orgask.llm;
 
+import java.util.Optional;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
@@ -25,15 +26,17 @@ public final class EnvSecretResolver implements SecretResolver {
         if (secretRef == null || !secretRef.startsWith(SCHEME)) {
             throw configuration("unsupported secret reference '%s': only env:NAME is supported".formatted(secretRef));
         }
-        String name = secretRef.substring(SCHEME.length());
-        if (!NAME.matcher(name).matches()) {
-            throw configuration("malformed secret reference '%s'".formatted(secretRef));
-        }
+        String name = name(secretRef).orElseThrow(() -> configuration("malformed secret reference '%s'".formatted(secretRef)));
         String value = environment.apply(name);
         if (value == null || value.isBlank()) {
             throw configuration("secret reference '%s' names an environment variable that is not set".formatted(secretRef));
         }
         return new ApiKey(value.strip());
+    }
+
+    /** The variable's name, or empty if it isn't a reference. Then it may be the secret itself, so don't show it to anybody. */
+    public static Optional<String> name(String secretRef) {
+        return Optional.ofNullable(secretRef).filter(ref -> ref.startsWith(SCHEME)).map(ref -> ref.substring(SCHEME.length())).filter(name -> NAME.matcher(name).matches());
     }
 
     private static LlmException configuration(String message) {

@@ -40,6 +40,9 @@ public final class AuthzOutboxRelay {
         static final Result NOTHING = new Result(0, 0, 0, 0, Optional.empty());
     }
 
+    /** What {@link #mapRelationship} reads. */
+    static final String COLUMNS = "resource_type, resource_id, relation, subject_type, subject_id, subject_relation, expires_at";
+
     private record OutboxRow(long id, ObjectRef object) {}
 
     private final TenantTransactions transactions;
@@ -92,16 +95,13 @@ public final class AuthzOutboxRelay {
     }
 
     private static List<Relationship> desired(JdbcClient jdbc, ObjectRef object) {
-        return jdbc.sql("""
-                        select resource_type, resource_id, relation, subject_type, subject_id, subject_relation, expires_at
-                        from authz_relationships
-                        where resource_type = ? and resource_id = ?""")
+        return jdbc.sql("select " + COLUMNS + " from authz_relationships where resource_type = ? and resource_id = ?")
                 .params(object.type(), UUID.fromString(object.id()))
                 .query(AuthzOutboxRelay::mapRelationship)
                 .list();
     }
 
-    private static Relationship mapRelationship(ResultSet rs, int rowNum) throws SQLException {
+    static Relationship mapRelationship(ResultSet rs, int rowNum) throws SQLException {
         OffsetDateTime expiresAt = rs.getObject("expires_at", OffsetDateTime.class);
         return new Relationship(
                 ObjectRef.of(rs.getString("resource_type"), rs.getObject("resource_id", UUID.class)),

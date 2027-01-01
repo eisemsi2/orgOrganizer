@@ -13,12 +13,17 @@ import com.orgask.core.TenantId;
 import com.orgask.core.Uuid7;
 import com.orgask.persistence.TenantTransactions;
 import com.orgask.testsupport.TestInfrastructure;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -136,6 +141,79 @@ class AuthzSyncIT {
         assertThat(result.touched()).isZero();
         assertThat(result.deleted()).isZero();
         assertThat(result.zedToken()).isEmpty();
+    }
+
+    @Test
+    void comparingFindsWhatSpiceDbDoesNotKnowAndChangesNothing() {
+        OrgPermissions permissions = new OrgPermissions(transactions, spiceDb);
+        assertThat(permissions.compare(org.tenant)).as("nothing is there yet").isEqualTo(OrgPermissions.Comparison.ON_ITS_WAY);
+        assertThat(spiceDb.read(ObjectRef.of("node", org.id("ceo")))).isEmpty();
+
+        org.run(jdbc -> jdbc.sql("""
+                        insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at, ends_at)
+                        values (?, ?, ?, ?, 'delegate', now() - interval '1 hour', now() + interval '3 days 1 second 123456 microseconds')""")
+                .params(Uuid7.generate(), org.tenant.value(), org.id("vp_sales"), org.id("zoe")).update());
+        sync();
+        assertThat(permissions.compare(org.tenant)).isEqualTo(OrgPermissions.Comparison.SAME);
+
+        spiceDb.write(List.of(new Relationship(ObjectRef.of("node", org.id("vp_sales")), "holder", user("zoe"), null)), List.of());
+        assertThat(permissions.compare(org.tenant)).as("more than the database says is as wrong as less").isEqualTo(OrgPermissions.Comparison.DIFFERENT);
+
+        org.run(jdbc -> jdbc.sql("insert into authz_outbox (tenant_id, object_type, object_id, not_before) values (?, 'node', ?, now() + interval '1 day')")
+                .params(org.tenant.value(), org.id("vp_sales")).update());
+        assertThat(permissions.compare(org.tenant)).as("what is sent tomorrow doesn't help today").isEqualTo(OrgPermissions.Comparison.DIFFERENT);
+    }
+
+    /** What the setup check names if SpiceDB has lost something, for example after a restore. */
+    @Test
+    void everythingCanBeSentAgain() throws IOException {
+        sync();
+        JdbcClient admin = JdbcClient.create(TestInfrastructure.asSuperuser(TestInfrastructure.database()).dataSource());
+        List<String> types = admin.sql("select distinct resource_type from authz_relationships where tenant_id = ?").param(org.tenant.value()).query(String.class).list();
+        for (String type : types) {
+            for (UUID id : admin.sql("select distinct resource_id from authz_relationships where tenant_id = ? and resource_type = ?").params(org.tenant.value(), type).query(UUID.class).list()) {
+                spiceDb.write(List.of(), spiceDb.read(ObjectRef.of(type, id)));
+            }
+        }
+        OrgPermissions permissions = new OrgPermissions(transactions, spiceDb);
+        assertThat(permissions.compare(org.tenant)).isEqualTo(OrgPermissions.Comparison.DIFFERENT);
+
+        admin.sql(refill()).update();
+
+        assertThat(permissions.compare(org.tenant)).isEqualTo(OrgPermissions.Comparison.ON_ITS_WAY);
+        sync();
+        assertThat(permissions.compare(org.tenant)).isEqualTo(OrgPermissions.Comparison.SAME);
+        assertThat(types).as("the table's own list").isSubsetOf(admin.sql("select distinct object_type from authz_outbox where tenant_id = ?").param(org.tenant.value()).query(String.class).list());
+        assertThat(admin.sql("select pg_get_constraintdef(oid) from pg_constraint where conname = 'authz_outbox_object_type_check'").query(String.class).single())
+                .as("every type that OrgAsk sends").satisfies(check -> assertThat(Pattern.compile("'(\\w+)'").matcher(check).results().map(found -> found.group(1)))
+                        .allSatisfy(type -> assertThat(refill()).contains("'" + type + "'")));
+    }
+
+    private static String refill() throws IOException {
+        return Files.readString(Path.of("../deploy/refill-permissions.sql"));
+    }
+
+    @Test
+    void saysWhatIsWrongWithSpiceDb() {
+        assertThat(spiceDb.state(AuthzSchema.text())).isEqualTo(SpiceDbClient.State.READY);
+        assertThat(spiceDb.state(AuthzSchema.text() + "\n\ndefinition newer {}")).isEqualTo(SpiceDbClient.State.OTHER_SCHEMA);
+        assertThat(state(TestInfrastructure.spiceDb().endpoint(), "a-wrong-key")).isEqualTo(SpiceDbClient.State.KEY_REFUSED);
+        assertThat(state("localhost:1", "any")).isEqualTo(SpiceDbClient.State.UNREACHABLE);
+    }
+
+    private static SpiceDbClient.State state(String endpoint, String key) {
+        try (SpiceDbClient client = SpiceDbClient.connect(endpoint, key, true, Duration.ofSeconds(5))) {
+            return client.state(AuthzSchema.text());
+        }
+    }
+
+    @Test
+    void comparingStaysInOneCompany() {
+        sync();
+        Org other = Org.seed(TestInfrastructure.database().dataSource());
+
+        assertThat(new OrgPermissions(transactions, spiceDb).compare(org.tenant)).isEqualTo(OrgPermissions.Comparison.SAME);
+        assertThat(new OrgPermissions(transactions, spiceDb).compare(other.tenant)).isEqualTo(OrgPermissions.Comparison.ON_ITS_WAY);
     }
 
     // ---- helpers -------------------------------------------------------------------------------

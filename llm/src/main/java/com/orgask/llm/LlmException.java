@@ -1,5 +1,7 @@
 package com.orgask.llm;
 
+import java.util.OptionalInt;
+
 /**
  * A failed model call. Messages name the provider status or failure class only, never keys, prompts or answers.
  */
@@ -20,19 +22,34 @@ public final class LlmException extends RuntimeException {
     }
 
     private final Kind kind;
+    private final OptionalInt status;
 
     public LlmException(Kind kind, String message) {
         super(message);
         this.kind = kind;
+        this.status = OptionalInt.empty();
+    }
+
+    /** @param status the provider's HTTP status */
+    public LlmException(Kind kind, String message, int status) {
+        super(message);
+        this.kind = kind;
+        this.status = OptionalInt.of(status);
     }
 
     public LlmException(Kind kind, String message, Throwable cause) {
         super(message, cause);
         this.kind = kind;
+        this.status = OptionalInt.empty();
     }
 
     public Kind kind() {
         return kind;
+    }
+
+    /** The provider's HTTP status, if it answered with an error. */
+    public OptionalInt status() {
+        return status;
     }
 
     public boolean retryable() {

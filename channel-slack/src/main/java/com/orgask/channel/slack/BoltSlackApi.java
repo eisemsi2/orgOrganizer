@@ -23,7 +23,7 @@ public final class BoltSlackApi implements SlackApi {
             Set.of("ratelimited", "internal_error", "fatal_error", "service_unavailable", "request_timeout");
 
     @FunctionalInterface
-    private interface Call<T> {
+    interface Call<T> {
         T call() throws IOException, SlackApiException;
     }
 
@@ -89,7 +89,7 @@ public final class BoltSlackApi implements SlackApi {
     }
 
     /** Calls Slack; {@code absentError} is the error code that means "no such thing" (returns null). */
-    private static <T extends SlackApiTextResponse> T send(String method, Call<T> call, String absentError) {
+    static <T extends SlackApiTextResponse> T send(String method, Call<T> call, String absentError) {
         T response;
         try {
             response = call.call();
@@ -109,6 +109,6 @@ public final class BoltSlackApi implements SlackApi {
             return null;
         }
         throw new SlackException(TRANSIENT_ERRORS.contains(error) ? SlackException.Kind.TRANSIENT
-                : SlackException.Kind.PERMANENT, "slack " + method + ": " + error);
+                : SlackException.Kind.PERMANENT, "slack " + method + ": " + error, error);
     }
 }

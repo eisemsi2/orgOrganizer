@@ -27,6 +27,8 @@
 - [x] The history in the database: which change each charter came from, and which charters each routing decision was made with ([ADR-0035](adr/0035-charter-versions-in-the-database.md)); try it: [guide](try-it/charter-history.md#4-in-the-running-orgask)
 - [x] What an old charter says can be erased, for example a private phone number ([ADR-0036](adr/0036-erasing-what-a-charter-says.md)); try it: [guide](try-it/charter-history.md#5-something-that-must-go)
 - [x] Edits by hand are compared with the charters before them ([ADR-0037](adr/0037-edits-by-hand-are-tested.md)); try it: [guide](try-it/charter-history.md#2-a-change-by-hand)
+- [x] One command says what an installation is missing ([ADR-0038](adr/0038-setup-check.md)); try it: [guide](try-it/setup-check.md)
+- [ ] The setup check also asks the agents' tools (#40)
 - [ ] The running org points out a change that goes wrong with real questions (#51)
 - [ ] Spikes: Slack Bolt interactive approval (L1/L2 draft-and-approve)
 

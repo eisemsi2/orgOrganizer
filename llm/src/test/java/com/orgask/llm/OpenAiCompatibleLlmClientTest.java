@@ -110,6 +110,7 @@ class OpenAiCompatibleLlmClientTest {
         assertThat(failure.kind()).isEqualTo(LlmException.Kind.TRANSIENT);
         assertThat(failure.retryable()).isTrue();
         assertThat(failure.getMessage()).contains(String.valueOf(status));
+        assertThat(failure.status()).hasValue(status);
     }
 
     @ParameterizedTest
@@ -122,6 +123,7 @@ class OpenAiCompatibleLlmClientTest {
         assertThat(failure.kind()).isEqualTo(LlmException.Kind.PERMANENT);
         assertThat(failure.retryable()).isFalse();
         assertThat(failure.getMessage()).contains(String.valueOf(status));
+        assertThat(failure.status()).hasValue(status);
     }
 
     @Test
@@ -142,6 +144,7 @@ class OpenAiCompatibleLlmClientTest {
                 new LlmEndpoint(base, new ApiKey(KEY)), Duration.ofSeconds(2), 0)) {
             LlmException failure = catchThrowableOfType(LlmException.class, () -> unreachable.complete(REQUEST));
             assertThat(failure.kind()).isEqualTo(LlmException.Kind.TRANSIENT);
+            assertThat(failure.status()).isEmpty();
         }
     }
 
