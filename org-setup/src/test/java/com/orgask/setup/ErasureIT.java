@@ -26,6 +26,7 @@ class ErasureIT {
     private static final Run MONDAY = new Run(OffsetDateTime.parse("2026-12-28T10:00:00+01:00"), "Maya");
     private static final Run TUESDAY = new Run(OffsetDateTime.parse("2026-12-29T10:00:00+01:00"), "Tom");
     private static final Words PHONE = new Words("0151 234");
+    private static final String AGAIN = "If one of them has to go, run this again with it.";
     private static TenantTransactions transactions;
 
     private final Erasure erasure = new Erasure(transactions);
@@ -178,6 +179,20 @@ class ErasureIT {
         assertThat(erasure.preview(yaml, new Words("Numm"), now).text()).startsWith("Nothing old says this.").endsWith("\n\nOnly whole words count, so these stay: Nummer. "
                 + "If one of them has to go, run this again with it.");
         assertThat(erasure.preview(yaml, new Words("holiday"), now).code()).as("nor is the charter in use in the way").isEmpty();
+        assertThat(erasure.preview(yaml, new Words("Ida"), CharterHistory.EMPTY).text()).as("the database alone").endsWith("so these stay: Friday, Idas, holidays. " + AGAIN);
+        assertThat(erasure.preview(OrgFileReader.read(yaml), Optional.empty(), new Words("Ida"), now).text()).as("the history alone").endsWith("so these stay: Friday, Idas, holidays. " + AGAIN);
+    }
+
+    @Test
+    void longerWordsInNamesAndReasonsAreNamedToo() {
+        CharterHistory history = CharterHistory.EMPTY.withAssistant(OrgFileReader.read(clean).charters(), new Run(MONDAY.at(), "Frida"), List.of("Holidays: CEO answers"), List.of());
+
+        assertThat(erasure.preview(OrgFileReader.read(clean), Optional.empty(), new Words("ida"), history).text()).endsWith("so these stay: Frida, Holidays. " + AGAIN);
+        load(CharterHistory.EMPTY, clean, new Run(MONDAY.at(), "Frida"), "Holidays: CEO answers");
+        assertThat(erasure.preview(clean, new Words("ida"), CharterHistory.EMPTY).text()).endsWith("so these stay: Frida, Holidays. " + AGAIN);
+
+        CharterHistory many = CharterHistory.EMPTY.withEdits(OrgFileReader.read(clean.replace("returns", "ax bx cx dx ex fx gx hx ix jx kx lx")).charters(), MONDAY);
+        assertThat(erasure.preview(OrgFileReader.read(clean), Optional.empty(), new Words("x"), many).text()).endsWith("so these stay: ax, bx, cx, dx, ex, fx, gx, hx, ix, jx and 2 more. " + AGAIN);
     }
 
     /** SQL can store what an org file never says. */
