@@ -1,6 +1,7 @@
 package com.orgask.channel.slack;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.orgask.core.TenantId;
 import com.orgask.core.UserId;
@@ -10,6 +11,12 @@ import com.orgask.testsupport.TestInfrastructure;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -113,6 +120,138 @@ class SlackIdentitiesIT {
 
         assertThat(identities.user(tenant, "U1")).isEmpty();
         assertThat(identities.slackUser(tenant, new UserId(maya))).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ #86: a new address in the org file, as if it were a new person
+
+    @Test
+    void aLinkMovesToTheActiveUserWithTheAddressWhenItsOwnerHasLeft() {
+        slack.member(member("U1", "maya@acme.test"));
+        identities.user(tenant, "U1");
+        UUID mayaNow = user(tenant, "maya.new@acme.test");
+        deactivate(maya);
+        slack.member(member("U1", "Maya.New@acme.test"));
+
+        assertThat(identities.slackUser(tenant, new UserId(mayaNow))).as("when she is asked").contains("U1");
+
+        assertThat(links()).containsExactly(List.of(mayaNow.toString(), "slack", workspace, "U1"));
+        assertThat(moves()).containsExactly("{\"to\": \"%s\", \"from\": \"%s\"}".formatted(mayaNow, maya));
+        assertThat(identities.user(tenant, "U1")).contains(new UserId(mayaNow));
+        assertThat(moves()).as("once").hasSize(1);
+    }
+
+    @Test
+    void onlyThisOneLinkMoves() {
+        link("slack", workspace, "U1");
+        link("slack", workspace, "U2");
+        link("slack", workspace + "-OTHER", "U1");
+        link("teams", workspace, "U1");
+        UUID mayaNow = user(tenant, "maya.new@acme.test");
+        deactivate(maya);
+        slack.member(member("U1", "maya.new@acme.test"));
+
+        assertThat(identities.slackUser(tenant, new UserId(mayaNow))).contains("U1");
+
+        assertThat(links()).filteredOn(link -> link.getFirst().equals(mayaNow.toString())).containsExactly(List.of(mayaNow.toString(), "slack", workspace, "U1"));
+        assertThat(links()).filteredOn(link -> link.getFirst().equals(maya.toString())).hasSize(3);
+    }
+
+    private void link(String provider, String workspace, String account) {
+        transactions.runInTenant(tenant, tx -> tx.sql(
+                        "insert into chat_identities (id, tenant_id, user_id, provider, workspace_id, external_user_id) values (?, ?, ?, ?, ?, ?)")
+                .params(Uuid7.generate(), tenant.value(), maya, provider, workspace, account).update());
+    }
+
+    @Test
+    void itAlsoMovesWhenSheAsksFirst() {
+        slack.member(member("U1", "maya@acme.test"));
+        identities.user(tenant, "U1");
+        UUID mayaNow = user(tenant, "maya.new@acme.test");
+        deactivate(maya);
+        slack.member(member("U1", "maya.new@acme.test"));
+
+        assertThat(identities.user(tenant, "U1")).contains(new UserId(mayaNow));
+        assertThat(moves()).hasSize(1);
+    }
+
+    @Test
+    void aGuestDoesNotGetALinkThatSomebodyLeftBehind() {
+        slack.member(member("U1", "maya@acme.test"));
+        identities.user(tenant, "U1");
+        user(tenant, "maya.new@acme.test");
+        deactivate(maya);
+        slack.member(new SlackUser("U1", workspace, Optional.of("maya.new@acme.test"), false, false, true));
+
+        assertThat(identities.user(tenant, "U1")).isEmpty();
+        assertThat(moves()).isEmpty();
+    }
+
+    /** An org file brings her old entry back while a message goes out to the new one. */
+    @Test
+    void aLinkDoesNotMoveWhileItsOwnerComesBack() throws Exception {
+        slack.member(member("U1", "maya@acme.test"));
+        identities.user(tenant, "U1");
+        UUID mayaNow = user(tenant, "maya.new@acme.test");
+        deactivate(maya);
+        slack.member(member("U1", "maya.new@acme.test"));
+        CountDownLatch back = new CountDownLatch(1);
+        CountDownLatch waiting = new CountDownLatch(1);
+        try (ExecutorService threads = Executors.newFixedThreadPool(2)) {
+            Future<?> file = threads.submit(() -> transactions.runInTenant(tenant, tx -> {
+                tx.sql("update users set status = 'active', deactivated_at = null where id = ?").param(maya).update();
+                back.countDown();
+                await(waiting);
+            }));
+            await(back);
+            Future<Optional<String>> message = threads.submit(() -> identities.slackUser(tenant, new UserId(mayaNow)));
+            assertThatThrownBy(() -> message.get(1, TimeUnit.SECONDS)).as("it waits for the file").isInstanceOf(TimeoutException.class);
+            waiting.countDown();
+            file.get(10, TimeUnit.SECONDS);
+
+            assertThat(message.get(10, TimeUnit.SECONDS)).isEmpty();
+        } finally {
+            waiting.countDown();
+        }
+        assertThat(links()).containsExactly(List.of(maya.toString(), "slack", workspace, "U1"));
+        assertThat(moves()).isEmpty();
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    void aLinkOfSomebodyActiveDoesNotMove() {
+        slack.member(member("U1", "maya@acme.test"));
+        identities.user(tenant, "U1");
+        UUID other = user(tenant, "other@acme.test");
+        slack.member(member("U1", "other@acme.test"));
+
+        assertThat(identities.slackUser(tenant, new UserId(other))).isEmpty();
+        assertThat(identities.user(tenant, "U1")).contains(new UserId(maya));
+        assertThat(moves()).isEmpty();
+    }
+
+    @Test
+    void aLinkOfAnotherCompanyDoesNotMove() {
+        slack.member(member("U1", "maya@acme.test"));
+        identities.user(tenant, "U1");
+        deactivate(maya);
+        TenantId globex = tenant();
+        UUID there = user(globex, "maya@acme.test");
+
+        assertThat(identities.slackUser(globex, new UserId(there))).isEmpty();
+        assertThat(identities.user(globex, "U1")).isEmpty();
+        assertThat(links()).containsExactly(List.of(maya.toString(), "slack", workspace, "U1"));
+    }
+
+    private List<String> moves() {
+        return transactions.inTenant(tenant, tx -> tx.sql("select details::text from audit_events where action = 'chat_identity.moved' and actor_kind = 'system' order by id")
+                .query(String.class).list());
     }
 
     @Test

@@ -1,6 +1,6 @@
 # ADR-0038: One command says what an installation is missing
 
-- **Status:** Proposed. That there is such a command was decided with #39 and #40. How it works is proposed here.
+- **Status:** Accepted (2027-01-01)
 - **Date:** 2027-01-01
 
 ## Context

@@ -41,8 +41,8 @@ public final class SlackIdentities {
                 .params(PROVIDER, workspaceId, slackUserId)
                 .query((rs, row) -> new Linked(rs.getObject("user_id", UUID.class), rs.getBoolean("active")))
                 .optional());
-        if (linked.isPresent()) {
-            return linked.filter(Linked::active).map(l -> new UserId(l.user()));
+        if (linked.filter(Linked::active).isPresent()) {
+            return linked.map(l -> new UserId(l.user()));
         }
         return slack.user(slackUserId)
                 .filter(this::linkable)
@@ -78,7 +78,7 @@ public final class SlackIdentities {
         return member.fullMember() && member.teamId().equals(workspaceId);
     }
 
-    /** Links the member to the one active user with their email; empty if there isn't exactly one. */
+    /** Links the member to the one active user with their email; empty if there isn't exactly one, or if the link is somebody else's. */
     private Optional<UserId> link(TenantId tenant, SlackUser member) {
         String email = member.email().orElseThrow();
         return transactions.inTenant(tenant, tx -> {
@@ -89,6 +89,7 @@ public final class SlackIdentities {
             if (matches.size() != 1) {
                 return Optional.empty();
             }
+            takeOver(tx, tenant, member.id(), matches.getFirst());
             tx.sql("""
                             insert into chat_identities (id, tenant_id, user_id, provider, workspace_id, external_user_id)
                             values (?, ?, ?, ?, ?, ?)
@@ -98,6 +99,25 @@ public final class SlackIdentities {
                     .update();
             return linkedUser(tx, member.id());
         });
+    }
+
+    /**
+     * A link that somebody left behind moves on. Somebody active keeps theirs (ADR-0020, #86), also if they come back at this very moment:
+     * both rows are locked, so Postgres waits for that and looks again.
+     */
+    private void takeOver(JdbcClient tx, TenantId tenant, String slackUserId, UUID user) {
+        tx.sql("""
+                        with former as (
+                            select ci.id, ci.user_id from chat_identities ci join users u on u.id = ci.user_id
+                            where ci.provider = :provider and ci.workspace_id = :workspace and ci.external_user_id = :account
+                              and u.status = 'deactivated'
+                            for update of ci for share of u),
+                        moved as (
+                            update chat_identities ci set user_id = :user from former where ci.id = former.id returning ci.id, former.user_id as was)
+                        insert into audit_events (tenant_id, actor_kind, action, object_type, object_id, details)
+                        select :tenant, 'system', 'chat_identity.moved', 'chat_identity', id, jsonb_build_object('from', was, 'to', :user::text) from moved""")
+                .param("provider", PROVIDER).param("workspace", workspaceId).param("account", slackUserId).param("user", user).param("tenant", tenant.value())
+                .update();
     }
 
     /** The user this member is linked to in the current tenant (a concurrent request may have linked first). */

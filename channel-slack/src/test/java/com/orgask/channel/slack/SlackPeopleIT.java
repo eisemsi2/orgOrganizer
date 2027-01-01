@@ -72,6 +72,12 @@ class SlackPeopleIT {
         assertThat(people.look(org.tenant).unreachable()).containsExactly(
                 new Unreachable("Carol", "carol@acme.test", List.of("Frontend lead"), Problem.LINKED_TO_SOMEBODY_ELSE, Optional.of(new SlackPeople.Link("U1", "Carla"))));
 
+        deactivate("Carla");
+        assertThat(problems()).as("the link moves at the first message").isEmpty();
+        assertThat(slack.calls).as("the check itself moves nothing").allMatch(call -> call.startsWith("users."));
+        SlackFixture.TRANSACTIONS.runInTenant(org.tenant, tx -> tx.sql("update users set status = 'active', deactivated_at = null").update());
+        assertThat(problems()).containsExactly(Problem.LINKED_TO_SOMEBODY_ELSE);
+
         SlackFixture.TRANSACTIONS.runInTenant(org.tenant, tx -> tx.sql("update chat_identities set workspace_id = workspace_id || '-old'").update());
         assertThat(problems()).as("an account of another workspace with the same id").isEmpty();
     }
@@ -100,7 +106,12 @@ class SlackPeopleIT {
                 },
                 one -> {
                     one.member(one.org.workspace, false, false, false);
-                    SlackFixture.TRANSACTIONS.runInTenant(one.org.tenant, tx -> tx.sql("update users set status = 'deactivated', deactivated_at = now()").update());
+                    one.link("U1", one.addUser("carla@acme.test", "Carla"));
+                    one.deactivate("Carla");
+                },
+                one -> {
+                    one.member(one.org.workspace, false, false, false);
+                    one.deactivate("Carol");
                 });
         List<Boolean> reached = new ArrayList<>();
         for (Consumer<SlackPeopleIT> situation : situations) {
@@ -112,7 +123,11 @@ class SlackPeopleIT {
                     .as("situation " + reached.size()).isEqualTo(fine);
             reached.add(fine);
         }
-        assertThat(reached).containsExactly(false, true, false, false, false, false, true, true, false, false);
+        assertThat(reached).containsExactly(false, true, false, false, false, false, true, true, false, true, false);
+    }
+
+    private void deactivate(String name) {
+        SlackFixture.TRANSACTIONS.runInTenant(org.tenant, tx -> tx.sql("update users set status = 'deactivated', deactivated_at = now() where display_name = ?").param(name).update());
     }
 
     private void member(String workspace, boolean bot, boolean deleted, boolean guest) {
