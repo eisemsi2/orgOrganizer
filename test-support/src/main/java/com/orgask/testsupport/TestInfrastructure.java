@@ -78,6 +78,12 @@ public final class TestInfrastructure {
         return createDatabase(postgresServer());
     }
 
+    /** The same database as a superuser, which OrgAsk must never be. Only to test that it notices. */
+    public static Database asSuperuser(Database database) {
+        PostgresServer server = postgresServer();
+        return new Database(database.jdbcUrl(), server.adminUser(), server.adminPassword());
+    }
+
     public static synchronized SpiceDb spiceDb() {
         if (spiceDb == null) {
             spiceDb = startSpiceDb();

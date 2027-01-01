@@ -18,11 +18,12 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class OrgAskApplication {
 
     public static void main(String[] args) {
-        if (OrgCommand.isMeant(args) || ChartersCommand.isMeant(args)) {
+        if (OrgCommand.isMeant(args) || ChartersCommand.isMeant(args) || CheckCommand.isMeant(args)) {
             // UTF-8 whatever the machine's language settings are: a container has none, and names aren't always ASCII.
             PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
             PrintStream messages = new PrintStream(new FileOutputStream(FileDescriptor.err), true, StandardCharsets.UTF_8);
-            System.exit(OrgCommand.isMeant(args) ? OrgCommand.run(List.of(args), System.in, out)
+            System.exit(CheckCommand.isMeant(args) ? CheckCommand.run(List.of(args), out, CheckCommand.Outside.real())
+                    : OrgCommand.isMeant(args) ? OrgCommand.run(List.of(args), System.in, out)
                     : ChartersCommand.run(List.of(args), System.in, out, messages, System::getenv,
                             endpoint -> new OpenAiCompatibleLlmClient(endpoint, Duration.ofMinutes(2), 1)));
         }
