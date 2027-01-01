@@ -14,14 +14,15 @@ question. The only trace is a line in the log. Whoever asked just waits.
 parts. It exits with an error if something is wrong, so scripts can use it.
 
 **2. It looks from inside the OrgAsk that's running.** Somebody corrects a key in `.env` and forgets to restart. A check that reads `.env` again would say "fine", while
-the running OrgAsk still has the old key. Inside the running container it sees what OrgAsk sees. Only if OrgAsk isn't running, it starts a container of its own.
+the running OrgAsk still has the old key. Inside the running container it sees what OrgAsk sees. Only if OrgAsk isn't running or never gets ready, for example
+because of a wrong Slack token, it starts a container of its own, which ends with the check.
 
 **3. It tries things out, in the way OrgAsk uses them.** It doesn't just look whether a setting is there:
 
 | Item | Wrong if |
 |---|---|
 | Database | it can't be reached, tables are missing or newer than this OrgAsk, or its user can bypass row-level security |
-| Permissions | SpiceDB can't be reached, or knows something else about the org than the database |
+| Permissions | SpiceDB can't be reached, doesn't have the rules of this version, or knows something else about the org than the database |
 | Questions | Temporal can't be reached, the namespace is missing, or no OrgAsk is there to work on questions |
 | Your org | there is no company yet |
 | Model | the key is missing or refused, a model doesn't exist, or it can't answer in the form that OrgAsk needs |

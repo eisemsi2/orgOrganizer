@@ -71,7 +71,10 @@ docker compose up -d --build       # the first build takes a few minutes
 docker compose ps                  # "orgask" is healthy when it's ready
 ./deploy/charters.sh org.yaml      # writes your org file from a list of your people, then the charters, and tests them; 1 to 30 cents
 ./deploy/org.sh org.yaml           # sets up your org: shows what will change, and asks first
+./deploy/check.sh                  # says what's still missing, and how to fix it
 ```
+
+**Does everything work?** `check.sh` ([ADR-0038](docs/adr/0038-setup-check.md)) prints one line for each item: database, permissions, questions, your org, model, Slack, people, safety. It tries things out: it asks each model one tiny question, and looks up everybody who holds a position in Slack, because somebody with a wrong address would never hear about a question. It changes nothing and sends no message. It also works if OrgAsk doesn't start, and ends with an error if something is wrong. Try it: [guide](docs/try-it/setup-check.md).
 
 **Your org is one file** ([ADR-0027](docs/adr/0027-org-from-one-file.md)): people, positions, charters and the model. Change it and run `org.sh` again. Whoever is missing from the file is removed, and the preview names them. Try it: [guide](docs/try-it/org-file.md). To write it by hand, start with `cp deploy/org.example.yaml org.yaml`.
 
