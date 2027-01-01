@@ -10,9 +10,10 @@ import java.util.List;
  * @param more      how many decisions are left for another run
  * @param others    the problems that need no decision
  * @param questions all questions of the review: they test the changes
- * @param used      what the review took
+ * @param used      what the review took, with the test of edits by hand
+ * @param forEdits  how many of these calls were for that test
  */
-public record Undecided(List<Decision> decisions, int more, List<Problem> others, List<Question> questions, Usage used) implements Step {
+public record Undecided(List<Decision> decisions, int more, List<Problem> others, List<Question> questions, Usage used, int forEdits) implements Step {
 
     /**
      * @param finding    the number of the finding in the review

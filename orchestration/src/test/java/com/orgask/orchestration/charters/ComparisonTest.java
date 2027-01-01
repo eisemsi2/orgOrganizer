@@ -48,7 +48,7 @@ class ComparisonTest {
 
     @Test
     void aLostQuestionMakesItWorseHoweverMuchImproved() {
-        Comparison comparison = Comparison.of(together(topic(6, new Pair(0, 1)), others(1, new Pair(1, 0))), score -> false, score -> false);
+        Comparison comparison = Comparison.of(together(topic(6, new Pair(0, 1)), others(1, new Pair(1, 0))), score -> false, score -> false, false);
 
         assertThat(comparison.verdict()).isEqualTo(Verdict.WORSE);
         assertThat(comparison.lost()).containsExactly("other 0 of 1");
@@ -58,7 +58,7 @@ class ComparisonTest {
     @Test
     void whatArrivesWhenAskedAgainIsShakyAndNotLost() {
         Comparison comparison = Comparison.of(together(topic(6, new Pair(0, 1)), others(1, new Pair(1, 0)), others(9, ALWAYS)),
-                score -> true, score -> false);
+                score -> true, score -> false, false);
 
         assertThat(comparison.verdict()).isEqualTo(Verdict.BETTER);
         assertThat(comparison.lost()).isEmpty();
@@ -69,7 +69,7 @@ class ComparisonTest {
     void onlyWhatLooksLostIsAskedAgain() {
         List<String> again = new ArrayList<>();
         Comparison.of(together(topic(1, new Pair(0, 0)), others(1, new Pair(1, 0)),
-                together(others(2, new Pair(1, 0.5)), others(3, new Pair(0.5, 0)))), score -> again.add(score.question()), score -> true);
+                together(others(2, new Pair(1, 0.5)), others(3, new Pair(0.5, 0)))), score -> again.add(score.question()), score -> true, false);
 
         assertThat(again).containsExactly("other 0 of 1");
     }
@@ -79,10 +79,28 @@ class ComparisonTest {
         Score fine = new Score("fine", "Support", false, ALWAYS, ALWAYS, Optional.of(ALWAYS));
         Score gone = new Score("gone", "Support", false, ALWAYS, ALWAYS, Optional.of(new Pair(1, 0)));
 
-        Comparison comparison = Comparison.of(List.of(fine, gone), score -> true, score -> false);
+        Comparison comparison = Comparison.of(List.of(fine, gone), score -> true, score -> false, false);
 
         assertThat(comparison.verdict()).isEqualTo(Verdict.WORSE);
         assertThat(comparison.gone()).containsExactly("gone");
+    }
+
+    @Test
+    void anEditByHandCanBeAboutFacts() {
+        List<Score> facts = IntStream.range(0, 4).mapToObj(i -> new Score("fact " + i, "Support", true, ALWAYS, ALWAYS, Optional.of(new Pair(0, 1)))).toList();
+        List<Score> elsewhere = facts.stream().map(score -> new Score(score.question(), "Support", false, ALWAYS, ALWAYS, score.answered())).toList();
+
+        assertThat(Comparison.of(facts, score -> true, score -> true, true).verdict()).isEqualTo(Verdict.BETTER);
+        assertThat(compare(facts).verdict()).as("a suggestion is about who gets the questions").isEqualTo(Verdict.CANNOT_TELL);
+        assertThat(Comparison.of(elsewhere, score -> true, score -> true, true).verdict()).as("not what the edit is for").isEqualTo(Verdict.CANNOT_TELL);
+    }
+
+    @Test
+    void anEditByHandCanMakeTwoPositionsGetTheSameQuestions() {
+        List<Score> both = IntStream.range(0, 6).mapToObj(i -> new Score("refund " + i, "Support", true, new Pair(0, 1), new Pair(0, 0), Optional.empty())).toList();
+
+        assertThat(Comparison.of(both, score -> true, score -> true, true).verdict()).isEqualTo(Verdict.CANNOT_TELL);
+        assertThat(Comparison.of(topic(6, new Pair(0, 1)), score -> true, score -> true, true).verdict()).isEqualTo(Verdict.BETTER);
     }
 
     @Test
@@ -102,7 +120,7 @@ class ComparisonTest {
         assertThat(compare(topic(6, ALWAYS)).offered()).as("always arrived").isFalse();
         assertThat(compare(together(topic(1, new Pair(0, 1)), topic(1, new Pair(1, 0)))).offered()).as("one up, one down").isFalse();
         assertThat(compare(others(6, new Pair(0, 1))).offered()).as("not tested: no question about the topic").isFalse();
-        assertThat(Comparison.of(together(topic(6, new Pair(0, 1)), others(1, new Pair(1, 0))), score -> false, score -> false).offered())
+        assertThat(Comparison.of(together(topic(6, new Pair(0, 1)), others(1, new Pair(1, 0))), score -> false, score -> false, false).offered())
                 .as("worse").isFalse();
     }
 
@@ -130,7 +148,7 @@ class ComparisonTest {
     }
 
     private static Comparison compare(List<Score> scores) {
-        return Comparison.of(scores, score -> true, score -> true);
+        return Comparison.of(scores, score -> true, score -> true, false);
     }
 
     private static List<Score> topic(int count, Pair pair) {

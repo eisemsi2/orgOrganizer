@@ -164,7 +164,7 @@ final class Trials {
     // ------------------------------------------------------------------ before and after
 
     private List<Comparison> run(List<Trial> trials) {
-        return new BeforeAfter(work).run(trials.stream().map(Trial::test).toList(), () -> moveAlong(trials));
+        return new BeforeAfter(work, false).run(trials.stream().map(Trial::test).toList(), () -> moveAlong(trials));
     }
 
     /**

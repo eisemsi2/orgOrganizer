@@ -16,9 +16,12 @@ final class BeforeAfter {
     private static final int RUNS = CharterReview.RUNS;
 
     private final Work work;
+    private final boolean byHand;
 
-    BeforeAfter(Work work) {
+    /** @param byHand whether somebody edited the charters, see {@link Comparison#of} */
+    BeforeAfter(Work work, boolean byHand) {
         this.work = work;
+        this.byHand = byHand;
     }
 
     /**
@@ -112,7 +115,7 @@ final class BeforeAfter {
             cases.put(score, one);
             scores.add(score);
         }
-        Comparison comparison = Comparison.of(scores, score -> !cases.get(score).lost(test.before()), score -> !cases.get(score).gone());
+        Comparison comparison = Comparison.of(scores, score -> !cases.get(score).lost(test.before()), score -> !cases.get(score).gone(), byHand);
         return test.allWritten() && !work.atLimit() && test.cases().stream().noneMatch(one -> one.open(test.before()))
                 ? comparison : comparison.unfinished();
     }
