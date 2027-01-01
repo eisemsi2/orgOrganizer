@@ -2,11 +2,13 @@ package com.orgask.authz.spicedb;
 
 import com.authzed.api.v1.CheckPermissionRequest;
 import com.authzed.api.v1.CheckPermissionResponse;
+import com.authzed.api.v1.DiffSchemaRequest;
 import com.authzed.api.v1.LookupResourcesRequest;
 import com.authzed.api.v1.ObjectReference;
 import com.authzed.api.v1.PermissionsServiceGrpc;
 import com.authzed.api.v1.ReadRelationshipsRequest;
 import com.authzed.api.v1.ReadSchemaRequest;
+import com.authzed.api.v1.ReflectionSchemaDiff;
 import com.authzed.api.v1.RelationshipFilter;
 import com.authzed.api.v1.RelationshipUpdate;
 import com.authzed.api.v1.SchemaServiceGrpc;
@@ -37,6 +39,9 @@ import java.util.concurrent.TimeUnit;
 
 /** SpiceDB over gRPC. Thread-safe; create one per application and close it on shutdown. */
 public final class SpiceDbClient implements Authorizer, RelationshipStore, SchemaManager, AutoCloseable {
+
+    /** What the setup check says about SpiceDB (ADR-0038). */
+    public enum State { READY, UNREACHABLE, KEY_REFUSED, OTHER_SCHEMA }
 
     private final ManagedChannel channel;
     private final PermissionsServiceGrpc.PermissionsServiceBlockingStub permissions;
@@ -122,6 +127,28 @@ public final class SpiceDbClient implements Authorizer, RelationshipStore, Schem
         delete.forEach(r -> request.addUpdates(update(RelationshipUpdate.Operation.OPERATION_DELETE, r.key())));
         String token = permissions().writeRelationships(request.build()).getWrittenAt().getToken();
         return Optional.of(new ZedToken(token));
+    }
+
+    /** @param schemaText the one that this version needs; writing it is left to {@link #ensureSchema} */
+    public State state(String schemaText) {
+        try {
+            // SpiceDB sorts what it stores, so the texts always differ. Comments don't count either.
+            return schemas().diffSchema(DiffSchemaRequest.newBuilder().setConsistency(toProto(Consistency.fullyConsistent())).setComparisonSchema(schemaText).build())
+                    .getDiffsList().stream().allMatch(SpiceDbClient::onlyAComment) ? State.READY : State.OTHER_SCHEMA;
+        } catch (StatusRuntimeException e) {
+            return switch (e.getStatus().getCode()) {
+                case NOT_FOUND -> State.OTHER_SCHEMA;   // none yet
+                case UNAUTHENTICATED, PERMISSION_DENIED -> State.KEY_REFUSED;
+                default -> State.UNREACHABLE;
+            };
+        }
+    }
+
+    private static boolean onlyAComment(ReflectionSchemaDiff diff) {
+        return switch (diff.getDiffCase()) {
+            case DEFINITION_DOC_COMMENT_CHANGED, RELATION_DOC_COMMENT_CHANGED, PERMISSION_DOC_COMMENT_CHANGED, CAVEAT_DOC_COMMENT_CHANGED -> true;
+            default -> false;
+        };
     }
 
     // ---- SchemaManager -------------------------------------------------------------------------

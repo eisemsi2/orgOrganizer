@@ -158,6 +158,20 @@ class AuthzSyncIT {
     }
 
     @Test
+    void saysWhatIsWrongWithSpiceDb() {
+        assertThat(spiceDb.state(AuthzSchema.text())).isEqualTo(SpiceDbClient.State.READY);
+        assertThat(spiceDb.state(AuthzSchema.text() + "\n\ndefinition newer {}")).isEqualTo(SpiceDbClient.State.OTHER_SCHEMA);
+        assertThat(state(TestInfrastructure.spiceDb().endpoint(), "a-wrong-key")).isEqualTo(SpiceDbClient.State.KEY_REFUSED);
+        assertThat(state("localhost:1", "any")).isEqualTo(SpiceDbClient.State.UNREACHABLE);
+    }
+
+    private static SpiceDbClient.State state(String endpoint, String key) {
+        try (SpiceDbClient client = SpiceDbClient.connect(endpoint, key, true, Duration.ofSeconds(5))) {
+            return client.state(AuthzSchema.text());
+        }
+    }
+
+    @Test
     void comparingStaysInOneCompany() {
         sync();
         Org other = Org.seed(TestInfrastructure.database().dataSource());
