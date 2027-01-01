@@ -19,6 +19,8 @@ final class FakeSlackApi implements SlackApi {
     final Map<MessageRef, SlackMessage> updates = new LinkedHashMap<>();
     /** When set, every call that writes to Slack throws it. */
     volatile SlackException failure;
+    /** Runs before every lookup of a member. */
+    Runnable beforeRead = () -> {};
     private int ts = 1000;
 
     FakeSlackApi member(SlackUser user) {
@@ -34,12 +36,14 @@ final class FakeSlackApi implements SlackApi {
     @Override
     public Optional<SlackUser> user(String userId) {
         calls.add("users.info " + userId);
+        beforeRead.run();
         return Optional.ofNullable(members.get(userId));
     }
 
     @Override
     public Optional<SlackUser> userByEmail(String email) {
         calls.add("users.lookupByEmail " + email);
+        beforeRead.run();
         return members.values().stream().filter(u -> u.email().filter(email::equalsIgnoreCase).isPresent()).findFirst();
     }
 
