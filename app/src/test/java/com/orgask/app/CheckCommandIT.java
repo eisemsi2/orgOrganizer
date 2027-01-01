@@ -735,6 +735,35 @@ class CheckCommandIT {
         assertThat(connected).isEmpty();
     }
 
+    @Test
+    void withSeveralCompaniesEveryLineSaysWhose() {
+        givenTools();
+        load(WITH_AGENTS.replace("Acme", "Bakery"));
+        allow("Kitchen", "Jira", "max", "find");
+        allow("Support", "GitHub", "zoe", "list_issues");
+        check();
+        assertThat(tools()).containsExactly("ok     Tools        Acme: GitHub and Jira have every tool that 2 positions may use");
+
+        allow("CEO", "GitHub", "zoe", "list_isues,search_code");
+        jdbcIn("Acme", "update node_tools set allowed_scopes = '[{\"repo\": \"web\"}]' where node_id = (select id from nodes where title = 'CEO')");
+        allow("CEO", "Jira", "max", "find");
+        serverFails.put("Jira", new ToolGatewayException(ToolGatewayException.Kind.AUTH, "x"));
+        check();
+        assertThat(tools()).hasSize(4).allMatch(line -> line.substring(20).startsWith("Acme: "));
+    }
+
+    @Test
+    void toolsThatCannotBeLookedUpStopNothingElse() {
+        load(ACME);
+        jdbc().sql("revoke select on node_tools from current_user").update();
+        settings.put("orgask.security.dev-identity.enabled", "true");
+
+        assertThat(check()).isEqualTo(1);
+
+        assertThat(line("Tools")).startsWith("?      Tools        couldn't be checked (");
+        assertThat(line("Safety")).startsWith("WRONG ");
+    }
+
     /** At level 0 the agent of "agent and person" never drafts, so it needs no tools. */
     @Test
     void anAgentThatNeverDraftsIsNotAsked() {
