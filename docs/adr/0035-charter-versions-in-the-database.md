@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (2027-01-01). Part of #51, whose list the user decided on 2026-12-28: applying the org file takes change number, author and reason into the
   database, a stored version can't be changed, and every routing decision records which versions the router saw.
+  [ADR-0036](0036-erasing-what-a-charter-says.md) adds an exception: what an old charter says can be erased.
 - **Date:** 2026-12-30
 
 ## Context
@@ -47,8 +48,8 @@ nothing about a private graph can show up in the company's history (FR-D2). `org
 - `org.sh` asks for a name if Git has none, but only if there is an edit to record.
 - A history that can't be read, after a conflict in Git for example, stops `org.sh` before anything is changed. It names the line.
 - The name now also stands in the database, where everyone who runs the server can read it.
-- **What a charter says can't be erased,** also not a private phone number that somebody wrote into it by mistake. A new version keeps it from
-  everybody who asks, but the old row stays, as in the audit log. Whether and how to allow that is open (Q21 in the [open questions](../open-questions.md)).
+- **What a charter says can't be erased** by loading a new one: the old row stays, also with a private phone number that somebody wrote into it by mistake.
+  Since [ADR-0036](0036-erasing-what-a-charter-says.md) there is a command for that.
 - `org.sh` uses a jar (`ORGASK_JAR`) only if `ORGASK_DB_URL` is set, too. Otherwise a variable that's left over from `charters.sh` would send the org
   to another database than the one in Docker.
 - An agent reads its charter a moment after its position was routed. If a new one is loaded in between, the decision says the older one.

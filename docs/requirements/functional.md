@@ -104,5 +104,5 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 | FR-H1 | SSO (OIDC/SAML) and SCIM. | P1 (OIDC in P0) |
 | FR-H2 | Roles: tenant admin, node owner, delegate, auditor. | P0 |
 | FR-H3 | Policy editor with tenant → subtree → node inheritance. | P1 |
-| FR-H4 | Retention settings and right-to-erasure workflow. | P1 |
+| FR-H4 | Retention settings and right-to-erasure workflow. *First part:* `org.sh erase` empties what old charters say ([ADR-0036](../adr/0036-erasing-what-a-charter-says.md)); answers that were given are open (Q22). | P1 |
 | FR-H5 | Guided setup for per-installation Slack app and Teams bot registration (self-hosted). | P0 (Slack) / P1 (Teams) |

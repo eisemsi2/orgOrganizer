@@ -25,6 +25,7 @@
 - [x] Where one question would go: `charters.sh org.yaml where "question"` (FR-B11); try it: [guide](try-it/charter-review.md)
 - [x] A history of all charter changes next to the org file, with reasons, test results and a way back ([ADR-0034](adr/0034-charter-history.md)); try it: [guide](try-it/charter-history.md)
 - [x] The history in the database: which change each charter came from, and which charters each routing decision was made with ([ADR-0035](adr/0035-charter-versions-in-the-database.md)); try it: [guide](try-it/charter-history.md#4-in-the-running-orgask)
+- [x] What an old charter says can be erased, for example a private phone number ([ADR-0036](adr/0036-erasing-what-a-charter-says.md)); try it: [guide](try-it/charter-history.md#5-something-that-must-go)
 - [ ] Edits by hand are compared with the charters before them, and the running org points out a change that goes wrong (#51)
 - [ ] Spikes: Slack Bolt interactive approval (L1/L2 draft-and-approve)
 
@@ -48,7 +49,7 @@ Most Enterprise-edition (`ee/`) work starts here. Until then we only define the 
 - L3–L4 autonomy, shadow mode with agreement metrics
 - Institutional memory (answer reuse), route preview, partial answers
 - Standing questions, cost attribution, org gap analysis
-- Charter Git sync, SSO/SCIM, policy editor, retention/erasure
+- Charter Git sync, SSO/SCIM, policy editor, retention, erasing answers
 - Helm chart, upgrade tooling
 
 ## Phase 3: v2 (P2)

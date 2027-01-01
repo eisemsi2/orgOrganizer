@@ -22,7 +22,8 @@ db/
 │   ├── V17__binding_reasoning_effort.sql   # how long a node's agent thinks (ADR-0019)
 │   ├── V18__claims_answer_the_question.sql # true, but about something else: shown below the answer
 │   ├── V19__gap_not_asked.sql              # a gap for a part of the question that nobody was asked (ADR-0024 §3a)
-│   └── V20__charter_changes.sql            # the change each charter version came from; versions never change (ADR-0035)
+│   ├── V20__charter_changes.sql            # the change each charter version came from; versions never change (ADR-0035)
+│   └── V21__erase_charters.sql             # what an old version says can be erased, all of it and for good (ADR-0036)
 └── tests/
     ├── 00_helpers.sql               # test schema: assertions, deterministic ids, fixture
     ├── 10_tenancy_and_rls.sql
@@ -35,6 +36,7 @@ db/
     ├── 80_partial_answers.sql       # gaps are well-formed and agree with the kind (answer: none; partial: some)
     ├── 90_agent_tools.sql           # token references, node tool grants, tool calls, per-claim decisions, withheld gaps
     ├── 95_charter_versions.sql      # versions and changes never change, and stay in their own graph
+    ├── 96_erased_charters.sql       # an old version can be emptied, never the one in use, and never only a part
     └── mapping/                     # Postgres state -> SpiceDB relationships, compared with authz/validations
 ```
 
@@ -117,12 +119,14 @@ Most guarantees are **structural**: the database refuses invalid states regardle
 | Delegation always expires; never inside private graphs | CHECK + trigger |
 | Private graph anchored at a canonical node the owner holds | `graphs_check_private` trigger; owner/anchor/kind immutable |
 
-### Charter versions (ADR-0035)
+### Charter versions (ADR-0035, ADR-0036)
 | Rule | Mechanism |
 |---|---|
 | A stored version never changes, except its search index (`embedding`, `embedding_model`) | `charter_versions_immutable` trigger |
+| What an old version says can be erased, but only all of it, search index included, and for good. Its number, position and change stay | `erased_at`, the `charter_versions_erased` constraint and the same trigger |
+| The version in use can't be erased: the newest one of an active node | The same trigger |
 | A version is deleted only together with its node, when a private graph is purged | The same trigger, and `charter_versions_no_truncate` |
-| A change never changes. Its author's name can be emptied, because a person can ask for that, and a run that goes on adds reasons | `charter_changes_immutable` trigger |
+| A change never changes. Its author's name and its reasons can be emptied, because a person can ask for that, and a run that goes on adds reasons | `charter_changes_immutable` trigger |
 | A version comes from a change of its own graph (FR-D2) | `charter_versions_same_graph` trigger |
 | The same change is stored once; a history that was started anew has another change 1 | `unique (graph_id, number, made_at)` |
 
