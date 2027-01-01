@@ -72,7 +72,7 @@ final class ChartersCommand {
                    charters apply <code> <all, or numbers such as "1 3"> < org.yaml
                    charters know <position, question and answer, each in base64, as often as needed> < org.yaml
                    charters --history <its size in bytes> <when this run started> <who runs it, in base64> <one of these commands, or
-                       history [number] | restore <number>> < the history, and right after it org.yaml
+                       history [number] | restore <number> | edits> < the history, and right after it org.yaml
             ./deploy/charters.sh does all of it.""";
 
     private static final String FILE = "The file isn't in UTF-8, so changing it could damage other text in it. Save it as UTF-8 first.";
@@ -125,7 +125,7 @@ final class ChartersCommand {
         boolean emails = args.size() > 2 && args.get(1).equals("emails");
         boolean where = args.size() == 3 && args.get(1).equals("where");
         boolean words = draft || know || decided || list || emails || where;
-        boolean history = recorder.isPresent() && (args.size() == 2 && args.get(1).equals("history")
+        boolean history = recorder.isPresent() && (args.size() == 2 && List.of("history", "edits").contains(args.get(1))
                 || args.size() == 3 && List.of("history", "restore").contains(args.get(1)));
         if (!apply && !words && !history && !(args.size() == 2 && List.of("missing", "estimate", "review", "suggest", "org", "emails").contains(args.get(1)))) {
             out.println(USAGE);
@@ -451,7 +451,11 @@ final class ChartersCommand {
         if (args.get(1).equals("restore")) {
             return recorder.restore(number.orElseThrow(), yaml, out, messages);
         }
-        recorder.show(number, yaml, out);
+        if (args.get(1).equals("edits")) {
+            recorder.edits(yaml, out);
+        } else {
+            recorder.show(number, yaml, out);
+        }
         return 0;
     }
 

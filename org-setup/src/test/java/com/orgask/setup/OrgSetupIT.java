@@ -7,9 +7,11 @@ import com.orgask.core.TenantId;
 import com.orgask.core.Uuid7;
 import com.orgask.graph.OrgGraphQueries;
 import com.orgask.persistence.TenantTransactions;
+import com.orgask.setup.CharterHistory.Run;
 import com.orgask.testsupport.TestInfrastructure;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -20,6 +22,8 @@ import org.junit.jupiter.api.Test;
 
 class OrgSetupIT {
 
+    private static final Run MONDAY = new Run(OffsetDateTime.parse("2026-12-28T10:00:00+01:00"), "Maya");
+    private static final Run TUESDAY = new Run(OffsetDateTime.parse("2026-12-29T10:00:00+01:00"), "Tom");
     private static final AtomicInteger COMPANIES = new AtomicInteger();
     private static TenantTransactions transactions;
 
@@ -126,6 +130,125 @@ class OrgSetupIT {
         assertThat(rows("select v.version || ' ' || v.summary from charter_versions v join nodes n on n.id = v.node_id "
                 + "where n.title = 'Frontend lead' order by v.version")).containsExactly(
                 "1 the web app, accessibility, browser support", "2 the web app and the design system");
+    }
+
+    @Test
+    void everyVersionPointsToTheChangeThatMadeIt() {
+        CharterHistory first = history(CharterHistory.EMPTY, example, MONDAY);
+        applyWith(first, example);
+        String web = example.replace("the web app, accessibility, browser support", "the web app and the design system");
+        CharterHistory second = first.withAssistant(OrgFileReader.read(web).charters(), TUESDAY, List.of("Design system: Frontend lead answers", "x"), List.of());
+        applyWith(second, web);
+
+        assertThat(rows("select n.title || ' ' || v.version || ' < ' || c.number || ' ' || c.made_by || ' ' || c.how || ' ' || c.made_at || ' ' "
+                + "|| array_to_string(c.reasons, '; ') from charter_versions v join nodes n on n.id = v.node_id "
+                + "join charter_changes c on c.id = v.change_id where n.title in ('Frontend lead', 'CEO') order by n.title, v.version")).containsExactly(
+                "CEO 1 < 1 Maya hand " + shown(MONDAY) + " first version",
+                "Frontend lead 1 < 1 Maya hand " + shown(MONDAY) + " first version",
+                "Frontend lead 2 < 2 Tom assistant " + shown(TUESDAY) + " Design system: Frontend lead answers; x");
+        assertThat(rows("select count(*)::text from charter_changes")).as("one change for all charters it made").containsExactly("2");
+        assertThat(rows("select details::text from audit_events where action = 'charter.changed' and details ->> 'version' = '2'"))
+                .singleElement().asString().contains("\"change\": \"2\"", "\"how\": \"assistant\"").doesNotContain("Tom", "Design");
+    }
+
+    @Test
+    void aChangeThatIsLoadedInTwoStepsIsThereOnce() {
+        apply(example);
+        String both = example.replace("prices, sales forecasts", "prices").replace("the web app, accessibility, browser support", "the web app");
+        CharterHistory history = history(history(CharterHistory.EMPTY, example, MONDAY), both, TUESDAY);
+
+        applyWith(history, example.replace("prices, sales forecasts", "prices"));
+        applyWith(history, both);
+
+        assertThat(rows("select c.number || ' ' || count(*) from charter_versions v join charter_changes c on c.id = v.change_id group by c.number"))
+                .containsExactly("2 2");
+    }
+
+    @Test
+    void aRunThatGoesOnAfterItWasLoadedIsStillTheSameChange() {
+        apply(example);
+        CharterHistory before = history(CharterHistory.EMPTY, example, MONDAY);
+        String half = example.replace("prices, sales forecasts", "prices");
+        CharterHistory first = before.withAssistant(OrgFileReader.read(half).charters(), TUESDAY, List.of("Forecasts: CEO answers"), List.of());
+        applyWith(first, half);
+        String all = half.replace("the web app, accessibility, browser support", "the web app");
+        applyWith(first.withAssistant(OrgFileReader.read(all).charters(), TUESDAY, List.of("Browsers: nobody"), List.of()), all);
+
+        assertThat(rows("select number || ' ' || array_to_string(reasons, '; ') || ' ' || (select count(*) from charter_versions where change_id = c.id) "
+                + "from charter_changes c")).containsExactly("2 Forecasts: CEO answers; Browsers: nobody 2");
+    }
+
+    @Test
+    void whoeverIsErasedInTheFileIsntInTheDatabaseEither() {
+        CharterHistory erased = history(CharterHistory.EMPTY, example, new Run(MONDAY.at(), ""));
+
+        assertThat(setup.preview(example, Optional.of(erased)).text()).contains("change 1 by unknown, first version (5 charters)");
+        applyWith(erased, example);
+
+        assertThat(rows("select number || ' ' || (made_by is null) from charter_changes")).containsExactly("1 true");
+    }
+
+    @Test
+    void withoutAChangeThatMadeItAVersionHasNone() {
+        apply(example);
+        CharterHistory history = history(CharterHistory.EMPTY, example, MONDAY);
+
+        applyWith(history, example.replace("prices, sales forecasts", "prices"));
+
+        assertThat(rows("select count(*)::text from charter_versions where change_id is not null")).containsExactly("0");
+        assertThat(rows("select count(*)::text from charter_changes")).containsExactly("0");
+        assertThat(rows("select details::text from audit_events where action = 'charter.changed' and details ->> 'version' = '2'"))
+                .singleElement().asString().doesNotContain("change\"", "how");
+    }
+
+    @Test
+    void aHistoryThatWasStartedAnewHasItsOwnChangeOne() {
+        applyWith(history(CharterHistory.EMPTY, example, MONDAY), example);
+        String web = example.replace("the web app, accessibility, browser support", "the web app");
+        applyWith(history(CharterHistory.EMPTY, web, TUESDAY), web);
+
+        assertThat(rows("select v.version || ' ' || c.number || ' ' || c.made_by from charter_versions v join nodes n on n.id = v.node_id "
+                + "join charter_changes c on c.id = v.change_id where n.title = 'Frontend lead' order by v.version")).containsExactly("1 1 Maya", "2 1 Tom");
+    }
+
+    @Test
+    void thePreviewSaysWhereNewChartersComeFrom() {
+        applyWith(history(CharterHistory.EMPTY, example, MONDAY), example);
+        String web = example.replace("the web app, accessibility, browser support", "the web app");
+        CharterHistory second = history(CharterHistory.EMPTY, example, MONDAY).withAssistant(OrgFileReader.read(web).charters(), TUESDAY,
+                List.of("Browsers: VP Engineering answers"), List.of());
+        String edited = web.replace("prices, sales forecasts", "prices");
+
+        OrgSetup.Preview preview = setup.preview(edited, Optional.of(second));
+
+        assertThat(preview.text()).endsWith("""
+
+
+                From the history:
+                  change 2 by Tom, Browsers: VP Engineering answers (Frontend lead)
+
+                Edited by hand, and in no change yet: VP Sales. If you apply this, that becomes change 3.""");
+        assertThat(preview.editedByHand()).isTrue();
+        assertThat(setup.preview(web, Optional.of(second)).editedByHand()).isFalse();
+        assertThat(setup.preview(web, Optional.of(second)).text()).doesNotContain("by hand");
+        assertThat(setup.preview(web, Optional.of(CharterHistory.EMPTY)).text())
+                .endsWith("\n\nThere is no history of changes yet. If you apply this, it begins with the charters as they are now.");
+        assertThat(setup.preview(web).text()).doesNotContain("history");
+        assertThat(setup.preview(web).code()).as("what is recorded in between doesn't change what is applied").isEqualTo(setup.preview(web, Optional.of(second)).code());
+    }
+
+    @Test
+    void whatIsLoadedAlreadyCanStillGoIntoTheHistory() {
+        apply(example);
+
+        OrgSetup.Preview none = setup.preview(example, Optional.of(CharterHistory.EMPTY));
+        assertThat(none.text()).startsWith("Nothing to change").endsWith("\n\nThere is no history of changes yet.");
+        assertThat(none.editedByHand()).isTrue();
+        assertThat(none.code()).isEmpty();
+        CharterHistory older = history(CharterHistory.EMPTY, example.replace("prices, sales forecasts", "prices"), MONDAY);
+        assertThat(setup.preview(example, Optional.of(older)).text()).endsWith("\n\nEdited by hand, and in no change yet: VP Sales.");
+        assertThat(setup.preview(example, Optional.of(history(CharterHistory.EMPTY, example, MONDAY))).text()).endsWith("what the file says.");
+        assertThat(setup.preview(example).editedByHand()).isFalse();
     }
 
     @Test
@@ -425,6 +548,20 @@ class OrgSetupIT {
         setup.apply(yaml, setup.preview(yaml).code());
     }
 
+    private void applyWith(CharterHistory history, String yaml) {
+        setup.apply(yaml, setup.preview(yaml, Optional.of(history)).code(), history);
+    }
+
+    /** With what is new in this file as a change by hand. */
+    private static CharterHistory history(CharterHistory before, String yaml, Run run) {
+        return before.withEdits(OrgFileReader.read(yaml).charters(), run);
+    }
+
+    /** As the database writes it. */
+    private String shown(Run run) {
+        return rows("select '" + run.at() + "'::timestamptz::text").getFirst();
+    }
+
     private TenantId tenant() {
         return new TenantId(transactions.inTenant(new TenantId(Uuid7.generate()),
                 tx -> tx.sql("select id from tenants where name = ?").param(company).query(UUID.class).single()));
@@ -444,7 +581,7 @@ class OrgSetupIT {
 
     /** Every row of this company that a file could change, and the audit log. */
     private List<String> everything() {
-        return List.of("users", "graphs", "nodes", "node_assignments", "node_bindings", "charter_versions", "llm_providers",
+        return List.of("users", "graphs", "nodes", "node_assignments", "node_bindings", "charter_versions", "charter_changes", "llm_providers",
                 "audit_events").stream().flatMap(table -> rows("select t::text from " + table + " t order by 1").stream()).toList();
     }
 }

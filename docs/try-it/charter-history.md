@@ -1,11 +1,12 @@
 # Try it: what changed, and back again
 
-Hands-on check of [ADR-0034](../adr/0034-charter-history.md). You let OrgAsk change a charter, change one yourself, look at both in the history,
-and go back. About 10 minutes and 3 cents.
+Hands-on check of [ADR-0034](../adr/0034-charter-history.md) and [ADR-0035](../adr/0035-charter-versions-in-the-database.md). You let OrgAsk
+change a charter, change one yourself, look at both in the history, and go back. Then you load it, and see which charters a question was routed with.
+About 15 minutes and 3 cents.
 
 ## 0. What you need
 
-The key of your model provider in `.env`, as in `MODEL_API_KEY=…`. OrgAsk doesn't have to run. Without Docker, do this first:
+The key of your model provider in `.env`, as in `MODEL_API_KEY=…`. OrgAsk doesn't have to run before section 4. Without Docker, do this first:
 
 ```bash
 ./gradlew :app:bootJar
@@ -88,22 +89,63 @@ sed -i.bak 's/answers: bread/answers: invoices, bread/' bakery.yaml
 
 *Expect:* four changes. Nothing was removed: `restore 3` would bring your edit back. No model was asked.
 
-## 4. When something is wrong with the file
+## 4. In the running OrgAsk
+
+**Only with an empty installation:** the bakery would replace your own org. Start it with a port for questions
+([README](../../README.md#running-it-with-docker)), and give the Kitchen a new topic by hand:
+
+```bash
+unset ORGASK_JAR      # if you set it in section 0: here Docker does it
+[ -f .env ] || ./deploy/init-env.sh
+docker compose -f compose.yaml -f compose.dev.yaml up -d --build --wait
+sed -i.bak 's/answers: bread/answers: recipes, bread/' bakery.yaml
+./deploy/org.sh bakery.yaml
+```
+
+*Expect:* below the positions, it says where their charters come from: those of the Owner and the Office from change 1, and that of the Kitchen from
+no change yet. After `y`, your edit is change 5, though you never ran `charters.sh`.
+
+Now ask something, and look at what the decision was made with:
+
+```bash
+sleep 5       # until the permissions know the new org
+sql() { docker compose exec -T postgres psql -U postgres orgask -c "$1"; }
+id() { docker compose exec -T postgres psql -U postgres -At orgask -c "select id from $1"; }
+curl -s -H "X-OrgAsk-Tenant: $(id tenants)" -H "X-OrgAsk-User: $(id "users where display_name = 'Ida'")" -H "Content-Type: application/json" \
+  localhost:8080/api/v0/cases -d "{\"originNodeId\": \"$(id "nodes where title = 'Owner'")\", \"question\": \"Who has the recipe for rye bread?\"}"
+sleep 10
+sql "select n.title, v.version, c.number as change, c.made_by, c.how, c.reasons
+     from tasks t, jsonb_each_text(t.routing_decision -> 'charters') seen
+     join nodes n on n.id = seen.key::uuid join charter_versions v on v.node_id = n.id and v.version = seen.value::int
+     left join charter_changes c on c.id = v.change_id where t.depth = 0"
+```
+
+*Expect:* three rows: the Owner's charter and those of the two positions that it could ask, each with its change. The Kitchen's is the one that you
+just edited. (If `curl` says "Not Found", the permissions don't know the new org yet. Try again after a few seconds.)
+
+```bash
+sql "update charter_versions set summary = 'everything'"
+```
+
+*Prediction:* you're the database's superuser here. Does it work? No: a stored version never changes.
+
+## 5. When something is wrong with the file
 
 ```bash
 echo "<<<<<<< HEAD" >> bakery.history.jsonl      # what Git leaves behind after a conflict
 ./deploy/charters.sh bakery.yaml
 ```
 
-*Expect:* it stops before it costs anything, and names line 5.
+*Expect:* it stops before it costs anything, and names the last line.
 
-## 5. Clean up
+## 6. Clean up
 
 ```bash
 rm bakery.yaml* bakery.history.jsonl
+docker compose down -v       # only if you started section 4: this deletes the whole database
 ```
 
 ## Not built yet
 
-An edit by hand isn't compared with the charters before it, only reviewed. The history isn't taken along by `org.sh`, so the running OrgAsk knows
-nothing about it (#51).
+An edit by hand isn't compared with the charters before it, only reviewed. The running OrgAsk doesn't point out a change that goes wrong with real
+questions (#51).

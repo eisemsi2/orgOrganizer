@@ -92,7 +92,12 @@ org:
 Y
 org() { COMPOSE_PROJECT_NAME=orgask-selftest COMPOSE_ENV_FILES="$ORGASK_ENV_FILE" COMPOSE_FILE=compose.yaml:compose.dev.yaml \
           ./deploy/org.sh "$WORK/org.yaml"; }
-echo y | org | grep -q "^Applied 5 changes to Acme" || fail "the org file isn't applied"
+APPLIED="$(printf 'y\nKäthe\n' | GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 org)"
+case "$APPLIED" in *"
+Applied 5 changes to Acme"*) ;; *) fail "the org file isn't applied: $APPLIED" ;; esac
+[ "$(echo "select count(*) from charter_versions v join charter_changes c on c.id = v.change_id where c.number = 1 and c.made_by = 'Käthe'" \
+     | sql postgres orgask)" = 2 ] && [ "$(grep -c '"change":1' "$WORK/org.history.jsonl")" = 1 ] \
+  && pass "both charters know the change they came from, and who made it" || fail "the history isn't in the database"
 case "$(org </dev/null)" in "Nothing to change"*) pass "an org file is applied, and the second time changes nothing" ;;
   *) fail "applying the same org file again would change something" ;; esac
 id() { echo "select id from $1" | sql postgres orgask; }
@@ -117,6 +122,8 @@ done
 [ -n "$CASE" ] || fail "Maya can't ask"
 wait_for "Sam's question" "$SAM" inbox 'd[0]["requestId"] if d else None' >/dev/null
 pass "the question waits for Sam"
+[ "$(echo "select count(*) from tasks t, jsonb_each_text(t.routing_decision -> 'charters') seen where t.depth = 0 and seen.value = '1'" \
+     | sql postgres orgask)" = 2 ] && pass "the decision says which charters it was made with" || fail "the decision has no charter versions"
 
 dev down >/dev/null 2>&1
 charters() { COMPOSE_PROJECT_NAME=orgask-selftest COMPOSE_ENV_FILES="$ORGASK_ENV_FILE" COMPOSE_FILE=compose.yaml:compose.dev.yaml \

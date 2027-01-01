@@ -35,7 +35,7 @@ public final class CharterHistoryText {
             Optional<Tests> shown = compared.size() == 1 ? Optional.of(compared.getFirst())
                     : change.tests().stream().filter(tests -> tests.about().equals(Tests.REVIEW)).findFirst();
             boolean oneByOne = compared.size() > 1;
-            rows.add(List.of(String.valueOf(change.number()), WHEN.format(change.at()), oneLine(change.who()), count(change.charters().size(), "charter"),
+            rows.add(List.of(String.valueOf(change.number()), WHEN.format(change.at()), who(change), count(change.charters().size(), "charter"),
                     oneByOne ? "one by one" : shown.map(Tests::right).map(CharterHistoryText::inOneCell).orElse(""),
                     oneByOne ? "" : shown.map(Tests::only).map(CharterHistoryText::inOneCell).orElse(""),
                     oneByOne ? "" : shown.flatMap(Tests::verdict).orElse(""), shortened(String.join("; ", change.why()))));
@@ -47,7 +47,7 @@ public final class CharterHistoryText {
     public static String of(CharterHistory history, int number) {
         CharterChange change = history.changes().get(number - 1);
         List<String> parts = new ArrayList<>();
-        parts.add("Change %d, %s, %s, %s".formatted(number, WHEN.format(change.at()), oneLine(change.who()), switch (change.how()) {
+        parts.add("Change %d, %s, %s, %s".formatted(number, WHEN.format(change.at()), who(change), switch (change.how()) {
             case How.ASSISTANT -> "with the assistant";
             case How.HAND -> "by hand";
             case How.RESTORE -> "restored";
@@ -128,12 +128,17 @@ public final class CharterHistoryText {
         return rows.stream().map(line).collect(Collectors.joining("\n"));
     }
 
-    private static String shortened(String text) {
+    /** Whoever asks to be erased has an empty name in the file. */
+    static String who(CharterChange change) {
+        return change.who().isBlank() ? "unknown" : oneLine(change.who());
+    }
+
+    static String shortened(String text) {
         String line = oneLine(text);
         return line.length() <= LONGEST_REASON ? line : line.substring(0, LONGEST_REASON - 2).strip() + " …";
     }
 
-    private static String oneLine(String text) {
+    static String oneLine(String text) {
         return text.strip().replaceAll("\\s*\\R\\s*", " / ").replaceAll("\\p{Cntrl}", " ");
     }
 

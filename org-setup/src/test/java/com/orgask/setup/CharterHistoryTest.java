@@ -165,6 +165,23 @@ class CharterHistoryTest {
     }
 
     @Test
+    void aCharterComesFromTheNewestChangeThatTouchedIt() {
+        CharterHistory history = CharterHistory.EMPTY.withEdits(charters("Sales", "prices", "Lab", "tests"), MONDAY)
+                .withEdits(charters("Sales", "everything", "Lab", "tests"), TUESDAY);
+
+        assertThat(history.origin("Sales", charter("everything"))).contains(history.changes().get(1));
+        assertThat(history.origin("Lab", charter("tests"))).contains(history.changes().get(0));
+        assertThat(history.origin("Sales", charter("prices"))).as("that was an older one").isEmpty();
+        assertThat(history.origin("Lab", charter("tests, repairs"))).as("edited since").isEmpty();
+        assertThat(history.origin("Office", charter("mail"))).isEmpty();
+
+        CharterHistory back = history.restore(1, history.latest(), new Run(TUESDAY.at().plusHours(1), "Maya")).history();
+        assertThat(back.origin("Sales", charter("prices"))).contains(back.changes().get(2));
+        CharterHistory gone = history.withEdits(charters("Sales", "everything"), new Run(TUESDAY.at().plusHours(1), "Maya"));
+        assertThat(gone.origin("Lab", charter("tests"))).as("it had none any more").isEmpty();
+    }
+
+    @Test
     void changesAreNumberedWithoutGaps() {
         CharterChange first = CharterHistory.EMPTY.withEdits(charters("Sales", "prices"), MONDAY).changes().getFirst();
 

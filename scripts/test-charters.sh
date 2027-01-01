@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests what deploy/charters.sh does around the Java command: the questions, trying again, and what gets written.
+# Tests what deploy/charters.sh and deploy/org.sh do around the Java command: the questions, trying again, and what gets written.
 # A small stand-in plays the command, so this needs neither Docker nor Java nor a model.
 #   ./scripts/test-charters.sh
 set -eu
@@ -10,6 +10,20 @@ mkdir "$work/bin"
 cat > "$work/bin/java" <<'J'
 #!/bin/sh
 # java -jar app.jar charters <command> [words...] < org.yaml, or with the history before both
+if [ "$3" = org ]; then   # java -jar app.jar org --history <size> preview | apply <code>
+  shift 3
+  lines="$(dd bs=1 count="$2" 2>/dev/null)"; shift 2
+  file="$(cat)"
+  printf '%s\n' "org $* [$lines]" >> "$CALLS"
+  case "$1 $file" in
+    *broken*) echo "Nothing was changed."; exit 1 ;;
+    *same*) echo "Nothing to change" ;;
+    *late*) echo "Nothing to change"; echo "Edited: yes" ;;
+    preview*) echo "what changes"; echo "Code: c1"; case "$lines" in *edits*) ;; *) echo "Edited: yes" ;; esac ;;
+    apply*) echo "Applied it." ;;
+  esac
+  exit 0
+fi
 shift 3
 lines="" recording=""
 if [ "$1" = --history ]; then
@@ -62,11 +76,21 @@ case "$command" in
         record; echo "$file with facts" ;;
   where) echo "it goes there"; [ ! -e "$FAIL" ] || { rm "$FAIL"; exit 1; } ;;
   apply) [ "$2" = 1 ] || { echo "Pick again" >&2; exit 2; }; record; echo "picked"; [ -z "${EMPTY_LINES:-}" ] || printf '\n\n  0\n\nend\n' ;;
+  edits) [ -z "$lines" ] || printf '%s\n' "$lines"; printf '{"edits":"\\n"}\n' ;;
   history) [ -n "$recording" ] || exit 9; echo "history of $file: $lines" ;;
   restore) [ "$1" != 9 ] || { echo "There is no change 9." >&2; exit 1; }; echo "what comes back" >&2
            if [ -e "$FAIL.edit" ]; then rm "$FAIL.edit"; echo "edited" > "$EDITED"; fi; record; echo "restored" ;;
 esac
 J
+# With $FULL, the disk is full as soon as the new history is written.
+cat > "$work/bin/cp" <<'J'
+#!/bin/sh
+for to; do :; done
+case "${FULL:-} $to" in "yes "*.new) printf '{"ha' > "$to"; echo "No space left on device" >&2; exit 1 ;; esac
+exec /bin/cp "$@"
+J
+printf '#!/bin/sh\necho "$@" >> "$CALLS"\nexit 1\n' > "$work/bin/docker"
+chmod +x "$work/bin/cp" "$work/bin/docker"
 chmod +x "$work/bin/java"
 # Only this name counts, not the one of the computer it runs on
 export GIT_CONFIG_GLOBAL="$work/gitconfig" GIT_CONFIG_NOSYSTEM=1
@@ -445,6 +469,10 @@ look restore 2
 is "without a yes nothing changes" "0 complete 0 2" "$code $(cat "$file") $copies $(grep -c . "$lines")"
 look restore 9
 is "a change that isn't there" "1 complete 0" "$code $(cat "$file") $copies"
+typed='Maya\ny\n'
+export FULL=yes; look restore 2; unset FULL
+is "a full disk destroys neither the history nor the file" '1 {"one":1}
+{"two":"ü"} complete' "$code $(cat "$lines") $(cat "$file")"
 rm -f "$file"; code=0; shown="$(./deploy/charters.sh "$file" history 2>&1 < /dev/null)" || code=$?
 is "without an org there is no history" "1" "$code"
 says "and it says why" "Can't read $file"
@@ -452,5 +480,66 @@ says "and it says why" "Can't read $file"
 echo complete > "$work/crew.yml"; rm -f "$lines"
 code=0; printf 'Maya\ny\n' | ./deploy/charters.sh "$work/crew.yml" restore 1 > /dev/null 2>&1 || code=$?
 is "each file has its own history" "0 yes no" "$code $([ -e "$work/crew.history.jsonl" ] && echo yes) $([ -e "$lines" ] && echo yes || echo no)"
+
+export ORGASK_DB_URL=jdbc:postgresql://nowhere/orgask
+# org <what the file says> <what the person types> [the history]
+org() {
+  rm -rf "$work/setup"; mkdir "$work/setup"
+  rm -f "$CALLS"
+  echo "$1" > "$work/setup/org.yaml"
+  kept="$work/setup/org.history.jsonl"
+  [ -z "${3:-}" ] || printf '%s\n' "$3" > "$kept"
+  [ -z "${LOCKED:-}" ] || chmod 500 "$work/setup"
+  code=0
+  shown="$(printf "$2" | ./deploy/org.sh "$work/setup/org.yaml" 2>&1)" || code=$?
+  chmod 700 "$work/setup"
+  calls="$(cat "$CALLS")"
+}
+printf '[user]\n\tname = Maya\n' > "$GIT_CONFIG_GLOBAL"
+org new 'y\n' '{"one":1}'
+is "org.sh records an edit first, and applies the file with that history" 'org preview [{"one":1}]
+edits
+org apply c1 [{"one":1}
+{"edits":"\n"}] 0' "$calls $code"
+is "and it's in the file" '{"one":1}
+{"edits":"\n"}' "$(cat "$kept")"
+is "with the name from Git" "Maya" "$(cut -d' ' -f2- "$CALLS.run")"
+is "nobody sees what's for the script only" "what changes
+
+Apply this? [y/N] 
+Applied it." "$shown"
+org new 'y\n' '{"edits":0}'
+is "without an edit there is nothing to record" 'org preview [{"edits":0}]
+org apply c1 [{"edits":0}]' "$calls"
+org new 'n\n'
+is "without a yes nothing is recorded" "org preview [] no" "$calls $([ -e "$kept" ] && echo yes || echo no)"
+says "and it says so" "Nothing was changed."
+org new 'y\n'
+is "a history begins with what is loaded" '{"edits":"\n"}' "$(cat "$kept")"
+org same ''
+is "with nothing to change it doesn't ask" "Nothing to change 0 no" "$shown $code $([ -e "$kept" ] && echo yes || echo no)"
+org late '\n'
+is "what is loaded already goes into the history, without loading it again" 'org preview []
+edits {"edits":"\n"} 0' "$calls $(cat "$kept") $code"
+says "it asks first" "Keep the charters as they are now in $kept? [Y/n]"
+org late 'n\n'
+is "or not" "org preview [] no" "$calls $([ -e "$kept" ] && echo yes || echo no)"
+org late ''
+is "nobody there is no yes" "org preview [] no" "$calls $([ -e "$kept" ] && echo yes || echo no)"
+(unset ORGASK_DB_URL; org new 'y\n'; is "without a database of its own, a jar isn't used, but Docker" 'compose exec -T orgask java -jar app.jar org --history 0 preview' "$(cat "$CALLS" 2>/dev/null)"; exit "$failed") || failed=1
+org broken 'y\n'
+is "a file with mistakes stops" "Nothing was changed. 1" "$shown $code"
+if [ "$(id -u)" != 0 ]; then   # root can write everywhere
+  LOCKED=yes; org new 'y\n'; unset LOCKED
+  is "a folder that can't be written doesn't stop the setup" "org apply c1 [] 0" "$(tail -n 1 "$CALLS") $code"
+  says "but it says so" "can't be written"
+fi
+export FULL=yes; org new 'y\n' '{"one":1}'; unset FULL
+is "a full disk doesn't destroy the history here either" '{"one":1} 0' "$(cat "$kept") $(ls "$work/setup" | grep -c new || true)"
+: > "$GIT_CONFIG_GLOBAL"
+org new 'y\nTom\n'
+is "without a name from Git it asks, after the yes" "Tom 1" "$(cut -d' ' -f2- "$CALLS.run") $(printf '%s\n' "$shown" | grep -c 'Your name, ')"
+case "$shown" in *"
+Applied it.") echo "PASS and the result has its own line" ;; *) echo "FAIL the result has its own line: $shown"; failed=1 ;; esac
 
 exit $failed

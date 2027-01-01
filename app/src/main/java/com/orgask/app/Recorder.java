@@ -6,7 +6,6 @@ import com.orgask.setup.CharterChange.Tests;
 import com.orgask.setup.CharterHistory;
 import com.orgask.setup.CharterHistory.Run;
 import com.orgask.setup.CharterHistoryText;
-import com.orgask.setup.OrgFile;
 import com.orgask.setup.OrgFileEditor;
 import com.orgask.setup.OrgFileReader;
 import java.io.IOException;
@@ -16,7 +15,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
 import java.time.OffsetDateTime;
 import java.util.Base64;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,8 +25,6 @@ import java.util.stream.Stream;
  * org file on the way in, and before the changed one on the way out.
  */
 final class Recorder {
-
-    private static final String NOT_UTF8 = "The history isn't in UTF-8, so changing it could damage it. Save it as UTF-8 first.";
 
     private final HistoryFile file;
     private final Run run;
@@ -44,7 +40,6 @@ final class Recorder {
      * @throws ReviewStopped            if the history can't be read
      */
     static Recorder read(List<String> about, InputStream input) throws IOException {
-        int bytes = Integer.parseInt(about.get(0));
         OffsetDateTime at;
         try {
             at = OffsetDateTime.parse(about.get(1));
@@ -52,8 +47,7 @@ final class Recorder {
             throw new IllegalArgumentException(e);
         }
         String who = new String(Base64.getDecoder().decode(about.get(2)), StandardCharsets.UTF_8).replaceAll("[\\s\\p{Cntrl}]+", " ").strip();
-        byte[] lines = input.readNBytes(bytes);
-        return new Recorder(new HistoryFile(ChartersCommand.text(lines, NOT_UTF8)), new Run(at, who.isEmpty() ? "unknown" : who));
+        return new Recorder(HistoryFile.read(about.get(0), input), new Run(at, who.isEmpty() ? "unknown" : who));
     }
 
     // ------------------------------------------------------------------ recording
@@ -67,6 +61,12 @@ final class Recorder {
     void reviewed(String yaml, Optional<Tests> review, PrintStream out) {
         CharterHistory now = file.history().withEdits(charters(yaml), run);
         file.with(review.map(now::withReview).orElse(now)).lines().lines().forEach(line -> out.println("History: " + line));
+    }
+
+    /** Prints the history with what was edited by hand, and nothing else. */
+    void edits(String yaml, PrintStream out) {
+        out.print(file.with(file.history().withEdits(charters(yaml), run)).lines());
+        out.flush();
     }
 
     private void print(CharterHistory history, String yaml, PrintStream out) {
@@ -131,13 +131,6 @@ final class Recorder {
     }
 
     private static Map<String, Charter> charters(String yaml) {
-        Map<String, Charter> charters = new LinkedHashMap<>();
-        collect(OrgFileReader.readUnfinished(yaml).top(), charters);
-        return charters;
-    }
-
-    private static void collect(OrgFile.Position position, Map<String, Charter> charters) {
-        charters.put(position.title(), position.charter());
-        position.reports().forEach(report -> collect(report, charters));
+        return OrgFileReader.readUnfinished(yaml).charters();
     }
 }

@@ -24,7 +24,8 @@
 - [x] A new org file from a pasted list of people ([ADR-0033](adr/0033-org-from-a-list.md)); try it: [guide](try-it/org-from-list.md)
 - [x] Where one question would go: `charters.sh org.yaml where "question"` (FR-B11); try it: [guide](try-it/charter-review.md)
 - [x] A history of all charter changes next to the org file, with reasons, test results and a way back ([ADR-0034](adr/0034-charter-history.md)); try it: [guide](try-it/charter-history.md)
-- [ ] The history in the database, and in the running org (#51)
+- [x] The history in the database: which change each charter came from, and which charters each routing decision was made with ([ADR-0035](adr/0035-charter-versions-in-the-database.md)); try it: [guide](try-it/charter-history.md#4-in-the-running-orgask)
+- [ ] Edits by hand are compared with the charters before them, and the running org points out a change that goes wrong (#51)
 - [ ] Spikes: Slack Bolt interactive approval (L1/L2 draft-and-approve)
 
 ## Phase 1: MVP (P0 requirements)

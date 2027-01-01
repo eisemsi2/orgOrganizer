@@ -8,6 +8,8 @@ import com.orgask.setup.CharterChange.Share;
 import com.orgask.setup.CharterChange.Tests;
 import com.orgask.setup.CharterHistory;
 import com.orgask.setup.OrgFileException;
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.DateTimeException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -52,6 +54,17 @@ final class HistoryFile {
         } catch (OrgFileException e) {
             throw unreadable(e.getMessage());
         }
+    }
+
+    /**
+     * Reads it where it comes before something else.
+     *
+     * @throws IllegalArgumentException if that isn't a number of bytes
+     * @throws ReviewStopped            if it can't be read
+     */
+    static HistoryFile read(String bytes, InputStream input) throws IOException {
+        return new HistoryFile(ChartersCommand.text(input.readNBytes(Integer.parseInt(bytes)),
+                "The history isn't in UTF-8, so changing it could damage it. Save it as UTF-8 first."));
     }
 
     private HistoryFile(List<String> lines, CharterHistory history) {

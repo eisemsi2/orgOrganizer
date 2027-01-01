@@ -81,6 +81,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.stream.IntStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -129,9 +130,9 @@ public final class CaseActivitiesImpl implements CaseActivities {
         RoutingInput prepared = transactions.inTenant(tenant, tx -> {
             Task task = task(tx, input.taskId());
             if (task.routed()) {
-                return new RoutingInput(task, null, Optional.empty());
+                return new RoutingInput(task, null, Map.of(), Optional.empty());
             }
-            return new RoutingInput(task, routingContext(tx, task, input), providers.routerProvider(tx));
+            return routingInput(tx, task, input);
         });
         if (prepared.context() == null) {
             return transactions.inTenant(tenant, tx -> storedRoute(tx, prepared.task()));
@@ -151,6 +152,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 ? context.leftOut(delegate.targets()) : Optional.empty();
         List<UUID> refused = prepared.context().candidates().stream()
                 .filter(candidate -> !context.candidates().contains(candidate)).map(GraphNode::id).toList();
+        // Of the charters that the router saw, not of the refused ones: this row is less guarded than the audit log (Q20).
+        Map<String, Integer> versions = context.charters().keySet().stream().collect(Collectors.toMap(UUID::toString, prepared.versions()::get));
 
         // 3. Store, unless a retry of this activity got there first.
         return transactions.inTenant(tenant, tx -> {
@@ -158,11 +161,11 @@ public final class CaseActivitiesImpl implements CaseActivities {
             if (task.routed()) {
                 return storedRoute(tx, task);
             }
-            return storeRoute(tx, tenant, task, input, routed, leftOut, refused);
+            return storeRoute(tx, tenant, task, input, routed, versions, leftOut, refused);
         });
     }
 
-    private RoutingContext routingContext(JdbcClient tx, Task task, TaskInput input) {
+    private RoutingInput routingInput(JdbcClient tx, Task task, TaskInput input) {
         GraphNode node = graph.node(tx, task.assigneeNode())
                 .orElseThrow(() -> new IllegalStateException("task node not found: " + task.assigneeNode()));
         Set<UUID> visited = new HashSet<>(input.path());
@@ -171,21 +174,24 @@ public final class CaseActivitiesImpl implements CaseActivities {
                 .filter(child -> !visited.contains(child.id()))
                 .toList();
         Map<UUID, String> charters = new HashMap<>();
-        graph.charterSummary(tx, node.id()).ifPresent(summary -> charters.put(node.id(), summary));
-        for (GraphNode candidate : candidates) {
-            graph.charterSummary(tx, candidate.id()).ifPresent(summary -> charters.put(candidate.id(), summary));
-        }
-        return new RoutingContext(task.question(), task.originalQuestion(), node, graph.binding(tx, node.id()),
+        Map<UUID, Integer> versions = new HashMap<>();
+        Stream.concat(Stream.of(node), candidates.stream()).forEach(one -> graph.charter(tx, one.id()).ifPresent(charter -> {
+            charters.put(one.id(), charter.summary());
+            versions.put(one.id(), charter.version());
+        }));
+        RoutingContext context = new RoutingContext(task.question(), task.originalQuestion(), node, graph.binding(tx, node.id()),
                 graph.currentHolder(tx, node.id()), candidates, input.depth(), input.limits().maxDepth(),
                 input.limits().maxFanOut(), task.asker(), charters);
+        return new RoutingInput(task, context, versions, providers.routerProvider(tx));
     }
 
     /**
+     * @param versions of the charters that the router saw, by node (ADR-0035)
      * @param leftOut what the asker is told about reports the fan-out limit left out, if it did
      * @param refused reports authorization didn't let this node ask; only the audit log says so (Q20)
      */
     private RouteResult storeRoute(JdbcClient tx, TenantId tenant, Task task, TaskInput input, Routed routed,
-            Optional<String> leftOut, List<UUID> refused) {
+            Map<String, Integer> versions, Optional<String> leftOut, List<UUID> refused) {
         RoutingDecision decision = routed.decision();
         long sla = 0;
         List<UUID> children = List.of();
@@ -242,12 +248,12 @@ public final class CaseActivitiesImpl implements CaseActivities {
                         update tasks
                         set routing_decision = coalesce(routing_decision, '{}') || jsonb_build_object('router', ?::text,
                                 'model', ?::text, 'action', ?::text,
-                                'reason', ?::text, 'sla_ms', ?::bigint, 'usage', jsonb_build_object(
+                                'reason', ?::text, 'sla_ms', ?::bigint, 'charters', ?::jsonb, 'usage', jsonb_build_object(
                                 'input_tokens', ?::bigint, 'output_tokens', ?::bigint, 'reasoning_tokens', ?::bigint)),
                             state = ?, updated_at = now()
                         where id = ?
                         """)
-                .params(routed.router(), routed.model().orElse(null), action, decision.reason(), sla,
+                .params(routed.router(), routed.model().orElse(null), action, decision.reason(), sla, Json.value(versions),
                         routed.usage().inputTokens(), routed.usage().outputTokens(), routed.usage().reasoningTokens(),
                         state, task.id())
                 .update();
@@ -1575,7 +1581,8 @@ public final class CaseActivitiesImpl implements CaseActivities {
         }
     }
 
-    private record RoutingInput(Task task, RoutingContext context, Optional<ProviderConfig> routerProvider) {}
+    /** @param versions of the charters in the context, by node */
+    private record RoutingInput(Task task, RoutingContext context, Map<UUID, Integer> versions, Optional<ProviderConfig> routerProvider) {}
 
     private static final String TASK_QUERY = """
             select t.id, t.case_id, t.graph_id, t.assignee_node_id, t.question, c.question as original_question,

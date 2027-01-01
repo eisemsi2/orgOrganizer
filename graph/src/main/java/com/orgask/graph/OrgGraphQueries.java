@@ -78,12 +78,17 @@ public final class OrgGraphQueries {
                 .orElseGet(NodeBinding::human);
     }
 
+    /** The node's latest charter version. */
+    public Optional<CharterVersion> charter(JdbcClient tx, UUID nodeId) {
+        return tx.sql("select version, summary from charter_versions where node_id = ? order by version desc limit 1")
+                .param(nodeId)
+                .query((rs, row) -> new CharterVersion(rs.getInt("version"), rs.getString("summary")))
+                .optional();
+    }
+
     /** Summary of the node's latest charter version. */
     public Optional<String> charterSummary(JdbcClient tx, UUID nodeId) {
-        return tx.sql("select summary from charter_versions where node_id = ? order by version desc limit 1")
-                .param(nodeId)
-                .query(String.class)
-                .optional();
+        return charter(tx, nodeId).map(CharterVersion::summary);
     }
 
     private static GraphNode mapNode(ResultSet rs, int row) throws SQLException {

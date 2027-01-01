@@ -16,7 +16,13 @@ db/
 │   ├── V11__hybrid_drafts.sql              # a request's draft belongs to its own task (ADR-0023)
 │   ├── V12__response_gaps.sql              # responses.gaps: what an answer doesn't cover (ADR-0024)
 │   ├── V13__agent_tools.sql                # agent tools over MCP: grants, tool calls, tool-data holds (ADR-0025)
-│   └── V14__tool_review_sources_and_summaries.sql  # the scope each call ran under; suggested safe summaries (ADR-0025 §8)
+│   ├── V14__tool_review_sources_and_summaries.sql  # the scope each call ran under; suggested safe summaries (ADR-0025 §8)
+│   ├── V15__active_node_has_active_parent.sql  # an active node's parent is active (I7)
+│   ├── V16__case_status_unanswered.sql     # a case nobody could answer isn't a system error
+│   ├── V17__binding_reasoning_effort.sql   # how long a node's agent thinks (ADR-0019)
+│   ├── V18__claims_answer_the_question.sql # true, but about something else: shown below the answer
+│   ├── V19__gap_not_asked.sql              # a gap for a part of the question that nobody was asked (ADR-0024 §3a)
+│   └── V20__charter_changes.sql            # the change each charter version came from; versions never change (ADR-0035)
 └── tests/
     ├── 00_helpers.sql               # test schema: assertions, deterministic ids, fixture
     ├── 10_tenancy_and_rls.sql
@@ -28,6 +34,7 @@ db/
     ├── 70_hybrid_drafts.sql         # a request's draft (to approve, notes, review) is a response of its own task
     ├── 80_partial_answers.sql       # gaps are well-formed and agree with the kind (answer: none; partial: some)
     ├── 90_agent_tools.sql           # token references, node tool grants, tool calls, per-claim decisions, withheld gaps
+    ├── 95_charter_versions.sql      # versions and changes never change, and stay in their own graph
     └── mapping/                     # Postgres state -> SpiceDB relationships, compared with authz/validations
 ```
 
@@ -53,6 +60,8 @@ erDiagram
     nodes ||--o{ node_assignments : "holder / delegate"
     nodes ||--o{ consult_links : consultable_by
     nodes ||--o{ charter_versions : versions
+    graphs ||--o{ charter_changes : "changed by"
+    charter_changes |o--o{ charter_versions : made
     nodes ||--o| node_bindings : binding
     nodes ||--o{ node_tools : tools
     mcp_servers ||--o{ node_tools : provides
@@ -71,7 +80,7 @@ erDiagram
     responses ||--o{ holds : "draft / final"
 ```
 
-Tables: `tenants`, `users`, `chat_identities`, `graphs`, `graph_shares`, `nodes`, `node_assignments`, `consult_links`, `charter_versions`, `llm_providers`, `mcp_servers`, `user_credentials`, `node_bindings`, `node_tools`, `projects`, `project_nodes`, `cases`, `case_shares`, `tasks`, `responses`, `response_shares`, `claims`, `declassifications`, `hitl_requests`, `hold_policies`, `holds`, `hold_claim_decisions`, `tool_calls`, `claim_evidence`, `audit_events`, `authz_outbox`. View: `authz_relationships`.
+Tables: `tenants`, `users`, `chat_identities`, `graphs`, `graph_shares`, `nodes`, `node_assignments`, `consult_links`, `charter_versions`, `charter_changes`, `llm_providers`, `mcp_servers`, `user_credentials`, `node_bindings`, `node_tools`, `projects`, `project_nodes`, `cases`, `case_shares`, `tasks`, `responses`, `response_shares`, `claims`, `declassifications`, `hitl_requests`, `hold_policies`, `holds`, `hold_claim_decisions`, `tool_calls`, `claim_evidence`, `audit_events`, `authz_outbox`. View: `authz_relationships`.
 
 ## 2. Conventions
 
@@ -107,6 +116,18 @@ Most guarantees are **structural**: the database refuses invalid states regardle
 | One holder at a time, with history | `EXCLUDE USING gist (node_id WITH =, tstzrange(starts_at, ends_at) WITH &&)` |
 | Delegation always expires; never inside private graphs | CHECK + trigger |
 | Private graph anchored at a canonical node the owner holds | `graphs_check_private` trigger; owner/anchor/kind immutable |
+
+### Charter versions (ADR-0035)
+| Rule | Mechanism |
+|---|---|
+| A stored version never changes, except its search index (`embedding`, `embedding_model`) | `charter_versions_immutable` trigger |
+| A version is deleted only together with its node, when a private graph is purged | The same trigger, and `charter_versions_no_truncate` |
+| A change never changes. Its author's name can be emptied, because a person can ask for that, and a run that goes on adds reasons | `charter_changes_immutable` trigger |
+| A version comes from a change of its own graph (FR-D2) | `charter_versions_same_graph` trigger |
+| The same change is stored once; a history that was started anew has another change 1 | `unique (graph_id, number, made_at)` |
+
+`tasks.routing_decision -> 'charters'` holds the version of each charter that the router saw, by node id. A report that authorization
+refused isn't there, only in the audit log.
 
 ### Scope: content can't cross graphs
 A case belongs to one graph. Every task, response and claim carries the same `graph_id`, enforced by composite FKs:
@@ -225,5 +246,5 @@ sequenceDiagram
 - **Feedback** (thumbs up/down, corrections) and **shadow-mode agreement metrics**.
 - **Policies** table (limits, SLAs, label rules with tenant → subtree → node inheritance).
 - **Audit log partitioning** (monthly) and a retention path that doesn't violate append-only, e.g. dropping whole old partitions.
-- **GDPR erasure** procedure (anonymize users, purge their private data).
+- **GDPR erasure** procedure (anonymize users, purge their private data; what a stored charter says about a person is Q21 in the [open questions](../docs/open-questions.md)).
 - Charter JSON Schema (validated in the app; stored in `charter_versions.spec`).
