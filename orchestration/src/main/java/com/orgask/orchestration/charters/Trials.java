@@ -1,11 +1,11 @@
 package com.orgask.orchestration.charters;
 
 import com.orgask.core.Charter;
+import com.orgask.orchestration.charters.BeforeAfter.Case;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,9 +18,6 @@ import java.util.stream.IntStream;
 final class Trials {
 
     static final int TOPIC_QUESTIONS = 6;
-    /** What looks lost is asked this much more often before it counts. */
-    static final int AGAIN = 5;
-
     private static final int RUNS = CharterReview.RUNS;
 
     private final Chart chart;
@@ -38,30 +35,24 @@ final class Trials {
     }
 
     /**
-     * One question before and after a change.
-     *
-     * @param topic   the topic of the change if the question was written for it
-     * @param answers whether the owner's charter has the answer, asked again and again: before and after
+     * @param suggestions several at once if they're tested together
+     * @param moved       questions that go along with a topic, so they don't count
      */
-    private record Case(Asked before, Asked after, boolean topic, List<Boolean> answersBefore, List<Boolean> answersAfter) {
+    private record Trial(List<Suggestion> suggestions, BeforeAfter.Test test, List<String> moved) {
 
-        Case(Asked before, boolean topic) {
-            this(before, new Asked(before.question(), before.owner()), topic, new ArrayList<>(), new ArrayList<>());
+        List<Case> cases() {
+            return test.cases();
         }
     }
 
-    /**
-     * Several suggestions at once if they're tested together.
-     *
-     * @param allWritten whether the model wrote every kind of question for it
-     */
-    private record Trial(List<Suggestion> suggestions, Chart after, List<Case> cases, List<String> moved, boolean allWritten) {
+    private Trial trial(List<Suggestion> suggestions, Chart after, List<Case> cases, boolean allWritten) {
+        Set<String> changed = new HashSet<>();
+        suggestions.forEach(suggestion -> changed.addAll(suggestion.titles()));
+        return new Trial(suggestions, new BeforeAfter.Test(chart, after, changed, cases, allWritten), new ArrayList<>());
+    }
 
-        Set<String> titles() {
-            Set<String> titles = new HashSet<>();
-            suggestions.forEach(suggestion -> titles.addAll(suggestion.titles()));
-            return titles;
-        }
+    private static Case asked(Asked before, boolean topic) {
+        return new Case(before, new Asked(before.question(), before.owner()), topic);
     }
 
     /** @param asked the review's questions, with where they went, or without if that was in another process */
@@ -137,11 +128,11 @@ final class Trials {
             Set<String> taken = new HashSet<>(seen);
             List<Case> cases = new ArrayList<>();
             int number = i;
-            Trial trial = new Trial(List.of(suggestions.get(i)), afters.get(i), cases, new ArrayList<>(), IntStream.range(0, wanted.size())
+            Trial trial = trial(List.of(suggestions.get(i)), afters.get(i), cases, IntStream.range(0, wanted.size())
                     .allMatch(j -> wanted.get(j).trial() != number || written.get(j).isPresent()));
             for (Asked other : others) {
-                if (other.runs().stream().anyMatch(trip -> chart.read(trip, trial.titles()))) {
-                    cases.add(new Case(other, false));
+                if (other.runs().stream().anyMatch(trip -> chart.read(trip, trial.test().changed()))) {
+                    cases.add(asked(other, false));
                 }
                 taken.add(other.question());
             }
@@ -151,7 +142,7 @@ final class Trials {
                         if (taken.add(question)) {
                             Asked before = new Asked(question, wanted.get(j).owner());
                             fresh.add(before);
-                            cases.add(new Case(before, wanted.get(j).topic()));
+                            cases.add(asked(before, wanted.get(j).topic()));
                         }
                     }
                 }
@@ -173,94 +164,7 @@ final class Trials {
     // ------------------------------------------------------------------ before and after
 
     private List<Comparison> run(List<Trial> trials) {
-        Map<Chart, List<Asked>> after = new IdentityHashMap<>();
-        trials.forEach(trial -> after.put(trial.after(), trial.cases().stream().map(Case::after).toList()));
-        work.follow(after, 0, RUNS);
-        trials.forEach(trial -> trial.cases().removeIf(one -> one.before().byRun().headMap(RUNS).size() < RUNS
-                || one.after().byRun().size() < RUNS));   // at the limit: half a comparison says nothing
-        checkAnswers(trials, RUNS, true);
-        moveAlong(trials);
-
-        Map<Chart, List<Asked>> again = new IdentityHashMap<>();
-        trials.forEach(trial -> again.put(trial.after(), trial.cases().stream()
-                .filter(one -> Comparison.looksLost(score(trial, one).right())).map(Case::after).toList()));
-        work.follow(again, RUNS, RUNS + AGAIN);
-        checkAnswers(trials, AGAIN, false);
-
-        return trials.stream().map(trial -> {
-            Map<Score, Case> cases = new IdentityHashMap<>();
-            List<Score> scores = new ArrayList<>();
-            for (Case one : trial.cases()) {
-                Score score = score(trial, one);
-                cases.put(score, one);
-                scores.add(score);
-            }
-            Comparison comparison = Comparison.of(scores, score -> !lost(cases.get(score)), score -> !gone(cases.get(score)));
-            return trial.allWritten() && !work.atLimit() && trial.cases().stream().noneMatch(one -> openQuestion(trial, one))
-                    ? comparison : comparison.unfinished();
-        }).toList();
-    }
-
-    /** Only if it really was asked again, and never arrived. */
-    private boolean lost(Case one) {
-        return askedAgain(one) && one.after().timesReached(chart) == 0;
-    }
-
-    private static boolean gone(Case one) {
-        return one.answersAfter().size() == RUNS + AGAIN && !one.answersAfter().contains(true);
-    }
-
-    private static boolean askedAgain(Case one) {
-        return one.after().byRun().size() == RUNS + AGAIN;
-    }
-
-    /** It looks lost, but some of the answers that would show it are missing. */
-    private boolean openQuestion(Trial trial, Case one) {
-        Score score = score(trial, one);
-        return Comparison.looksLost(score.right()) && !askedAgain(one) && one.after().timesReached(chart) == 0
-                || score.answered().filter(Comparison::looksLost).isPresent() && one.answersAfter().size() < RUNS + AGAIN
-                        && !one.answersAfter().contains(true);
-    }
-
-    private Score score(Trial trial, Case one) {
-        Optional<Score.Pair> answered = one.answersBefore().size() < RUNS || one.answersAfter().size() < RUNS ? Optional.empty()
-                : Optional.of(new Score.Pair(share(one.answersBefore()), share(one.answersAfter())));
-        return new Score(one.before().question(), one.before().owner().title(), one.topic(),
-                new Score.Pair(share(one.before(), Asked::reached), share(one.after(), Asked::reached)),
-                new Score.Pair(share(one.before(), Asked::onlyIt), share(one.after(), Asked::onlyIt)), answered);
-    }
-
-    private double share(Asked asked, CharterReview.Check check) {
-        return asked.byRun().headMap(RUNS).values().stream().filter(trip -> check.holds(asked, chart, trip)).count() / (double) RUNS;
-    }
-
-    private static double share(List<Boolean> answers) {
-        return answers.stream().limit(RUNS).filter(yes -> yes).count() / (double) RUNS;
-    }
-
-    /** Routing can be right by the title alone while an agent's charter has nothing left to answer with (#46). */
-    private void checkAnswers(List<Trial> trials, int times, boolean first) {
-        record Check(Case one, Position owner, List<Boolean> answers) {}
-        List<Check> checks = new ArrayList<>();
-        for (Trial trial : trials) {
-            for (Case one : trial.cases()) {
-                Position before = one.before().owner();
-                if (before.answersFromCharter() && trial.titles().contains(before.title())
-                        && (first || score(trial, one).answered().filter(Comparison::looksLost).isPresent())) {
-                    for (int i = 0; i < times; i++) {
-                        checks.add(new Check(one, trial.after().position(before.title()), one.answersAfter()));
-                        if (first) {
-                            checks.add(new Check(one, before, one.answersBefore()));
-                        }
-                    }
-                }
-            }
-        }
-        List<Optional<Boolean>> answers = work.all(checks, check -> work.attempt("Whether some agents' charters still have the answer",
-                () -> work.reviewer.hasAnswer(check.one().before().question(), check.owner())));
-        for (int i = 0; i < checks.size(); i++) {
-            answers.get(i).ifPresent(checks.get(i).answers()::add);
-        }
+        return new BeforeAfter(work).run(trials.stream().map(Trial::test).toList(), () -> moveAlong(trials));
     }
 
     /**
@@ -272,8 +176,7 @@ final class Trials {
         List<Moved> candidates = new ArrayList<>();
         for (Trial trial : trials) {
             for (Case one : trial.cases()) {
-                Score score = score(trial, one);
-                if (!one.topic() && (score.right().after() < score.right().before() || score.only().after() < score.only().before())) {
+                if (!one.topic() && one.declined(chart)) {
                     List<Suggestion> to = trial.suggestions().stream().filter(suggestion ->
                             !suggestion.owner().equals(one.before().owner().title()) && one.after().runs().stream()
                                     .anyMatch(trip -> trip.ends().stream().anyMatch(end -> chart.inBranch(end, suggestion.owner())))).toList();
@@ -305,11 +208,10 @@ final class Trials {
         Map<String, Case> cases = new LinkedHashMap<>();
         List<Trial> parts = offered.stream().filter(trial -> fitting.containsAll(trial.suggestions())).toList();
         for (Trial trial : parts) {
-            trial.cases().forEach(one -> cases.merge(one.before().question(), new Case(one.before(), one.topic()),
+            trial.cases().forEach(one -> cases.merge(one.before().question(), asked(one.before(), one.topic()),
                     (known, other) -> known.topic() ? known : other));
         }
-        Trial all = new Trial(fitting, after(fitting), new ArrayList<>(cases.values()), new ArrayList<>(),
-                parts.stream().allMatch(Trial::allWritten));
+        Trial all = trial(fitting, after(fitting), new ArrayList<>(cases.values()), parts.stream().allMatch(part -> part.test().allWritten()));
         return Optional.of(new Suggestions.Together(fitting, run(List.of(all)).getFirst()));
     }
 
@@ -318,7 +220,7 @@ final class Trials {
     }
 
     private List<Suggestions.Change> changes(Trial trial) {
-        return chart.all().stream().filter(position -> trial.titles().contains(position.title())).map(position ->
-                new Suggestions.Change(position.title(), position.charter(), trial.after().position(position.title()).charter())).toList();
+        return chart.all().stream().filter(position -> trial.test().changed().contains(position.title())).map(position ->
+                new Suggestions.Change(position.title(), position.charter(), trial.test().after().position(position.title()).charter())).toList();
     }
 }
