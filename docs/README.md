@@ -53,4 +53,4 @@ Decisions are recorded as ADRs in [adr/](adr/) using [the template](adr/0000-tem
 | [0032](adr/0032-who-answers.md) | When two positions get the same question, a person decides who answers | Accepted |
 | [0033](adr/0033-org-from-a-list.md) | A pasted list becomes the org file | Accepted |
 | [0034](adr/0034-charter-history.md) | A history file next to the org file | Accepted |
-| [0035](adr/0035-charter-versions-in-the-database.md) | Every loaded charter knows its change, and every decision its charters | Proposed |
+| [0035](adr/0035-charter-versions-in-the-database.md) | Every loaded charter knows its change, and every decision its charters | Accepted |

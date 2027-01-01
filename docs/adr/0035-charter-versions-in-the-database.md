@@ -1,6 +1,6 @@
 # ADR-0035: Every loaded charter knows its change, and every decision its charters
 
-- **Status:** Proposed. Part of #51, whose list the user decided on 2026-12-28: applying the org file takes change number, author and reason into the
+- **Status:** Accepted (2027-01-01). Part of #51, whose list the user decided on 2026-12-28: applying the org file takes change number, author and reason into the
   database, a stored version can't be changed, and every routing decision records which versions the router saw.
 - **Date:** 2026-12-30
 
