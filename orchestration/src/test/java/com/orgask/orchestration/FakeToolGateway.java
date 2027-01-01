@@ -27,6 +27,7 @@ public final class FakeToolGateway implements ToolGateway {
     private final Set<String> unreachable = new java.util.HashSet<>();
     private final Set<String> broken = new java.util.HashSet<>();
     private final List<Call> calls = new CopyOnWriteArrayList<>();
+    private final List<ToolServer> servers = new CopyOnWriteArrayList<>();
     private final AtomicInteger open = new AtomicInteger();
     private final AtomicInteger opened = new AtomicInteger();
 
@@ -53,6 +54,7 @@ public final class FakeToolGateway implements ToolGateway {
         if (unreachable.contains(server.name())) {
             throw new ToolGatewayException(ToolGatewayException.Kind.UNAVAILABLE, "unreachable");
         }
+        servers.add(server);
         opened.incrementAndGet();
         open.incrementAndGet();
         return new ToolSession() {
@@ -85,6 +87,11 @@ public final class FakeToolGateway implements ToolGateway {
     /** Sessions opened and not yet closed. */
     public int openSessions() {
         return open.get();
+    }
+
+    /** The servers as they were opened, one per session. */
+    public List<ToolServer> serversOpened() {
+        return List.copyOf(servers);
     }
 
     public int sessionsOpened() {

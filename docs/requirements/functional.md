@@ -106,4 +106,4 @@ Priority: **P0** = MVP, **P1** = v1, **P2** = later. IDs are stable; don't renum
 | FR-H3 | Policy editor with tenant → subtree → node inheritance. | P1 |
 | FR-H4 | Retention settings and right-to-erasure workflow. *First part:* `org.sh erase` empties what old charters say ([ADR-0036](../adr/0036-erasing-what-a-charter-says.md)); answers that were given are open (Q22). | P1 |
 | FR-H5 | Guided setup for per-installation Slack app and Teams bot registration (self-hosted). | P0 (Slack) / P1 (Teams) |
-| FR-H6 | **Setup check:** one command says in plain words what an installation is missing, and how to fix it: servers, model, Slack, people who can't be reached, unsafe settings ([ADR-0038](../adr/0038-setup-check.md)). | P0 |
+| FR-H6 | **Setup check:** one command says in plain words what an installation is missing, and how to fix it: servers, model, Slack, people who can't be reached, tools that an agent doesn't get, unsafe settings ([ADR-0038](../adr/0038-setup-check.md)). | P0 |

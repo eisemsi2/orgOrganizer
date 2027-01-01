@@ -239,6 +239,19 @@ in for several statements.
    You'll see the registration, the reference bound (no value), the grant, and for each decision how many
    statements were approved, rewritten and withheld (never the statements).
 
+8. **A tool that stops working.** When GitHub refuses a token, the bot just answers from its charter, and nobody is told why. The setup check
+   says so. Build the jar once with `./gradlew :app:bootJar`. Then, in the terminal with your settings and the token:
+
+   ```bash
+   export ORGASK_JAR=app/build/libs/app.jar ORGASK_DB_URL=jdbc:postgresql://localhost:5432/orgask
+   ./deploy/check.sh | grep -A1 Tools                                    # GitHub has every tool that 1 position may use
+   ORGASK_TOOL_GITHUB_TOKEN=wrong ./deploy/check.sh | grep -A1 Tools     # Backend on-call bot can't use GitHub: it refuses Priya's token …
+   ```
+
+   Now switch on a tool that doesn't exist: repeat step 3 with `"list_isues"` in `allowedTools`. *Prediction:* the check names the tool, and
+   the others still work. Add `"search_code"`: GitHub has it, but it takes no `owner` and `repo`, so OrgAsk can't keep it to your repository and
+   the bot never gets it. The check says that as well. Repeat step 3 as it was.
+
 ## Clean up
 
 ```bash

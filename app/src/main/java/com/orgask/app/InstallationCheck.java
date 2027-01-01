@@ -76,6 +76,11 @@ final class InstallationCheck {
         if (!slack.off()) {
             carefully(PEOPLE, () -> slack.people(transactions, missing));
         }
+        if (ready[0]) {
+            companies.forEach(company -> carefully(ToolCheck.TOOLS, () -> new ToolCheck(transactions, outside, tell).run(company, companies.size() > 1)));
+        } else {
+            tell.accept(Finding.unknown(ToolCheck.TOOLS, missing));
+        }
         carefully("Safety", this::safety);
     }
 

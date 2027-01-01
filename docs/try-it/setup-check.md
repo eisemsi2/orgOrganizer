@@ -90,6 +90,7 @@ docker compose down -v          # deletes this installation with everything in i
 
 ## What it doesn't tell you
 
-- **The tools of agents:** whether a tool server accepts the token of the position's holder isn't checked yet.
+- **What a tool's token may read:** if an agent has tools, the check connects to their servers and compares the names, but it reads nothing. A token
+  that GitHub accepts may still not reach the one repository. The [tools guide](agent-tools.md#experiments) has an experiment for it.
 - **Next week:** it finds what's wrong now. Nothing reports a key that stops working later.
 - **In a big company it takes a while:** Slack answers about 50 address questions a minute.

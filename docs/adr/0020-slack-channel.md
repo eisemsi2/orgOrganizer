@@ -75,7 +75,7 @@ can't type replies that would go nowhere.
   the tenant, case-insensitively. Otherwise the reply is "you are not set up in OrgAsk", and nothing is stored.
 - Every request checks that the linked user is still active. A deactivated user's link stops working without being
   deleted.
-- *Amendment 2027-01-01 (#86, Proposed): a link moves on when its owner has left OrgAsk.* Somebody can get a new address in the org
+- *Amendment (#86, accepted 2027-01-01): a link moves on when its owner has left OrgAsk.* Somebody can get a new address in the org
   file as if they were a new person. Their Slack account was still linked to the old entry, so the new one got no messages, and nobody
   was told. Now a link whose owner is **deactivated** no longer counts: if the account passes the check above for an active user, it is
   linked to that one, and the audit log says so (`chat_identity.moved`). The trust is the same as at the first link: Slack vouches for

@@ -17,13 +17,24 @@ import com.orgask.llm.LlmException;
 import com.orgask.llm.LlmRequest;
 import com.orgask.llm.LlmResult;
 import com.orgask.llm.TokenUsage;
+import com.orgask.orchestration.agents.ToolCallResult;
+import com.orgask.orchestration.agents.ToolCredential;
+import com.orgask.orchestration.agents.ToolGateway;
+import com.orgask.orchestration.agents.ToolGatewayException;
+import com.orgask.orchestration.agents.ToolServer;
+import com.orgask.orchestration.agents.ToolSession;
+import com.orgask.orchestration.agents.ToolSpec;
 import com.orgask.orchestration.workflow.WorkflowServer;
 import com.orgask.persistence.TenantTransactions;
 import com.orgask.setup.OrgSetup;
 import com.orgask.testsupport.TestInfrastructure;
+import com.orgask.tools.mcp.McpToolGateway;
+import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.lang.reflect.Proxy;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -35,6 +46,9 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** The setup check (ADR-0038) with a real database and SpiceDB. Temporal, the model and Slack are stand-ins. */
@@ -140,8 +154,9 @@ class CheckCommandIT {
         assertThat(lines()).contains("WRONG  Database     can't be reached at localhost:1",
                 "ok     Slack        the workspace Acme, and both tokens may do what they have to",
                 "?      Your org     can't be checked without the database", "?      Model        can't be checked without the database",
-                "?      People       can't be checked without the database");
-        assertThat(printed).endsWith("\n1 thing is wrong, and 3 couldn't be checked.\n");
+                "?      People       can't be checked without the database",
+                "?      Tools        can't be checked without the database");
+        assertThat(printed).endsWith("\n1 thing is wrong, and 4 couldn't be checked.\n");
     }
 
     @Test
@@ -565,6 +580,303 @@ class CheckCommandIT {
         assertThat(line("People")).isEqualTo("?      People       Slack stopped answering (slack users.lookupByEmail: ratelimited). Try again in a few minutes");
     }
 
+    // ------------------------------------------------------------------ the tools of agents
+
+    /** Zoë holds Support, whose agent answers, and Max holds Kitchen, where the agent only drafts. */
+    private static final String WITH_AGENTS = ACME.replace("answered by: agent", "held by: zoe\n      answered by: agent")
+            .replace("held by: max\n", "held by: max\n      answered by: agent and person\n")
+            .replace("  held by: zoe\n  answers: strategy", "  held by: zoe\n  answered by: agent\n  answers: strategy");
+
+    @Test
+    void toolsThatWorkAreOneLine() {
+        givenTools();
+        allow("Support", "GitHub", "zoe", "list_issues");
+        assertThat(check()).as(printed).isZero();
+        assertThat(line("Tools")).isEqualTo("ok     Tools        GitHub has every tool that 1 position may use");
+
+        allow("Kitchen", "GitHub", "max", "list_issues");
+        allow("Kitchen", "Jira", "max", "find");
+        check();
+        assertThat(line("Tools")).isEqualTo("ok     Tools        GitHub and Jira have every tool that 2 positions may use");
+        assertThat(connected).as("each with the holder's own token, and as often as needed").containsExactlyInAnyOrder("GitHub zoe-secret", "GitHub max-secret", "Jira max-secret");
+        assertThat(open).as("sessions left open").isZero();
+    }
+
+    @Test
+    void whatAServerRefusesIsSaidOnceForAllPositions() {
+        givenTools();
+        allow("Support", "GitHub", "zoe", "list_issues");
+        allow("CEO", "GitHub", "zoe", "list_issues");
+        allow("Kitchen", "Jira", "max", "find");
+        serverFails.put("GitHub", new ToolGatewayException(ToolGatewayException.Kind.AUTH, "tool server GitHub failed while connecting: AUTH"));
+
+        assertThat(check()).isEqualTo(1);
+
+        assertThat(tools()).containsExactly("WRONG  Tools        CEO and Support can't use GitHub: it refuses Zoë's token in ORGASK_TOOL_ZOE");
+        assertThat(printed).contains("To fix it: get a new one from Zoë, put it into .env, then run docker compose up -d");
+        assertThat(connected).containsExactlyInAnyOrder("GitHub zoe-secret", "Jira max-secret");
+
+        for (RuntimeException broken : List.of(new ToolGatewayException(ToolGatewayException.Kind.UNAVAILABLE, "x"), new ToolGatewayException(ToolGatewayException.Kind.PROTOCOL, "x"),
+                new IllegalStateException("zoe-secret"))) {
+            serverFails.put("GitHub", broken);
+            assertThat(check()).isEqualTo(1);
+            assertThat(tools()).containsExactly("WRONG  Tools        CEO and Support can't use GitHub: nothing at github.test answers like a tool server");
+            assertThat(printed).doesNotContain("secret", "own container");
+        }
+        jdbcIn("Acme", "update mcp_servers set endpoint = 'http://localhost:9000/mcp' where name = 'GitHub'");
+        check();
+        assertThat(tools()).containsExactly("WRONG  Tools        CEO and Support can't use GitHub: nothing at localhost:9000 answers like a tool server");
+        assertThat(printed).contains("In Docker, localhost is OrgAsk's own container");
+    }
+
+    @Test
+    void aTokenThatIsNotThere() {
+        givenTools();
+        allow("Support", "GitHub", "zoe", "list_issues");
+
+        environment.remove("ORGASK_TOOL_ZOE");
+        assertThat(check()).isEqualTo(1);
+        assertThat(tools()).containsExactly("WRONG  Tools        Support can't use GitHub: Zoë's token is missing, ORGASK_TOOL_ZOE isn't set");
+        environment.put("ORGASK_TOOL_ZOE", "zoe-secret");
+
+        jdbcIn("Acme", "update user_credentials set expires_at = now() - interval '1 minute'");
+        assertThat(check()).isEqualTo(1);
+        assertThat(tools()).containsExactly("WRONG  Tools        Support can't use GitHub: Zoë's token has expired");
+
+        jdbcIn("Acme", "update user_credentials set expires_at = now() + interval '1 day'");
+        assertThat(check()).as("not yet").isZero();
+
+        for (String other : List.of("env:MODEL_API_KEY", "ghp-secret")) {   // a reference that OrgAsk never reads, because it isn't meant for tools
+            jdbcIn("Acme", "update user_credentials set secret_ref = '" + other + "' where user_id = (select id from users where email = 'zoe@acme.test')");
+            connected.clear();
+            assertThat(check()).isEqualTo(1);
+            assertThat(tools()).containsExactly("WRONG  Tools        Support can't use GitHub: the name of Zoë's token has to begin with ORGASK_TOOL_");
+            assertThat(printed).doesNotContain("secret");
+            assertThat(connected).isEmpty();
+        }
+
+        jdbcIn("Acme", "delete from user_credentials");
+        assertThat(check()).isEqualTo(1);
+        assertThat(tools()).containsExactly("WRONG  Tools        Support can't use GitHub: OrgAsk has no token of Zoë");
+    }
+
+    /** That's the rule and not a mistake, so the check passes. */
+    @Test
+    void toolsStopWhenTheHolderChanges() {
+        givenTools();
+        allow("Support", "GitHub", "max", "list_issues");
+        allow("Kitchen", "Jira", "max", "find");
+
+        assertThat(check()).isZero();
+        assertThat(tools()).containsExactly("note   Tools        Support can't use GitHub any more: Max allowed it, but isn't the holder now",
+                "ok     Tools        Jira has every tool that 1 position may use");
+        assertThat(printed).contains("To change it: whoever holds it now allows it again, with a token of their own");
+        assertThat(connected).containsExactly("Jira max-secret");
+
+        jdbcIn("Acme", "delete from node_assignments");   // nobody holds them
+        check();
+        assertThat(tools()).as("nobody holds them").hasSize(2).allMatch(line -> line.startsWith("note "));
+    }
+
+    @Test
+    void aToolThatTheAgentNeverGets() {
+        givenTools();
+        allow("Support", "GitHub", "zoe", "list_issues,get_fil,search_code");
+        jdbcIn("Acme", "update node_tools set allowed_scopes = '[{\"owner\": \"acme\", \"repo\": \"web\"}]'");
+
+        assertThat(check()).isEqualTo(1);
+
+        assertThat(tools()).containsExactly("WRONG  Tools        Support can't use get_fil: it isn't among GitHub's tools",
+                "WRONG  Tools        Support can't use search_code: OrgAsk can't limit it to owner and repo");
+    }
+
+    @Test
+    void aServerThatIsStoredInAWayNobodyCanUse() {
+        givenTools();
+        allow("Support", "GitHub", "zoe", "list_issues");
+        for (String change : List.of("transport = 'stdio'", "transport = 'streamable_http', auth_kind = 'none'", "auth_kind = 'user_token', endpoint = 'http://github.test/mcp?key=secret'",
+                "endpoint = 'not a url secret'")) {
+            jdbcIn("Acme", "update mcp_servers set " + change + " where name = 'GitHub'");
+            connected.clear();
+
+            assertThat(check()).as(change).isEqualTo(1);
+
+            assertThat(tools()).containsExactly("WRONG  Tools        Support can't use GitHub: it's registered in a way that OrgAsk can't use");
+            assertThat(printed).doesNotContain("secret");
+            assertThat(connected).isEmpty();
+        }
+    }
+
+    /** Whoever runs the check may not know that there is a private graph (FR-D2). A person's position needs no tools. */
+    @Test
+    void onlyAgentsOfTodayAndOfEverybodyAreAsked() {
+        givenTools();
+        for (String position : List.of("Support", "Kitchen", "CEO")) {
+            allow(position, "GitHub", position.equals("Kitchen") ? "max" : "zoe", "list_issues");
+        }
+        jdbcIn("Acme", "update nodes set status = 'archived', archived_at = now() where title = 'Support'");
+        jdbcIn("Acme", """
+                with secret as (insert into graphs (id, tenant_id, kind, name, owner_user_id, anchor_node_id)
+                    select gen_random_uuid(), n.tenant_id, 'private', 'Secret', u.id, n.id from nodes n join users u on u.display_name = 'Zoë' where n.title = 'CEO' returning id, tenant_id)
+                insert into nodes (id, tenant_id, graph_id, title) select gen_random_uuid(), tenant_id, id, 'Secret plans' from secret""");
+        jdbcIn("Acme", """
+                insert into node_bindings (node_id, tenant_id, kind, llm_provider_id, model, autonomy_level)
+                select n.id, n.tenant_id, b.kind, b.llm_provider_id, b.model, b.autonomy_level from nodes n, node_bindings b join nodes s on s.id = b.node_id
+                where n.title = 'Secret plans' and s.title = 'Support'""");
+        jdbcIn("Acme", "insert into node_assignments (id, tenant_id, node_id, user_id, kind, starts_at) select gen_random_uuid(), n.tenant_id, n.id, u.id, 'holder', now() from nodes n, users u where n.title = 'Secret plans' and u.display_name = 'Zoë'");
+        allow("Secret plans", "GitHub", "zoe", "list_issues");
+        jdbcIn("Acme", "update node_bindings set kind = 'human', autonomy_level = 0 where node_id = (select id from nodes where title = 'CEO')");
+        jdbcIn("Acme", "delete from node_tools where node_id = (select id from nodes where title = 'Kitchen')");
+
+        check();
+
+        assertThat(tools()).isEmpty();
+        assertThat(printed).doesNotContain("Secret");
+        assertThat(connected).isEmpty();
+    }
+
+    @Test
+    void withSeveralCompaniesEveryLineSaysWhose() {
+        givenTools();
+        load(WITH_AGENTS.replace("Acme", "Bakery"));
+        allow("Kitchen", "Jira", "max", "find");
+        allow("Support", "GitHub", "zoe", "list_issues");
+        check();
+        assertThat(tools()).containsExactly("ok     Tools        Acme: GitHub and Jira have every tool that 2 positions may use");
+
+        allow("CEO", "GitHub", "zoe", "list_isues,search_code");
+        jdbcIn("Acme", "update node_tools set allowed_scopes = '[{\"repo\": \"web\"}]' where node_id = (select id from nodes where title = 'CEO')");
+        allow("CEO", "Jira", "max", "find");
+        serverFails.put("Jira", new ToolGatewayException(ToolGatewayException.Kind.AUTH, "x"));
+        check();
+        assertThat(tools()).hasSize(4).allMatch(line -> line.substring(20).startsWith("Acme: "));
+    }
+
+    @Test
+    void toolsThatCannotBeLookedUpStopNothingElse() {
+        load(ACME);
+        jdbc().sql("revoke select on node_tools from current_user").update();
+        settings.put("orgask.security.dev-identity.enabled", "true");
+
+        assertThat(check()).isEqualTo(1);
+
+        assertThat(line("Tools")).startsWith("?      Tools        couldn't be checked (");
+        assertThat(line("Safety")).startsWith("WRONG ");
+    }
+
+    /** At level 0 the agent of "agent and person" never drafts, so it needs no tools. */
+    @Test
+    void anAgentThatNeverDraftsIsNotAsked() {
+        givenTools();
+        allow("Kitchen", "Jira", "max", "find");
+        check();
+        assertThat(connected).hasSize(1);
+        jdbcIn("Acme", "update node_bindings set autonomy_level = 0 where kind = 'hybrid'");
+        connected.clear();
+
+        check();
+
+        assertThat(tools()).isEmpty();
+        assertThat(connected).isEmpty();
+    }
+
+    @Test
+    void aHeaderWithoutAValueHidesNoOtherServer() {
+        givenTools();
+        allow("Support", "GitHub", "zoe", "list_issues");
+        allow("Kitchen", "Jira", "max", "find");
+        jdbcIn("Acme", "update mcp_servers set config = '{\"headers\": {\"X-Toolsets\": null}}' where name = 'GitHub'");
+
+        check();
+
+        assertThat(tools()).containsExactly("WRONG  Tools        Support can't use GitHub: it's registered in a way that OrgAsk can't use");
+        assertThat(connected).containsExactly("Jira max-secret");
+    }
+
+    /** With the real client, which would log what it doesn't understand. */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void nothingThatAServerSaysIsPrinted(CapturedOutput log) throws IOException {
+        HttpServer page = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        page.createContext("/", exchange -> {
+            byte[] text = "<h1>the server says</h1>".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "text/the-server-says");
+            exchange.sendResponseHeaders(200, text.length);
+            exchange.getResponseBody().write(text);
+            exchange.close();
+        });
+        page.start();
+        try {
+            givenTools();
+            allow("Support", "GitHub", "zoe", "list_issues");
+            jdbcIn("Acme", "update mcp_servers set endpoint = 'http://127.0.0.1:" + page.getAddress().getPort() + "/mcp' where name = 'GitHub'");
+            gateway = new McpToolGateway();
+
+            assertThat(check()).isEqualTo(1);
+
+            assertThat(tools()).containsExactly("WRONG  Tools        Support can't use GitHub: nothing at 127.0.0.1:" + page.getAddress().getPort() + " answers like a tool server");
+            assertThat(printed + log.getAll()).doesNotContain("server-says", "server says", "WARN");
+        } finally {
+            page.stop(0);
+        }
+    }
+
+    private ToolGateway gateway = this::connect;
+    private final List<String> connected = new ArrayList<>();
+    private final Map<String, RuntimeException> serverFails = new HashMap<>();
+    private int open;
+
+    /** What the check gets for a server. It may only list the tools. */
+    private ToolSession connect(ToolServer server, ToolCredential credential, Duration requestTimeout) {
+        connected.add(server.name() + " " + credential.reveal());
+        if (serverFails.containsKey(server.name())) {
+            throw serverFails.get(server.name());
+        }
+        open++;
+        return new ToolSession() {
+            @Override
+            public List<ToolSpec> tools() {
+                Map<String, Object> repository = Map.of("properties", Map.of("owner", Map.of(), "repo", Map.of(), "state", Map.of()));
+                return server.name().equals("Jira") ? List.of(new ToolSpec("find", "", Map.of()))
+                        : List.of(new ToolSpec("list_issues", "", repository), new ToolSpec("search_code", "", Map.of("properties", Map.of("query", Map.of()))));
+            }
+
+            @Override
+            public ToolCallResult call(String tool, Map<String, Object> arguments) {
+                throw new AssertionError("the check reads nothing");
+            }
+
+            @Override
+            public void close() {
+                open--;
+            }
+        };
+    }
+
+    /** GitHub and Jira, and everybody's token for both. */
+    private void givenTools() {
+        load(WITH_AGENTS);
+        environment.putAll(Map.of("ORGASK_TOOL_ZOE", "zoe-secret", "ORGASK_TOOL_MAX", "max-secret"));
+        jdbcIn("Acme", """
+                insert into mcp_servers (id, tenant_id, name, transport, endpoint, auth_kind)
+                select gen_random_uuid(), t.id, s.name, 'streamable_http', 'https://' || lower(s.name) || '.test/mcp?key=x', 'user_token' from tenants t, (values ('GitHub'), ('Jira')) s (name)""");
+        jdbcIn("Acme", """
+                insert into user_credentials (tenant_id, user_id, mcp_server_id, secret_ref)
+                select u.tenant_id, u.id, s.id, 'env:ORGASK_TOOL_' || upper(split_part(u.email, '@', 1)) from users u, mcp_servers s""");
+    }
+
+    private void allow(String position, String server, String person, String tools) {
+        jdbcIn("Acme", """
+                insert into node_tools (tenant_id, node_id, mcp_server_id, allowed_tools, label, granted_by)
+                select n.tenant_id, n.id, s.id, '{%s}', 'internal', u.id from nodes n, mcp_servers s, users u where n.title = '%s' and s.name = '%s' and u.email = '%s@acme.test'"""
+                .formatted(tools, position, server, person));
+        connected.clear();
+    }
+
+    private List<String> tools() {
+        return lines().stream().filter(line -> line.length() > 7 && line.substring(7).startsWith("Tools ")).toList();
+    }
+
     // ------------------------------------------------------------------ safety, and when the check itself fails
 
     @Test
@@ -632,7 +944,7 @@ class CheckCommandIT {
                 "orgask.spicedb.preshared-key", TestInfrastructure.spiceDb().presharedKey(), "orgask.spicedb.plaintext", "true"));
         all.putAll(settings);
         int exit = CheckCommand.run(Stream.concat(Stream.of("check"), Stream.of(words)).toList(), new PrintStream(out, true, StandardCharsets.UTF_8),
-                new CheckCommand.Outside(environment::get, endpoint -> model(), slack(), (target, namespace) -> questions, time -> onPause.run()),
+                new CheckCommand.Outside(environment::get, endpoint -> model(), slack(), (target, namespace) -> questions, gateway, time -> onPause.run()),
                 all.entrySet().stream().map(one -> "--" + one.getKey() + "=" + one.getValue()).toArray(String[]::new));
         printed = out.toString(StandardCharsets.UTF_8);
         return exit;

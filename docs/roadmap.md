@@ -28,7 +28,7 @@
 - [x] What an old charter says can be erased, for example a private phone number ([ADR-0036](adr/0036-erasing-what-a-charter-says.md)); try it: [guide](try-it/charter-history.md#5-something-that-must-go)
 - [x] Edits by hand are compared with the charters before them ([ADR-0037](adr/0037-edits-by-hand-are-tested.md)); try it: [guide](try-it/charter-history.md#2-a-change-by-hand)
 - [x] One command says what an installation is missing ([ADR-0038](adr/0038-setup-check.md)); try it: [guide](try-it/setup-check.md)
-- [ ] The setup check also asks the agents' tools (#40)
+- [x] The setup check also asks the agents' tools ([ADR-0038](adr/0038-setup-check.md), 9); try it: [experiment 8](try-it/agent-tools.md#experiments)
 - [ ] The running org points out a change that goes wrong with real questions (#51)
 - [ ] Spikes: Slack Bolt interactive approval (L1/L2 draft-and-approve)
 
