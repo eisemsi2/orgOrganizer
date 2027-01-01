@@ -230,7 +230,7 @@ sequenceDiagram
 ```
 
 - **Syncs state, not events.** An outbox row only says "resync object X". The relay computes the desired relationships from the view at processing time. Out-of-order or duplicate rows are harmless, and a crash mid-way is fixed by the next run.
-- **Full rebuild** = scan `authz_relationships` and diff everything. Useful after a restore or a schema change.
+- **Full rebuild:** [`deploy/refill-permissions.sql`](../deploy/refill-permissions.sql) enqueues every object again, and the relay diffs each one. Useful after a restore. `./deploy/check.sh` says when it's needed.
 - **Future-dated assignments** (e.g. OOO cover starting Monday) enqueue a second row with `not_before = starts_at`, because SpiceDB supports expiration but not "valid from".
 - **Expiration** (delegation end, share expiry, archival retention) is passed through as SpiceDB relationship expiration.
 - **Drafts** are not exposed to SpiceDB. Only submitted, superseded or retracted responses get relationships. Drafts are visible only through the related `hitl_requests`.

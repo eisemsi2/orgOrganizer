@@ -29,7 +29,10 @@ public final class LlmProviderQueries {
                 .optional();
     }
 
-    /** Every model that somebody could be asked with: for routing, for agents, and for single positions. Routing comes first. */
+    /**
+     * Every model that a question to the company's org could need: for routing, for agents, and for single positions. Routing comes first.
+     * Those of private graphs are left out, because whoever reads this may not know that there is one (FR-D2).
+     */
     public Map<ProviderConfig, Set<String>> modelsInUse(JdbcClient tx) {
         Map<ProviderConfig, Set<String>> used = new LinkedHashMap<>();
         for (ProviderConfig provider : tx.sql("select " + COLUMNS + " from llm_providers order by router_model is null, created_at, id").query(LlmProviderQueries::map).list()) {
@@ -37,8 +40,8 @@ public final class LlmProviderQueries {
             provider.routerModel().ifPresent(models::add);
             provider.defaultModel().ifPresent(models::add);
             models.addAll(tx.sql("""
-                            select distinct b.model from node_bindings b join nodes n on n.id = b.node_id
-                            where b.llm_provider_id = ? and b.kind in ('agent', 'hybrid') and b.model is not null and n.status = 'active'
+                            select distinct b.model from node_bindings b join nodes n on n.id = b.node_id join graphs g on g.id = n.graph_id
+                            where b.llm_provider_id = ? and b.kind in ('agent', 'hybrid') and b.model is not null and n.status = 'active' and g.kind = 'canonical'
                             order by b.model""").param(provider.id()).query(String.class).list());
             if (!models.isEmpty()) {
                 used.put(provider, models);

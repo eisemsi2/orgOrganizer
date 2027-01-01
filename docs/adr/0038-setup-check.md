@@ -21,13 +21,13 @@ because of a wrong Slack token, it starts a container of its own, which ends wit
 
 | Item | Wrong if |
 |---|---|
-| Database | it can't be reached, tables are missing or newer than this OrgAsk, or its user can bypass row-level security |
+| Database | it can't be reached, its tables are missing, changed or newer than this OrgAsk, or its user can bypass row-level security |
 | Permissions | SpiceDB can't be reached, doesn't have the rules of this version, or knows something else about the org than the database |
 | Questions | Temporal can't be reached, the namespace is missing, or no OrgAsk is there to work on questions |
 | Your org | there is no company yet |
 | Model | the key is missing or refused, a model doesn't exist, or it can't answer in the form that OrgAsk needs |
 | Slack | a token is missing or refused, or the app lacks a scope |
-| People | somebody holds or covers a position, and Slack has no full member with their address |
+| People | somebody holds or covers a position, and Slack has no full member with their address, or that account belongs to somebody else in OrgAsk |
 | Safety | OrgAsk believes whoever says who they are (`ORGASK_DEV_IDENTITY`) |
 
 **4. It asks each model one tiny question.** Only that shows that the key, the name and the answer format are right, and a list of models isn't something every
@@ -53,9 +53,13 @@ whoever runs it has the org file anyway.
 - It finds what is wrong now. Nothing tells you when a key stops working next week.
 - Comparing permissions covers the org (company, positions), not every old question, so its length depends on the org and not on its history.
 
+- What it finds can be repaired with a command that it names. If SpiceDB has lost something, that's `deploy/refill-permissions.sql`: it only puts everything on
+  OrgAsk's list again, and OrgAsk compares and corrects, as it does after every change.
+- It has to follow the same rules as the code that sends messages. A test compares the two, so that they can't drift apart.
+- Private graphs never show up, not even as a number or as the name of a model that only they use (FR-D2).
+
 ## Not built yet
 - The tools of agents (#40): does each tool server answer with the token of the position's holder?
-- A command that fills SpiceDB again from the database. For now it says where the instructions are.
 
 ## Alternatives
 - **Check at every start, and refuse to start:** one wrong address would stop everybody's questions.

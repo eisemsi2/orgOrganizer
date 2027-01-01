@@ -17,8 +17,13 @@ import java.util.stream.Collectors;
  */
 public final class OrgPermissions {
 
-    /** @param different the objects of which SpiceDB knows less, more or something else */
-    public record Comparison(int objects, int different) {}
+    public enum Comparison {
+        SAME,
+        /** Something differs, and {@link AuthzOutboxRelay} has yet to send something. */
+        ON_ITS_WAY,
+        /** SpiceDB knows less, more or something else, and nothing will change that by itself. */
+        DIFFERENT
+    }
 
     private final TenantTransactions transactions;
     private final RelationshipStore store;
@@ -42,12 +47,10 @@ public final class OrgPermissions {
                     .query(AuthzOutboxRelay::mapRelationship).list().stream().collect(Collectors.groupingBy(Relationship::resource));
             return objects.stream().collect(Collectors.toMap(object -> object, object -> known.getOrDefault(object, List.of())));
         });
-        int different = 0;
-        for (Map.Entry<ObjectRef, List<Relationship>> object : wanted.entrySet()) {
-            if (!RelationshipDiff.between(object.getValue(), store.read(object.getKey())).isEmpty()) {
-                different++;
-            }
+        if (wanted.entrySet().stream().allMatch(object -> RelationshipDiff.between(object.getValue(), store.read(object.getKey())).isEmpty())) {
+            return Comparison.SAME;
         }
-        return new Comparison(wanted.size(), different);
+        return transactions.inTenant(tenant, jdbc -> jdbc.sql("select exists (select 1 from authz_outbox where processed_at is null and not_before <= now())")
+                .query(Boolean.class).single()) ? Comparison.ON_ITS_WAY : Comparison.DIFFERENT;
     }
 }

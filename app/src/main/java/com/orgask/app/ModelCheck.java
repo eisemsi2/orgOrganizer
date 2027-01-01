@@ -6,6 +6,7 @@ import com.orgask.llm.EnvSecretResolver;
 import com.orgask.llm.LlmClient;
 import com.orgask.llm.LlmException;
 import com.orgask.llm.LlmRequest;
+import com.orgask.llm.LlmResult;
 import com.orgask.llm.OutputSchema;
 import com.orgask.llm.ReasoningEffort;
 import com.orgask.orchestration.models.LlmProviderQueries;
@@ -48,7 +49,12 @@ final class ModelCheck {
     }
 
     private void ask(String of, ProviderConfig provider, Set<String> models) {
-        String key = provider.secretRef().replaceFirst("^env:", "");
+        Optional<String> name = EnvSecretResolver.name(provider.secretRef());
+        if (name.isEmpty()) {
+            tell.accept(Finding.wrong(MODEL, of + "key in org.yaml has to look like env:MODEL_API_KEY", "the key itself goes into .env. Write its name" + ORG_FILE));
+            return;
+        }
+        String key = name.get();
         String host = provider.baseUrl().map(ModelCheck::host).orElse(provider.name());
         LlmClient client;
         try {
@@ -97,9 +103,10 @@ final class ModelCheck {
 
     private static Optional<LlmException> failure(LlmClient client, String model) {
         try {
-            client.complete(new LlmRequest(model, ReasoningEffort.LOW, "This is a test of the connection. Set working to true.", "Are you there?",
+            LlmResult answer = client.complete(new LlmRequest(model, ReasoningEffort.LOW, "This is a test of the connection. Set working to true.", "Are you there?",
                     new OutputSchema("connection_test", OutputSchema.strictObject(Map.of("working", Map.of("type", "boolean")))), 2_000));
-            return Optional.empty();
+            return answer.json().get("working") instanceof Boolean ? Optional.empty()   // some servers take a schema and ignore it
+                    : Optional.of(new LlmException(LlmException.Kind.INVALID_OUTPUT, "not what the schema says"));
         } catch (LlmException e) {
             return Optional.of(e);
         }

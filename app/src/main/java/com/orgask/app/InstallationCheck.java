@@ -17,6 +17,7 @@ import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationInfoService;
 import org.flywaydb.core.api.MigrationState;
+import org.flywaydb.core.api.output.ValidateOutput;
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -96,15 +97,22 @@ final class InstallationCheck {
             tell.accept(unusable(e));
             return false;
         }
-        MigrationInfoService tables = Flyway.configure().dataSource(database).locations("classpath:db/migration").load().info();
+        Flyway flyway = Flyway.configure().dataSource(database).locations("classpath:db/migration").ignoreMigrationPatterns("*:pending", "*:future").load();
+        MigrationInfoService tables = flyway.info();
         if (List.of(tables.all()).stream().anyMatch(step -> step.getState() == MigrationState.FUTURE_SUCCESS)) {
             tell.accept(Finding.wrong(DATABASE, "was used by a newer OrgAsk than this one", "use that version again. Going back needs a backup from before the update"));
+            return false;
+        }
+        List<ValidateOutput> changed = flyway.validateWithResult().invalidMigrations;   // OrgAsk does the same when it starts, and then stops
+        if (!changed.isEmpty()) {
+            tell.accept(Finding.wrong(DATABASE, "was set up by another version than this one: step " + changed.getFirst().version + " is different",
+                    "use the version of OrgAsk that it was last used with. docker compose logs orgask says more"));
             return false;
         }
         int missing = tables.pending().length;
         if (missing > 0) {
             tell.accept(Finding.wrong(DATABASE, "isn't up to date: " + (missing == 1 ? "1 step is missing" : missing + " steps are missing"),
-                    "OrgAsk does that when it starts: docker compose up -d"));
+                    "OrgAsk does that when it starts: docker compose restart orgask"));
             return false;
         }
         tell.accept(superuser ? Finding.wrong(DATABASE, "OrgAsk's user can bypass the wall between companies (superuser or BYPASSRLS)",
@@ -147,17 +155,16 @@ final class InstallationCheck {
 
     private void permissions(List<Company> companies) {
         SpiceDbProperties spiceDb = settings.getBean(SpiceDbProperties.class);
-        String logs = "docker compose up -d. If that doesn't help, docker compose logs orgask says why";
         try (SpiceDbClient client = SpiceDbClient.connect(spiceDb.endpoint(), String.valueOf(spiceDb.presharedKey()), spiceDb.plaintext(), spiceDb.timeout())) {
             switch (client.state(AuthzSchema.text())) {
                 case UNREACHABLE -> tell.accept(Finding.wrong(PERMISSIONS, "SpiceDB can't be reached at " + spiceDb.endpoint(),
                         "docker compose up -d. If that doesn't help, docker compose logs spicedb says why"));
                 case KEY_REFUSED -> tell.accept(Finding.wrong(PERMISSIONS, "SpiceDB refuses the key in ORGASK_SPICEDB_KEY",
                         "OrgAsk and SpiceDB need the same one. Run docker compose up -d, which starts both with the one in .env"));
-                case OTHER_SCHEMA -> tell.accept(Finding.wrong(PERMISSIONS, "SpiceDB doesn't have the rules of this version", "OrgAsk writes them when it starts: " + logs));
+                case OTHER_SCHEMA -> tell.accept(Finding.wrong(PERMISSIONS, "SpiceDB doesn't have the rules of this version", "OrgAsk writes them when it starts: docker compose restart orgask. If that doesn't help, docker compose logs orgask says why"));
                 case READY -> {
                     OrgPermissions permissions = new OrgPermissions(transactions, client);
-                    List<Finding> different = companies.stream().map(company -> compare(permissions, company, companies.size() > 1, logs))
+                    List<Finding> different = companies.stream().map(company -> compare(permissions, company, companies.size() > 1))
                             .filter(finding -> finding.kind() != Finding.Kind.OK).toList();
                     different.forEach(tell);
                     if (different.isEmpty()) {
@@ -168,14 +175,19 @@ final class InstallationCheck {
         }
     }
 
-    private Finding compare(OrgPermissions permissions, Company company, boolean several, String logs) {
+    private Finding compare(OrgPermissions permissions, Company company, boolean several) {
         OrgPermissions.Comparison now = permissions.compare(company.id());
-        for (int again = 0; again < 2 && now.different() > 0; again++) {   // somebody may have loaded an org file just now
+        for (int again = 0; again < 2 && now != OrgPermissions.Comparison.SAME; again++) {   // somebody may have loaded an org file just now
             outside.pause().accept(A_MOMENT);
             now = permissions.compare(company.id());
         }
-        return now.different() == 0 ? Finding.ok(PERMISSIONS, "") : Finding.wrong(PERMISSIONS, of(company, several) + "SpiceDB knows something else than the database about "
-                + now.different() + " of " + now.objects() + " parts of your org", "OrgAsk tells it every two seconds while it's running: " + logs);
+        return switch (now) {
+            case SAME -> Finding.ok(PERMISSIONS, "");
+            case ON_ITS_WAY -> Finding.wrong(PERMISSIONS, of(company, several) + "SpiceDB hasn't heard of the latest changes to your org",
+                    "OrgAsk tells it every two seconds while it's running. If this stays, docker compose logs orgask says why");
+            case DIFFERENT -> Finding.wrong(PERMISSIONS, of(company, several) + "SpiceDB knows something else about your org than the database",
+                    "docker compose exec -T postgres psql -U postgres orgask < deploy/refill-permissions.sql. OrgAsk then sends it everything again");
+        };
     }
 
     private void questions(boolean stopped) {
@@ -191,7 +203,7 @@ final class InstallationCheck {
         }
         tell.accept(switch (state) {
             case WORKING -> Finding.ok(QUESTIONS, "OrgAsk is working on them");
-            case NOBODY_WORKS -> Finding.wrong(QUESTIONS, "nobody works on them: OrgAsk isn't running", "docker compose up -d. If that doesn't help, docker compose logs orgask says why");
+            case NOBODY_WORKS -> Finding.wrong(QUESTIONS, "nobody works on them", "docker compose restart orgask. If that doesn't help, docker compose logs orgask says why");
             case STARTING -> Finding.unknown(QUESTIONS, "Temporal has only just started and can't say. They wait until then. Try again in a minute");
             case NO_NAMESPACE -> Finding.wrong(QUESTIONS, "Temporal has no namespace \"" + temporal.namespace() + "\"",
                     "docker compose up -d creates it. Without Docker: temporal operator namespace create -n " + temporal.namespace());

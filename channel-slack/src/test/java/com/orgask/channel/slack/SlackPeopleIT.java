@@ -5,11 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.orgask.channel.slack.SlackPeople.Problem;
 import com.orgask.channel.slack.SlackPeople.Unreachable;
+import com.orgask.core.UserId;
 import com.orgask.core.Uuid7;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 /** Who would never hear about a question (ADR-0038). */
@@ -24,7 +26,7 @@ class SlackPeopleIT {
     void whoeverHoldsAPositionHasToBeAFullMember() {
         org.holdNodes("Design");
         assertThat(people.look(org.tenant)).isEqualTo(new SlackPeople.Result(1, List.of(
-                new Unreachable("Carol", "carol@acme.test", List.of("Design", "Frontend lead"), Problem.NOBODY))));
+                new Unreachable("Carol", "carol@acme.test", List.of("Design", "Frontend lead"), Problem.NOBODY, Optional.empty()))));
 
         slack.member(new SlackUser("U1", org.workspace, Optional.of("carol@acme.test"), false, false, true));
         assertThat(problems()).as("a guest").containsExactly(Problem.NOT_A_FULL_MEMBER);
@@ -48,9 +50,7 @@ class SlackPeopleIT {
     @Test
     void whoeverIsLinkedAlreadyIsFoundByTheLink() {
         org.holdNode();
-        SlackFixture.TRANSACTIONS.runInTenant(org.tenant, tx -> tx.sql("""
-                        insert into chat_identities (id, tenant_id, user_id, provider, workspace_id, external_user_id) values (?, ?, ?, 'slack', ?, 'U9')""")
-                .params(Uuid7.generate(), org.tenant.value(), org.user, org.workspace).update());
+        link("U9", org.user);
         slack.member(new SlackUser("U9", org.workspace, Optional.of("carol.new@acme.test"), false, false, false));
         assertThat(problems()).as("the address may have changed since").isEmpty();
         assertThat(new SlackPeople(SlackFixture.TRANSACTIONS, slack, "T-NEW", () -> {}).look(org.tenant).unreachable()).as("the link belongs to another workspace")
@@ -60,6 +60,73 @@ class SlackPeopleIT {
         assertThat(problems()).as("left the workspace").containsExactly(Problem.NOT_A_FULL_MEMBER);
         slack.members.clear();
         assertThat(problems()).containsExactly(Problem.NOBODY);
+    }
+
+    /** Somebody got a new address in the org file as if they were a new person. Their Slack account still belongs to the former entry. */
+    @Test
+    void anAccountThatBelongsToAnotherEntryIsNoUse() {
+        org.holdNode();
+        link("U1", addUser("carla@acme.test", "Carla"));
+        slack.member(new SlackUser("U1", org.workspace, Optional.of("carol@acme.test"), false, false, false));
+
+        assertThat(people.look(org.tenant).unreachable()).containsExactly(
+                new Unreachable("Carol", "carol@acme.test", List.of("Frontend lead"), Problem.LINKED_TO_SOMEBODY_ELSE, Optional.of(new SlackPeople.Link("U1", "Carla"))));
+    }
+
+    /** The check is only worth something if it says the same as the code that sends the messages. */
+    @Test
+    void itAgreesWithWhoReallyGetsMessages() {
+        List<Consumer<SlackPeopleIT>> situations = List.of(
+                one -> { },
+                one -> one.member(one.org.workspace, false, false, false),
+                one -> one.member(one.org.workspace, true, false, false),
+                one -> one.member(one.org.workspace, false, true, false),
+                one -> one.member(one.org.workspace, false, false, true),
+                one -> one.member("T-OTHER", false, false, false),
+                one -> {
+                    one.member(one.org.workspace, false, false, true);
+                    one.link("U1", one.org.user);
+                },
+                one -> {
+                    one.member("T-OTHER", false, false, false);
+                    one.link("U1", one.org.user);
+                },
+                one -> {
+                    one.member(one.org.workspace, false, false, false);
+                    one.link("U1", one.addUser("carla@acme.test", "Carla"));
+                },
+                one -> {
+                    one.member(one.org.workspace, false, false, false);
+                    SlackFixture.TRANSACTIONS.runInTenant(one.org.tenant, tx -> tx.sql("update users set status = 'deactivated', deactivated_at = now()").update());
+                });
+        List<Boolean> reached = new ArrayList<>();
+        for (Consumer<SlackPeopleIT> situation : situations) {
+            SlackPeopleIT one = new SlackPeopleIT();
+            one.org.holdNode();
+            situation.accept(one);
+            boolean fine = one.problems().isEmpty();
+            assertThat(new SlackIdentities(SlackFixture.TRANSACTIONS, one.slack, one.org.workspace).slackUser(one.org.tenant, new UserId(one.org.user)).isPresent())
+                    .as("situation " + reached.size()).isEqualTo(fine);
+            reached.add(fine);
+        }
+        assertThat(reached).containsExactly(false, true, false, false, false, false, true, true, false, false);
+    }
+
+    private void member(String workspace, boolean bot, boolean deleted, boolean guest) {
+        slack.member(new SlackUser("U1", workspace, Optional.of("carol@acme.test"), bot, deleted, guest));
+    }
+
+    private UUID addUser(String email, String name) {
+        UUID id = Uuid7.generate();
+        SlackFixture.TRANSACTIONS.runInTenant(org.tenant, tx -> tx.sql("insert into users (id, tenant_id, email, display_name) values (?, ?, ?, ?)")
+                .params(id, org.tenant.value(), email, name).update());
+        return id;
+    }
+
+    private void link(String account, UUID user) {
+        SlackFixture.TRANSACTIONS.runInTenant(org.tenant, tx -> tx.sql("""
+                        insert into chat_identities (id, tenant_id, user_id, provider, workspace_id, external_user_id) values (?, ?, ?, 'slack', ?, ?)""")
+                .params(Uuid7.generate(), org.tenant.value(), user, org.workspace, account).update());
     }
 
     @Test

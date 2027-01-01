@@ -107,6 +107,12 @@ if FOUND="$(check)"; then fail "the check finds nothing: $FOUND"; fi
 [ "$(printf '%s\n' "$FOUND" | grep -E '^(ok|note|WRONG|[?]) ' | cut -c 1-20 | sed -e 's/  */ /g' -e 's/ $//' | tr '\n' ',')" \
   = "ok Database,ok Permissions,ok Questions,ok Your org,note Model,note Slack,WRONG Safety," ] && [ ! -s "$WORK/check.err" ] \
   && pass "the check finds the one thing that's wrong: identity headers" || fail "the check says: $FOUND $(cat "$WORK/check.err")"
+# The database changes and SpiceDB doesn't hear of it, as after a restore. The command that the check names has to repair that.
+echo "set session_replication_role = replica; update users set is_admin = true where email = 'sam@acme.test'" | sql postgres orgask
+FOUND="$(check || true)"
+case "$FOUND" in *"WRONG  Permissions  SpiceDB knows something else"*"psql -U postgres orgask < deploy/refill-permissions.sql"*) ;; *) fail "the check says: $FOUND" ;; esac
+dev exec -T postgres psql -U postgres orgask < deploy/refill-permissions.sql >/dev/null
+case "$(check || true)" in *"ok     Permissions "*) pass "SpiceDB gets everything again" ;; *) fail "the repair didn't work: $(check || true)" ;; esac
 id() { echo "select id from $1" | sql postgres orgask; }
 T="$(id tenants)" CEO="$(id "nodes where title = 'CEO'")" MAYA="$(id "users where email = 'maya@acme.test'")"
 SAM="$(id "users where email = 'sam@acme.test'")"

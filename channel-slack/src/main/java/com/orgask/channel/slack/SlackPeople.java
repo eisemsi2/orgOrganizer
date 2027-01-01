@@ -10,8 +10,8 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
- * Who would never hear about a question, because Slack doesn't know them (ADR-0038). Like {@link SlackIdentities}, but it links nobody, so
- * looking changes nothing.
+ * Who would never hear about a question, because Slack doesn't know them (ADR-0038). It has the rules of {@link SlackIdentities#slackUser},
+ * but it links nobody, so looking changes nothing. A test compares the two.
  */
 public final class SlackPeople {
 
@@ -24,17 +24,29 @@ public final class SlackPeople {
         /** A guest, a bot, or somebody who left. */
         NOT_A_FULL_MEMBER,
         OTHER_WORKSPACE,
+        /** The first one with the account's address got it, and a link stays. */
+        LINKED_TO_SOMEBODY_ELSE,
         /** In OrgAsk, whatever Slack says. */
         DEACTIVATED
     }
 
-    /** @param positions that this person holds or covers; those in private graphs aren't named */
-    public record Unreachable(String name, String email, List<String> positions, Problem problem) {}
+    /** A Slack account, by its id, and the name of whom it belongs to in OrgAsk. */
+    public record Link(String account, String person) {}
+
+    /**
+     * @param positions that this person holds or covers; those in private graphs aren't named
+     * @param link      for {@link Problem#LINKED_TO_SOMEBODY_ELSE}
+     */
+    public record Unreachable(String name, String email, List<String> positions, Problem problem, Optional<Link> link) {}
 
     /** @param people how many hold or cover a position */
     public record Result(int people, List<Unreachable> unreachable) {}
 
-    private record Holder(String name, String email, boolean active, Optional<String> slackId, List<String> positions) {}
+    private record Holder(String name, String email, boolean active, Optional<String> slackId, List<String> positions) {
+        Optional<Unreachable> unreachable(Problem problem) {
+            return Optional.of(new Unreachable(name, email, positions, problem, Optional.empty()));
+        }
+    }
 
     private final TenantTransactions transactions;
     private final SlackApi slack;
@@ -54,19 +66,39 @@ public final class SlackPeople {
         List<Holder> holders = holders(company);
         List<Unreachable> unreachable = new ArrayList<>();
         for (Holder holder : holders) {
-            problem(holder).ifPresent(problem -> unreachable.add(new Unreachable(holder.name(), holder.email(), holder.positions(), problem)));
+            problem(company, holder).ifPresent(unreachable::add);
         }
         return new Result(holders.size(), List.copyOf(unreachable));
     }
 
-    private Optional<Problem> problem(Holder holder) {
+    private Optional<Unreachable> problem(TenantId company, Holder holder) {
         if (!holder.active()) {
-            return Optional.of(Problem.DEACTIVATED);
+            return holder.unreachable(Problem.DEACTIVATED);
         }
-        Optional<SlackUser> member = patiently(() -> holder.slackId().isPresent() ? slack.user(holder.slackId().get()) : slack.userByEmail(holder.email()));
-        return member.isEmpty() ? Optional.of(Problem.NOBODY)
-                : !member.get().fullMember() ? Optional.of(Problem.NOT_A_FULL_MEMBER)
-                : !member.get().teamId().equals(workspaceId) ? Optional.of(Problem.OTHER_WORKSPACE) : Optional.empty();
+        if (holder.slackId().isPresent()) {   // it's only looked at when the link is made, so a guest still gets messages later
+            Optional<SlackUser> linked = patiently(() -> slack.user(holder.slackId().get()));
+            return linked.isEmpty() ? holder.unreachable(Problem.NOBODY) : linked.get().deleted() ? holder.unreachable(Problem.NOT_A_FULL_MEMBER) : Optional.empty();
+        }
+        Optional<SlackUser> member = patiently(() -> slack.userByEmail(holder.email()));
+        if (member.isEmpty()) {
+            return holder.unreachable(Problem.NOBODY);
+        }
+        if (!member.get().fullMember()) {
+            return holder.unreachable(Problem.NOT_A_FULL_MEMBER);
+        }
+        if (!member.get().teamId().equals(workspaceId)) {
+            return holder.unreachable(Problem.OTHER_WORKSPACE);
+        }
+        return owner(company, member.get().id()).map(owner -> new Unreachable(holder.name(), holder.email(), holder.positions(), Problem.LINKED_TO_SOMEBODY_ELSE,
+                Optional.of(new Link(member.get().id(), owner))));
+    }
+
+    /** Whom a Slack account belongs to. It can't be the one who is being looked up, because that one has no link. */
+    private Optional<String> owner(TenantId company, String account) {
+        return transactions.inTenant(company, tx -> tx.sql("""
+                        select u.display_name from chat_identities ci join users u on u.id = ci.user_id
+                        where ci.provider = 'slack' and ci.workspace_id = ? and ci.external_user_id = ?""")
+                .params(workspaceId, account).query(String.class).optional());
     }
 
     private <T> T patiently(Supplier<T> call) {

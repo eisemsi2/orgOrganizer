@@ -150,13 +150,24 @@ class CheckCommandIT {
         jdbc().sql("delete from flyway_schema_history where installed_rank = (select max(installed_rank) from flyway_schema_history)").update();
         assertThat(check()).isEqualTo(1);
         assertThat(line("Database")).isEqualTo("WRONG  Database     isn't up to date: 1 step is missing");
-        assertThat(printed).contains("To fix it: OrgAsk does that when it starts: docker compose up -d");
+        assertThat(printed).contains("To fix it: OrgAsk does that when it starts: docker compose restart orgask");
 
         jdbc().sql("""
                 insert into flyway_schema_history (installed_rank, version, description, type, script, checksum, installed_by, execution_time, success)
                 select 900, '900', 'later', 'SQL', 'V900__later.sql', 1, 'x', 1, true""").update();
         check();
         assertThat(line("Database")).isEqualTo("WRONG  Database     was used by a newer OrgAsk than this one");
+    }
+
+    /** OrgAsk refuses to start then, so this can't be "ok". */
+    @Test
+    void aStepThatWasChangedAfterwardsIsFound() {
+        load(ACME);
+        jdbc().sql("update flyway_schema_history set checksum = checksum + 1 where version = '3'").update();
+
+        assertThat(check()).isEqualTo(1);
+
+        assertThat(line("Database")).isEqualTo("WRONG  Database     was set up by another version than this one: step 3 is different");
     }
 
     @Test
@@ -209,8 +220,13 @@ class CheckCommandIT {
     void spiceDbHasToKnowTheOrg() {
         load(ACME, false);
         assertThat(check()).isEqualTo(1);
-        assertThat(line("Permissions")).isEqualTo("WRONG  Permissions  SpiceDB knows something else than the database about 5 of 5 parts of your org");
+        assertThat(line("Permissions")).isEqualTo("WRONG  Permissions  SpiceDB hasn't heard of the latest changes to your org");
         assertThat(printed).contains("docker compose logs orgask");
+
+        jdbcIn("Acme", "update authz_outbox set processed_at = now()");   // as if SpiceDB had lost what it was told
+        check();
+        assertThat(line("Permissions")).isEqualTo("WRONG  Permissions  SpiceDB knows something else about your org than the database");
+        assertThat(printed).contains("To fix it: docker compose exec -T postgres psql -U postgres orgask < deploy/refill-permissions.sql");
 
         settings.put("orgask.spicedb.preshared-key", "another");
         check();
@@ -252,7 +268,8 @@ class CheckCommandIT {
         load(ACME);
         questions = WorkflowServer.State.NOBODY_WORKS;
         assertThat(check()).isEqualTo(1);
-        assertThat(line("Questions")).isEqualTo("WRONG  Questions    nobody works on them: OrgAsk isn't running");
+        assertThat(line("Questions")).isEqualTo("WRONG  Questions    nobody works on them");
+        assertThat(printed).as("up -d wouldn't restart one that's running").contains("To fix it: docker compose restart orgask");
         questions = WorkflowServer.State.STARTING;
         check();
         assertThat(line("Questions")).isEqualTo("?      Questions    Temporal has only just started and can't say. They wait until then. Try again in a minute");
@@ -290,6 +307,10 @@ class CheckCommandIT {
                     select gen_random_uuid(), n.tenant_id, 'private', 'Secret', u.id, n.id from nodes n join users u on u.display_name = 'Zoë' where n.title = 'CEO' returning id, tenant_id)
                 insert into nodes (id, tenant_id, graph_id, title) select gen_random_uuid(), tenant_id, id, 'Secret plans' from secret""");
 
+        jdbcIn("Acme", """
+                insert into node_bindings (node_id, tenant_id, kind, llm_provider_id, model)
+                select n.id, n.tenant_id, 'agent', p.id, 'Secret-model' from nodes n, llm_providers p where n.title = 'Secret plans'""");
+
         check();
 
         assertThat(line("Your org")).isEqualTo("ok     Your org     Acme: 2 positions");
@@ -311,7 +332,7 @@ class CheckCommandIT {
         load(ACME);
         load(ACME.replace("Acme", "Bakery").replace("small-model", "other-model"), false);
         check();
-        assertThat(line("Permissions")).isEqualTo("WRONG  Permissions  Bakery: SpiceDB knows something else than the database about 5 of 5 parts of your org");
+        assertThat(line("Permissions")).isEqualTo("WRONG  Permissions  Bakery: SpiceDB hasn't heard of the latest changes to your org");
         sync();
         settings.put("orgask.slack.tenant-id", tenant("Bakery").toString());
 
@@ -378,6 +399,10 @@ class CheckCommandIT {
                 .isEqualTo("WRONG  Model        llm.acme.test can't be reached");
         assertThat(model("small-model", new LlmException(LlmException.Kind.INVALID_OUTPUT, "not JSON")))
                 .isEqualTo("WRONG  Model        small-model answers, but not in the form that OrgAsk asks for");
+        for (Map<String, Object> other : List.of(Map.<String, Object>of("answer", "yes"), Map.<String, Object>of("working", "yes"))) {   // some servers ignore the schema
+            answer = other;
+            assertThat(model("none", null)).isEqualTo("WRONG  Model        small-model answers, but not in the form that OrgAsk asks for");
+        }
         environment.remove("MODEL_API_KEY");
         assertThat(model("none", null)).isEqualTo("WRONG  Model        the key is missing: MODEL_API_KEY isn't set");
         assertThat(printed).contains("To fix it: put it into .env, then run docker compose up -d");
@@ -416,6 +441,25 @@ class CheckCommandIT {
         assertThat(check()).isZero();
 
         assertThat(line("Model")).isEqualTo("note   Model        there is none, so OrgAsk chooses whom to ask by simple rules, and no agent can answer");
+    }
+
+    /** OrgAsk only takes env:NAME. Whoever puts the key itself there doesn't want to see it on the screen. */
+    @Test
+    void aKeyInPlaceOfItsNameIsNotPrinted() {
+        load(ACME);
+        for (String reference : List.of("sk-secret", "MODEL_API_KEY", "env:sk-secret")) {
+            jdbcIn("Acme", "update llm_providers set secret_ref = '" + reference + "'");
+            check();
+            assertThat(line("Model")).as(reference).isEqualTo("WRONG  Model        key in org.yaml has to look like env:MODEL_API_KEY");
+            assertThat(printed).doesNotContain("secret");
+        }
+        jdbcIn("Acme", "update llm_providers set secret_ref = 'env:MODEL_API_KEY'");
+        for (String reference : List.of("xoxb-secret", "SLACK_BOT_TOKEN", "env:xoxb-secret")) {
+            settings.put("orgask.slack.bot-token-ref", reference);
+            check();
+            assertThat(line("Slack")).as(reference).isEqualTo("WRONG  Slack        orgask.slack.bot-token-ref has to look like env:SLACK_BOT_TOKEN");
+            assertThat(printed).doesNotContain("secret");
+        }
     }
 
     // ------------------------------------------------------------------ Slack and people
@@ -483,6 +527,20 @@ class CheckCommandIT {
                 "WRONG  People       Zoë (CEO) never hears about a question: the Slack account with zoe@acme.test is a guest, a bot or deactivated");
         assertThat(printed).contains("To fix it: correct the address in org.yaml and load it with ./deploy/org.sh, or invite Max to Slack")
                 .endsWith("\n2 things are wrong.\n");
+    }
+
+    @Test
+    void anAccountThatStillBelongsToSomebodyElse() {
+        load(ACME);
+        jdbcIn("Acme", """
+                insert into chat_identities (id, tenant_id, user_id, provider, workspace_id, external_user_id)
+                select gen_random_uuid(), tenant_id, id, 'slack', 'T0ACME', 'U2' from users where display_name = 'Zoë'""");
+        members.put("U2", member("U2", "zoe@acme.test"));
+
+        assertThat(check()).isEqualTo(1);
+
+        assertThat(lines()).contains("WRONG  People       Max (Kitchen) never hears about a question: the Slack account with max@acme.test still belongs to Zoë in OrgAsk",
+                "                    To fix it: if that's out of date, docker compose exec postgres psql -U postgres orgask -c \"delete from chat_identities where external_user_id = 'U2'\". OrgAsk then links it to Max");
     }
 
     @Test
@@ -598,6 +656,9 @@ class CheckCommandIT {
         return line("Model");
     }
 
+    /** What the model answers to the check's question. */
+    private Map<String, Object> answer = Map.of("working", true);
+
     private static LlmException failure(int status) {
         return new LlmException(LlmException.Kind.PERMANENT, "model call failed: HTTP " + status, status);
     }
@@ -612,7 +673,7 @@ class CheckCommandIT {
             if (fails.containsKey(request.model())) {
                 throw fails.get(request.model());
             }
-            return new LlmResult(Map.of("working", true), request.model(), TokenUsage.NONE);
+            return new LlmResult(answer, request.model(), TokenUsage.NONE);
         };
     }
 
@@ -640,10 +701,10 @@ class CheckCommandIT {
         };
     }
 
-    /** Only looks people up by their address. Anything else would be a message or a change. */
+    /** Only looks people up, by address or id. Anything else would be a message or a change. */
     private SlackApi members() {
         return (SlackApi) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {SlackApi.class}, (proxy, method, arguments) -> {
-            assertThat(method.getName()).isEqualTo("userByEmail");
+            assertThat(method.getName()).isIn("userByEmail", "user");
             if (lookupFails != null) {
                 throw lookupFails;
             }

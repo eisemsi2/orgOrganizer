@@ -10,6 +10,7 @@ import com.orgask.channel.slack.SlackPeople.Unreachable;
 import com.orgask.channel.slack.SlackSetup;
 import com.orgask.channel.slack.SlackToken;
 import com.orgask.core.TenantId;
+import com.orgask.llm.EnvSecretResolver;
 import com.orgask.persistence.TenantTransactions;
 import java.time.Duration;
 import java.util.List;
@@ -47,7 +48,7 @@ final class SlackCheck {
             return;
         }
         Optional<String> name = Optional.empty();
-        Optional<SlackToken> bot = token(settings.botTokenRef(), "xoxb-", BOT);
+        Optional<SlackToken> bot = token("orgask.slack.bot-token-ref", settings.botTokenRef(), "SLACK_BOT_TOKEN", "xoxb-", BOT);
         if (bot.isPresent()) {
             try {
                 name = bot(bot.get());
@@ -55,7 +56,7 @@ final class SlackCheck {
                 tell.accept(refused(e, settings.botTokenRef(), BOT));
             }
         }
-        Optional<SlackToken> app = token(settings.appTokenRef(), "xapp-", APP);
+        Optional<SlackToken> app = token("orgask.slack.app-token-ref", settings.appTokenRef(), "SLACK_APP_TOKEN", "xapp-", APP);
         if (app.isPresent()) {
             try {
                 outside.slack().connection(app.get());
@@ -84,7 +85,11 @@ final class SlackCheck {
         return Optional.of(bot.workspace().name());
     }
 
-    private Optional<SlackToken> token(String reference, String prefix, String fix) {
+    private Optional<SlackToken> token(String setting, String reference, String usually, String prefix, String fix) {
+        if (EnvSecretResolver.name(reference).isEmpty()) {
+            tell.accept(Finding.wrong(SLACK, setting + " has to look like env:" + usually, "leave this setting out, and put the token into .env as " + usually));
+            return Optional.empty();
+        }
         String value = outside.environment().apply(variable(reference));
         if (value == null || value.isBlank()) {
             tell.accept(Finding.wrong(SLACK, variable(reference) + " isn't set", fix));
@@ -102,7 +107,7 @@ final class SlackCheck {
     }
 
     private static String variable(String reference) {
-        return reference.replaceFirst("^env:", "");
+        return EnvSecretResolver.name(reference).orElseThrow();
     }
 
     /** @param missing what has to be there first, or empty */
@@ -146,6 +151,9 @@ final class SlackCheck {
             case NOT_A_FULL_MEMBER -> Finding.wrong(PEOPLE, who + account + " is a guest, a bot or deactivated",
                     "make it a full member, or give the position to somebody else" + load);
             case OTHER_WORKSPACE -> Finding.wrong(PEOPLE, who + account + " belongs to another workspace", "invite " + one.name() + " to this one");
+            case LINKED_TO_SOMEBODY_ELSE -> Finding.wrong(PEOPLE, who + account + " still belongs to " + one.link().orElseThrow().person() + " in OrgAsk",
+                    "if that's out of date, docker compose exec postgres psql -U postgres orgask -c \"delete from chat_identities where external_user_id = '"
+                            + one.link().orElseThrow().account() + "'\". OrgAsk then links it to " + one.name());
             case DEACTIVATED -> Finding.wrong(PEOPLE, who + "this person is deactivated in OrgAsk", "give the position to somebody else" + load);
         };
     }
