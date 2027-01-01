@@ -1,7 +1,7 @@
 # ADR-0037: What you edit by hand is tested, too
 
-- **Status:** Proposed. The user decided on 2026-12-28 (#51) that an edit by hand becomes a change of its own and is tested. How it's tested is proposed
-  here. Changes [ADR-0034](0034-charter-history.md), 4 and 7.
+- **Status:** Accepted (2027-01-01). The user decided on 2026-12-28 (#51) that an edit by hand becomes a change of its own and is tested.
+  Changes [ADR-0034](0034-charter-history.md), 4 and 7.
 - **Date:** 2027-01-01
 
 ## Context
