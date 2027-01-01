@@ -123,13 +123,9 @@ final class CheckCommand {
                 : wrong == 0 ? unknown + " couldn't be checked." : things + ", and " + unknown + " couldn't be checked.";
     }
 
-    /** The innermost one: the outer ones name a whole group of settings. */
+    /** The setting's name and a space, if that's what went wrong. */
     private static String setting(Throwable e) {
-        String name = "";
-        for (Throwable at = e; at != null; at = at.getCause()) {
-            name = at instanceof BindException binding ? binding.getName() + " " : name;
-        }
-        return name;
+        return e == null ? "" : e instanceof BindException binding ? binding.getName() + " " : setting(e.getCause());
     }
 
     private static String oneLine(String text) {

@@ -83,6 +83,9 @@ class CheckCommandIT {
     @Test
     void oneLineForEachItem() {
         load(ACME);
+        onPause = () -> {
+            throw new AssertionError("nothing to wait for");
+        };
 
         assertThat(check()).isZero();
 
@@ -168,13 +171,36 @@ class CheckCommandIT {
     }
 
     @Test
+    void whoeverTheDatabaseRefuses() {
+        settings.put("spring.datasource.username", "nobody");
+        assertThat(check()).isEqualTo(1);
+        assertThat(line("Database")).isEqualTo("WRONG  Database     refuses the user nobody with the password in ORGASK_DB_PASSWORD");
+
+        settings.remove("spring.datasource.username");
+        settings.put("spring.datasource.url", database.jdbcUrl() + "_gone");
+        check();
+        assertThat(line("Database")).isEqualTo("WRONG  Database     the server is there, but it has no such database");
+    }
+
+    @Test
     void aSuperuserSeesEveryCompany() {
         load(ACME);
-        database = TestInfrastructure.asSuperuser(database);
+        TestInfrastructure.Database usual = database;
+        database = TestInfrastructure.asSuperuser(usual);
+        JdbcClient admin = jdbc();
+        String role = "check_" + UUID.randomUUID().toString().replace("-", "");
+        for (String power : List.of("superuser nobypassrls", "nosuperuser bypassrls")) {
+            admin.sql("create role " + role + " login password 'x' " + power + " in role " + usual.username()).update();
+            try {
+                database = new TestInfrastructure.Database(usual.jdbcUrl(), role, "x");
 
-        assertThat(check()).isEqualTo(1);
+                assertThat(check()).isEqualTo(1);
 
-        assertThat(line("Database")).contains("can bypass the wall between companies");
+                assertThat(line("Database")).as(power).contains("can bypass the wall between companies");
+            } finally {
+                admin.sql("drop role " + role).update();
+            }
+        }
     }
 
     // ------------------------------------------------------------------ permissions and questions
@@ -205,7 +231,7 @@ class CheckCommandIT {
     @Test
     void temporalGetsAMomentAfterItsStart() {
         load(ACME);
-        for (WorkflowServer.State atFirst : List.of(WorkflowServer.State.UNREACHABLE, WorkflowServer.State.NOBODY_WORKS)) {
+        for (WorkflowServer.State atFirst : List.of(WorkflowServer.State.UNREACHABLE, WorkflowServer.State.STARTING, WorkflowServer.State.NOBODY_WORKS)) {
             questions = atFirst;
             onPause = () -> questions = WorkflowServer.State.WORKING;
             assertThat(check()).as(atFirst.name()).isZero();
@@ -227,6 +253,9 @@ class CheckCommandIT {
         questions = WorkflowServer.State.NOBODY_WORKS;
         assertThat(check()).isEqualTo(1);
         assertThat(line("Questions")).isEqualTo("WRONG  Questions    nobody works on them: OrgAsk isn't running");
+        questions = WorkflowServer.State.STARTING;
+        check();
+        assertThat(line("Questions")).isEqualTo("?      Questions    Temporal has only just started and can't say. They wait until then. Try again in a minute");
         questions = WorkflowServer.State.NO_NAMESPACE;
         check();
         assertThat(line("Questions")).isEqualTo("WRONG  Questions    Temporal has no namespace \"default\"");
@@ -251,6 +280,22 @@ class CheckCommandIT {
 
     // ------------------------------------------------------------------ org
 
+    /** Whoever runs the check may not know that there is a private graph (FR-D2). */
+    @Test
+    void onlyPositionsOfTodayAndOfEverybodyCount() {
+        load(ACME);
+        jdbcIn("Acme", "update nodes set status = 'archived', archived_at = now() where title = 'Support'");
+        jdbcIn("Acme", """
+                with secret as (insert into graphs (id, tenant_id, kind, name, owner_user_id, anchor_node_id)
+                    select gen_random_uuid(), n.tenant_id, 'private', 'Secret', u.id, n.id from nodes n join users u on u.display_name = 'Zoë' where n.title = 'CEO' returning id, tenant_id)
+                insert into nodes (id, tenant_id, graph_id, title) select gen_random_uuid(), tenant_id, id, 'Secret plans' from secret""");
+
+        check();
+
+        assertThat(line("Your org")).isEqualTo("ok     Your org     Acme: 2 positions");
+        assertThat(printed).doesNotContain("Secret");
+    }
+
     @Test
     void withoutAnOrgThatIsAllThereIsToSay() {
         assertThat(check()).isEqualTo(1);
@@ -264,7 +309,10 @@ class CheckCommandIT {
     @Test
     void severalCompaniesAreNamed() {
         load(ACME);
-        load(ACME.replace("Acme", "Bakery").replace("small-model", "other-model"));
+        load(ACME.replace("Acme", "Bakery").replace("small-model", "other-model"), false);
+        check();
+        assertThat(line("Permissions")).isEqualTo("WRONG  Permissions  Bakery: SpiceDB knows something else than the database about 5 of 5 parts of your org");
+        sync();
         settings.put("orgask.slack.tenant-id", tenant("Bakery").toString());
 
         assertThat(check()).isZero();
@@ -301,6 +349,21 @@ class CheckCommandIT {
     }
 
     @Test
+    void eachProviderIsAskedForItsOwnModels() {
+        load(ACME);
+        jdbcIn("Acme", """
+                insert into llm_providers (id, tenant_id, name, api_style, base_url, secret_ref)
+                select gen_random_uuid(), tenants.id, more.name, 'openai_compatible', 'https://' || more.name || '.test', 'env:MODEL_API_KEY' from tenants, (values ('second'), ('unused')) as more(name)""");
+        jdbcIn("Acme", "update node_bindings set model = 'own-model', llm_provider_id = (select id from llm_providers where name = 'second') where kind = 'agent'");
+        jdbcIn("Acme", "update node_bindings set model = 'former-model', llm_provider_id = (select id from llm_providers where name = 'unused') where kind = 'human'");
+
+        assertThat(check()).isZero();
+
+        assertThat(lines()).filteredOn(line -> line.contains(" Model ")).containsExactly(
+                "ok     Model        small-model and big-model answer at llm.acme.test", "ok     Model        own-model answers at second.test");
+    }
+
+    @Test
     void whatIsWrongWithTheModel() {
         load(ACME);
         assertThat(model("big-model", failure(404))).isEqualTo("WRONG  Model        llm.acme.test doesn't know big-model (HTTP 404)");
@@ -316,6 +379,32 @@ class CheckCommandIT {
         environment.remove("MODEL_API_KEY");
         assertThat(model("none", null)).isEqualTo("WRONG  Model        the key is missing: MODEL_API_KEY isn't set");
         assertThat(printed).contains("To fix it: put it into .env, then run docker compose up -d");
+    }
+
+    @Test
+    void oneWrongModelDoesNotHideTheOther() {
+        load(ACME);
+        List<LlmException> ofThisModelOnly = List.of(failure(400), failure(404), failure(422), new LlmException(LlmException.Kind.INVALID_OUTPUT, "not JSON"));
+        for (LlmException small : ofThisModelOnly) {
+            fails.putAll(Map.of("small-model", small, "big-model", failure(404)));
+            check();
+            assertThat(lines()).as(small.getMessage()).filteredOn(line -> line.contains(" Model ")).hasSize(2).allMatch(line -> line.startsWith("WRONG"));
+        }
+        fails.remove("big-model");
+        check();
+        assertThat(lines()).filteredOn(line -> line.contains(" Model ")).hasSize(1);
+    }
+
+    @Test
+    void oneModelForEverything() {
+        load(ACME.replace("big-model", "small-model"));
+        environment.put("MODEL_API_KEY", " ");
+        check();
+        assertThat(line("Model")).isEqualTo("WRONG  Model        the key is missing: MODEL_API_KEY isn't set");
+
+        environment.put("MODEL_API_KEY", "sk-secret");
+        check();
+        assertThat(line("Model")).isEqualTo("ok     Model        small-model answers at llm.acme.test");
     }
 
     @Test
@@ -362,6 +451,9 @@ class CheckCommandIT {
         assertThat(check()).isEqualTo(1);
         assertThat(lines()).contains("WRONG  Slack        refuses the token in SLACK_BOT_TOKEN (slack auth.test: invalid_auth)",
                 "WRONG  Slack        refuses the token in SLACK_APP_TOKEN (slack apps.connections.open: invalid_auth)");
+        botFails = new SlackException(SlackException.Kind.TRANSIENT, "slack auth.test: service_unavailable");
+        check();
+        assertThat(lines()).contains("WRONG  Slack        can't be reached, or has a problem (slack auth.test: service_unavailable)");
         botFails = null;
         missingScopes = List.of("users:read", "users:read.email");
         check();
@@ -386,6 +478,18 @@ class CheckCommandIT {
                 "WRONG  People       Zoë (CEO) never hears about a question: the Slack account with zoe@acme.test is a guest, a bot or deactivated");
         assertThat(printed).contains("To fix it: correct the address in org.yaml and load it with ./deploy/org.sh, or invite Max to Slack")
                 .endsWith("\n2 things are wrong.\n");
+    }
+
+    @Test
+    void inASmallOrg() {
+        load(ACME.replace("held by: max", "answered by: agent"));
+        assertThat(check()).isZero();
+        assertThat(line("People")).isEqualTo("ok     People       Slack knows the one person who holds a position");
+
+        jdbcIn("Acme", "delete from node_assignments");
+        sync();
+        assertThat(check()).isZero();
+        assertThat(line("People")).isEqualTo("note   People       nobody holds a position, so only agents answer");
     }
 
     @Test

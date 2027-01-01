@@ -3,7 +3,6 @@ package com.orgask.channel.slack;
 import com.slack.api.Slack;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 
 /** What the setup check asks Slack about the app's two tokens (ADR-0038). It posts nothing and connects to nothing. */
 public final class SlackSetup {
@@ -27,8 +26,7 @@ public final class SlackSetup {
     /** @throws SlackException if Slack doesn't accept the token */
     public Bot bot(SlackToken token) {
         var response = BoltSlackApi.send("auth.test", () -> slack.methods(token.value()).authTest(r -> r), null);
-        List<String> scopes = response.getHttpResponseHeaders().entrySet().stream().filter(header -> "x-oauth-scopes".equalsIgnoreCase(header.getKey()))
-                .map(Map.Entry::getValue).flatMap(List::stream).flatMap(line -> Arrays.stream(line.split(","))).map(String::strip).toList();
+        List<String> scopes = response.getHttpResponseHeaders().getOrDefault("x-oauth-scopes", List.of()).stream().flatMap(line -> Arrays.stream(line.split(","))).map(String::strip).toList();
         return new Bot(new SlackWorkspace(response.getTeamId(), response.getTeam()),
                 scopes.isEmpty() ? List.of() : SCOPES.stream().filter(scope -> !scopes.contains(scope)).toList());
     }

@@ -84,7 +84,7 @@ class BoltSlackApiTest {
     @Test
     void saysWhichScopesTheBotTokenLacks() {
         String body = "{\"ok\": true, \"team\": \"Acme\", \"team_id\": \"T0ACME\"}";
-        replies.put("auth.test", new Reply(200, body, Map.of("x-oauth-scopes", "chat:write,commands,im:write,users:read,files:read")));
+        replies.put("auth.test", new Reply(200, body, Map.of("x-oauth-scopes", "chat:write,commands, im:write,users:read,files:read")));
         assertThat(setup.bot(new SlackToken("xoxb-test-token"))).isEqualTo(new SlackSetup.Bot(new SlackWorkspace("T0ACME", "Acme"), List.of("users:read.email")));
 
         replies.put("auth.test", new Reply(200, body));

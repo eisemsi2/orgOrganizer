@@ -184,7 +184,10 @@ SAID="$(sed 's/email: sam@acme.test/email:/' deploy/org.example.yaml | dev run -
 [ -z "$(dev ps -q)" ] || fail "the charter review started or left something behind"
 dev up -d --wait --wait-timeout 300
 dev stop orgask >/dev/null 2>&1
-FOUND="$(check || true)"
+for _ in $(seq 5); do   # after "down", Temporal needs up to a minute
+  FOUND="$(check || true)"
+  case "$FOUND" in *"Temporal has only just started"*) sleep 5 ;; *) break ;; esac
+done
 case "$FOUND" in "WRONG  OrgAsk "*"ok     Permissions "*"Temporal keeps them until OrgAsk is running"*) pass "the check also works while OrgAsk is stopped" ;;
   *) fail "with OrgAsk stopped the check says: $FOUND" ;; esac
 dev up -d --wait --wait-timeout 300

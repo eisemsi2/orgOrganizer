@@ -53,6 +53,8 @@ class SlackPeopleIT {
                 .params(Uuid7.generate(), org.tenant.value(), org.user, org.workspace).update());
         slack.member(new SlackUser("U9", org.workspace, Optional.of("carol.new@acme.test"), false, false, false));
         assertThat(problems()).as("the address may have changed since").isEmpty();
+        assertThat(new SlackPeople(SlackFixture.TRANSACTIONS, slack, "T-NEW", () -> {}).look(org.tenant).unreachable()).as("the link belongs to another workspace")
+                .extracting(Unreachable::problem).containsExactly(Problem.NOBODY);
 
         slack.member(new SlackUser("U9", org.workspace, Optional.of("carol.new@acme.test"), false, true, false));
         assertThat(problems()).as("left the workspace").containsExactly(Problem.NOT_A_FULL_MEMBER);
@@ -63,6 +65,8 @@ class SlackPeopleIT {
     @Test
     void whoeverCoversForSomebodyCountsAlsoBeforeItStarts() {
         hold("delegate", "now() + interval '2 days'", "now() + interval '9 days'");
+        hold("delegate", "now() + interval '20 days'", "now() + interval '29 days'");
+        assertThat(people.look(org.tenant).unreachable()).singleElement().satisfies(one -> assertThat(one.positions()).containsExactly("Frontend lead"));
         assertThat(problems()).containsExactly(Problem.NOBODY);
     }
 

@@ -30,6 +30,7 @@ class WorkflowServerTest {
 
     private final List<Instant> lastPolls = new ArrayList<>();
     private Server server;
+    private boolean starting;
 
     @BeforeEach
     void start() throws IOException {
@@ -52,6 +53,10 @@ class WorkflowServerTest {
 
             @Override
             public void describeTaskQueue(DescribeTaskQueueRequest request, StreamObserver<DescribeTaskQueueResponse> answer) {
+                if (starting) {
+                    answer.onError(Status.UNAVAILABLE.withDescription("Not enough hosts to serve the request").asRuntimeException());
+                    return;
+                }
                 DescribeTaskQueueResponse.Builder response = DescribeTaskQueueResponse.newBuilder();
                 if (request.getNamespace().equals("orgask") && request.getTaskQueue().getName().equals(WorkflowIds.TASK_QUEUE)) {
                     lastPolls.forEach(at -> response.addPollers(PollerInfo.newBuilder().setLastAccessTime(Timestamps.fromMillis(at.toEpochMilli()))));
@@ -76,6 +81,13 @@ class WorkflowServerTest {
 
         lastPolls.add(Instant.now().minus(Duration.ofSeconds(70)));
         assertThat(state("orgask")).as("a worker asks again about once a minute").isEqualTo(WorkflowServer.State.WORKING);
+    }
+
+    /** Seen for about 45 seconds after {@code docker compose down} and {@code up}: Temporal looks for the containers it had before. */
+    @Test
+    void afterAStartItIsThereButCannotAnswerYet() {
+        starting = true;
+        assertThat(state("orgask")).isEqualTo(WorkflowServer.State.STARTING);
     }
 
     @Test

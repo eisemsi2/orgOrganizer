@@ -181,8 +181,7 @@ final class InstallationCheck {
     private void questions(boolean stopped) {
         TemporalProperties temporal = settings.getBean(TemporalProperties.class);
         WorkflowServer.State state = outside.questions().apply(temporal.target(), temporal.namespace());
-        // For some seconds after its start, Temporal is there but can't answer yet.
-        for (int again = 0; again < 2 && (state == WorkflowServer.State.UNREACHABLE || state == WorkflowServer.State.NOBODY_WORKS && !stopped); again++) {
+        for (int again = 0; again < 2 && state != WorkflowServer.State.WORKING && !(stopped && state == WorkflowServer.State.NOBODY_WORKS); again++) {   // it may have just started
             outside.pause().accept(A_MOMENT);
             state = outside.questions().apply(temporal.target(), temporal.namespace());
         }
@@ -193,6 +192,7 @@ final class InstallationCheck {
         tell.accept(switch (state) {
             case WORKING -> Finding.ok(QUESTIONS, "OrgAsk is working on them");
             case NOBODY_WORKS -> Finding.wrong(QUESTIONS, "nobody works on them: OrgAsk isn't running", "docker compose up -d. If that doesn't help, docker compose logs orgask says why");
+            case STARTING -> Finding.unknown(QUESTIONS, "Temporal has only just started and can't say. They wait until then. Try again in a minute");
             case NO_NAMESPACE -> Finding.wrong(QUESTIONS, "Temporal has no namespace \"" + temporal.namespace() + "\"",
                     "docker compose up -d creates it. Without Docker: temporal operator namespace create -n " + temporal.namespace());
             case UNREACHABLE -> Finding.wrong(QUESTIONS, "Temporal can't be reached at " + temporal.target(),

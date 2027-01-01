@@ -137,7 +137,6 @@ public final class SpiceDbClient implements Authorizer, RelationshipStore, Schem
                     .getDiffsList().stream().allMatch(SpiceDbClient::onlyAComment) ? State.READY : State.OTHER_SCHEMA;
         } catch (StatusRuntimeException e) {
             return switch (e.getStatus().getCode()) {
-                case NOT_FOUND -> State.OTHER_SCHEMA;   // none yet
                 case UNAUTHENTICATED, PERMISSION_DENIED -> State.KEY_REFUSED;
                 default -> State.UNREACHABLE;
             };

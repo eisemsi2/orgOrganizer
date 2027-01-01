@@ -22,6 +22,8 @@ public final class WorkflowServer {
         /** Everything is there, but no OrgAsk takes on questions. */
         NOBODY_WORKS,
         NO_NAMESPACE,
+        /** It's there, but for up to a minute it can't say anything about questions. They wait. */
+        STARTING,
         UNREACHABLE
     }
 
@@ -32,15 +34,24 @@ public final class WorkflowServer {
                 .setRpcTimeout(Duration.ofSeconds(5)).build());
         try {
             stubs.blockingStub().describeNamespace(DescribeNamespaceRequest.newBuilder().setNamespace(namespace).build());
-            Instant recently = Instant.now().minus(RECENTLY);
-            return stubs.blockingStub().describeTaskQueue(DescribeTaskQueueRequest.newBuilder().setNamespace(namespace)
-                            .setTaskQueue(TaskQueue.newBuilder().setName(WorkflowIds.TASK_QUEUE)).setTaskQueueType(TaskQueueType.TASK_QUEUE_TYPE_WORKFLOW).build())
-                    .getPollersList().stream().map(WorkflowServer::lastPoll).anyMatch(recently::isBefore) ? State.WORKING : State.NOBODY_WORKS;
+            return works(stubs, namespace);
         } catch (RuntimeException e) {
             // gRPC's exception, whose type stays in the SpiceDB package (ArchitectureTest). Its message begins with the code.
             return String.valueOf(e.getMessage()).startsWith("NOT_FOUND") ? State.NO_NAMESPACE : State.UNREACHABLE;
         } finally {
             stubs.shutdownNow();
+        }
+    }
+
+    private static State works(WorkflowServiceStubs stubs, String namespace) {
+        DescribeTaskQueueRequest who = DescribeTaskQueueRequest.newBuilder().setNamespace(namespace).setTaskQueue(TaskQueue.newBuilder().setName(WorkflowIds.TASK_QUEUE))
+                .setTaskQueueType(TaskQueueType.TASK_QUEUE_TYPE_WORKFLOW).build();
+        try {
+            Instant recently = Instant.now().minus(RECENTLY);
+            return stubs.blockingStub().describeTaskQueue(who).getPollersList().stream().map(WorkflowServer::lastPoll).anyMatch(recently::isBefore)
+                    ? State.WORKING : State.NOBODY_WORKS;
+        } catch (RuntimeException e) {
+            return State.STARTING;   // it has just answered the other question
         }
     }
 
