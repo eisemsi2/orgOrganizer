@@ -51,20 +51,21 @@ something that the provider must not see, erase it first ([ADR-0036](0036-erasin
 
 ## What the first runs showed
 
-With `muse-ember-1.1`, on 2027-01-01. A made-up company with nine positions, and our own with eleven, which has long charters:
+With `muse-ember-1.1`, on 2027-01-01. A made-up company with nine positions, a bakery with three, and our own with eleven, which has long charters. 69 runs:
 
 | Edit | Result |
 |---|---|
 | a topic taken out by accident | worse, 11 of 11 |
 | a fact taken out of an agent's charter | worse, 4 of 4 |
-| facts added to an agent's charter | better, 2 of 2 |
+| facts added to an agent's charter | better, 2 of 3 |
 | a topic moved to another position | better, 3 of 3 |
-| an overlap resolved | better, 2 of 2 |
+| an overlap resolved | better, 2 of 3 |
 | an overlap made | can't tell, 8 of 8, and since 6 it names the other position every time (7) |
 | no real change: the same in other words, or a topic that nobody else had | can't tell, 13 of 13 |
 | a charter made vaguer | can't tell, 5 of 5 |
 | a manager no longer names a topic of those below | worse once, can't tell 4 times |
 
+- **The two that are missing said "can't tell".** Both were from the first round, when the model still wrote fewer questions about an edit than now.
 - **Two points above come from wrong results.** Before 4, no real change came out as worse once in six runs. Before two of three answers decided in 5, the topic that
   moved came out as worse twice in five.
 - **The last row is often harmless:** the router finds the way by the other charters. "Can't tell" can be right there.
@@ -72,7 +73,7 @@ With `muse-ember-1.1`, on 2027-01-01. A made-up company with nine positions, and
 - **Cost:** 1 to 4 cents on top of the review for one or two positions, 10 to 16 for three with long charters. With the review it took about a minute, and
   around two with long charters.
 
-These are few runs, two orgs and one model.
+These are few runs, three small orgs and one model.
 
 ## Consequences
 - If you edit and also let it write first charters in the same run, your edits are still tested. The new charters count on both sides.
